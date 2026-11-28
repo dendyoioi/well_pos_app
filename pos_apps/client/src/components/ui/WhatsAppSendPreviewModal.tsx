@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Edit3, ExternalLink, MessageCircle, RotateCcw, Send, X } from 'lucide-react';
 import { WhatsAppInput } from './WhatsAppInput';
 import { WhatsAppChatPreview } from './WhatsAppChatPreview';
-import { buildWhatsAppUrl } from '../../utils/phone';
+import { buildWhatsAppUrl, formatIndonesianWhatsApp } from '../../utils/phone';
 
 export interface WhatsAppSendPreviewModalProps {
   isOpen: boolean;
@@ -27,13 +27,13 @@ export const WhatsAppSendPreviewModal: React.FC<WhatsAppSendPreviewModalProps> =
   initialMessage,
   onSent,
 }) => {
-  const [phone, setPhone] = useState<string>(initialPhone || '');
+  const [phone, setPhone] = useState<string>(() => (initialPhone ? formatIndonesianWhatsApp(initialPhone) : ''));
   const [message, setMessage] = useState<string>(initialMessage || '');
   const [isEditingMessage, setIsEditingMessage] = useState<boolean>(false);
 
   useEffect(() => {
     if (isOpen) {
-      setPhone(initialPhone || '');
+      setPhone(initialPhone ? formatIndonesianWhatsApp(initialPhone) : '');
       setMessage(initialMessage || '');
       setIsEditingMessage(false);
     }
@@ -81,14 +81,22 @@ export const WhatsAppSendPreviewModal: React.FC<WhatsAppSendPreviewModalProps> =
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-3.5">
           {/* Input Nomor Tujuan */}
-          <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-3.5">
+          <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-3.5 space-y-1.5">
             <WhatsAppInput
               label="Nomor WhatsApp Tujuan"
               value={phone}
               onChange={setPhone}
               placeholder="81234567890"
-              helperText="Kasir dapat memeriksa atau mengubah nomor tujuan sebelum membuka WhatsApp."
             />
+            {initialPhone && initialPhone.trim() ? (
+              <p className="text-[11px] font-semibold text-emerald-700">
+                Nomor WhatsApp pelanggan terisi otomatis — siap langsung kirim.
+              </p>
+            ) : (
+              <p className="text-[11px] font-semibold text-amber-700">
+                Nomor WhatsApp pelanggan belum tercatat pada nota ini. Masukkan nomor secara manual sebelum mengirim.
+              </p>
+            )}
           </div>
 
           {/* Simulasi Tampilan Chat WhatsApp Asli */}

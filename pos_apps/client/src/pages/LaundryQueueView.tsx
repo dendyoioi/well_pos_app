@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Layers,
   Search,
@@ -26,6 +26,8 @@ import {
   KeyRound,
   Lock,
   AlertTriangle,
+  Wallet,
+  MoreHorizontal,
 } from 'lucide-react';
 import type { Outlet } from '../types/outlet';
 import { api, authStorage } from '../services/api';
@@ -66,6 +68,8 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
   const [orders, setOrders] = useState<LaundryQueueOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [actionMenuOrder, setActionMenuOrder] = useState<LaundryQueueOrder | null>(null);
   const [slaFilter, setSlaFilter] = useState<'ALL' | 'DUE_TODAY' | 'OVERDUE'>('ALL');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [racks, setRacks] = useState<LaundryRack[]>([]);
@@ -427,17 +431,47 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap w-full xl:w-auto shrink-0">
-          <div className="relative w-full sm:w-64">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="Cari nota, pelanggan, rak (e.g. RAK-A1)..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-900 focus:ring-2 focus:ring-blue-900/10 rounded-xl text-[13px] sm:text-sm font-medium outline-none transition-all"
-            />
-          </div>
+        <div className="flex items-center gap-2 flex-wrap w-full xl:w-auto shrink-0">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              searchInputRef.current?.focus();
+            }}
+            className="flex items-center gap-1.5 w-full sm:w-auto"
+          >
+            <div className="relative flex-1 sm:w-64">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                placeholder="Masukkan No. Nota / Order ID, nama, HP, atau rak..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-900 focus:ring-2 focus:ring-blue-900/10 rounded-xl text-[13px] sm:text-sm font-medium outline-none transition-all"
+              />
+              {searchQuery.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    searchInputRef.current?.focus();
+                  }}
+                  aria-label="Hapus pencarian"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-600 flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-900 hover:bg-blue-800 text-white font-bold text-xs rounded-xl shadow-xs transition-colors shrink-0 cursor-pointer active:scale-95 whitespace-nowrap"
+              title="Cari Order ID / Pelanggan Lintas Tahap"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>Cari</span>
+            </button>
+          </form>
 
           <button
             type="button"
@@ -577,22 +611,64 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
         })}
       </div>
 
+      {/* Info Banner Hasil Pencarian Lintas-Tahap */}
+      {searchQuery.trim().length > 0 && !loading && (
+        <div className="bg-blue-50/80 border border-blue-200 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+          <span className="text-blue-950 font-semibold">
+            Menampilkan <strong>{filteredOrders.length}</strong> hasil pencarian lintas tahap untuk{' '}
+            <span className="font-mono font-bold">&ldquo;{searchQuery.trim()}&rdquo;</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setSearchQuery('')}
+            className="text-blue-900 hover:text-blue-700 font-extrabold underline underline-offset-2 shrink-0 cursor-pointer"
+          >
+            Reset
+          </button>
+        </div>
+      )}
+
       {/* Kanban Pipeline Board */}
       {loading ? (
         <div className="p-12 text-center text-slate-400 text-xs font-semibold animate-pulse">
           Memuat antrean cucian aktif...
         </div>
+      ) : searchQuery.trim().length > 0 && filteredOrders.length === 0 ? (
+        <div className="bg-white rounded-3xl border border-slate-200 p-10 text-center space-y-3">
+          <Search className="w-8 h-8 text-slate-300 mx-auto" />
+          <div>
+            <p className="text-sm font-extrabold text-slate-800">
+              Nota atau cucian tidak ditemukan di semua tahap
+            </p>
+            <p className="text-xs text-slate-500 mt-1">
+              Tidak ada hasil cocok untuk &ldquo;{searchQuery.trim()}&rdquo;. Periksa kembali nomor nota, nama pelanggan, nomor HP, atau kode rak.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSearchQuery('')}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer"
+          >
+            <span>Tampilkan Semua Antrean</span>
+          </button>
+        </div>
       ) : (
         <div className="flex flex-col md:flex-row md:overflow-x-auto md:snap-x 2xl:grid 2xl:grid-cols-5 gap-3.5 items-start pb-3 2xl:pb-0 2xl:overflow-visible w-full">
           {PIPELINE_COLUMNS.map((col) => {
             const colItems = filteredOrders.filter((i) => i.status === col.key);
+            const isSearching = searchQuery.trim().length > 0;
+            const mobileVisibilityClass = isSearching
+              ? colItems.length > 0
+                ? 'flex'
+                : 'hidden md:flex'
+              : mobileActiveStage === col.key
+              ? 'flex'
+              : 'hidden md:flex';
 
             return (
               <div
                 key={col.key}
-                className={`bg-slate-50/80 rounded-2xl border border-slate-200 p-3 flex flex-col min-h-[440px] w-full md:w-auto md:min-w-[270px] xl:min-w-[250px] md:snap-start flex-1 ${
-                  mobileActiveStage === col.key ? 'flex' : 'hidden md:flex'
-                }`}
+                className={`bg-slate-50/80 rounded-2xl border border-slate-200 p-3 flex flex-col min-h-[440px] w-full md:w-auto md:min-w-[270px] xl:min-w-[250px] md:snap-start flex-1 ${mobileVisibilityClass}`}
               >
                 {/* Column Header */}
                 <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-slate-200">
@@ -626,9 +702,24 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                           }`}
                         >
                           <div className="flex items-start justify-between gap-1">
-                            <span className="font-mono font-bold text-blue-950 text-[11px]">
-                              {item.invoiceNumber}
-                            </span>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono font-bold text-blue-950 text-[11px]">
+                                {item.invoiceNumber}
+                              </span>
+                              {item.isDepositCustomer ? (
+                                <span
+                                  className="inline-flex items-center gap-1 text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200"
+                                  title="Pelanggan memiliki / membayar dengan Saldo Deposit atau Kuota Kiloan"
+                                >
+                                  <Wallet className="w-2.5 h-2.5 shrink-0" />
+                                  <span>{item.depositLabel || 'DEPOSIT'}</span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                                  REGULER
+                                </span>
+                              )}
+                            </div>
                             <div className="flex items-center gap-1.5 flex-wrap justify-end">
                               {Boolean(item.defectNotes && item.defectNotes.includes('[REWASH/GARANSI:')) && (
                                 <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-600 text-white border border-rose-700 flex items-center gap-1 shadow-2xs">
@@ -674,7 +765,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                                   setSelectedOrderForReceipt(item);
                                   setReceiptModalOpen(true);
                                 }}
-                                className="text-slate-400 hover:text-blue-900 transition-colors p-1"
+                                className="text-slate-400 hover:text-blue-900 transition-colors p-1 cursor-pointer"
                                 title="Cetak Struk Thermal"
                               >
                                 <Printer className="w-3.5 h-3.5" />
@@ -701,7 +792,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                             </span>
                           </div>
 
-                          {/* 11 Tahapan Produksi Stage Indicator */}
+                          {/* Indikator Ringkas Tahapan & Status */}
                           <button
                             type="button"
                             onClick={() => {
@@ -717,82 +808,55 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                                 {LAUNDRY_11_STAGES.find((s) => s.key === item.currentStage)?.label || item.currentStage || '1. Drop-off'}
                               </span>
                             </div>
-                            <span className="text-[9px] text-blue-700 font-extrabold uppercase shrink-0">QC</span>
+                            <span className="text-[9px] text-blue-700 font-extrabold uppercase shrink-0">Tahapan</span>
                           </button>
 
-                          {/* Tombol / Badge Sortir & QC Rincian Helai */}
-                          {item.isSorted ? (
-                            <div
-                              onClick={() => {
-                                setSelectedOrderForSorting(item);
-                                setSortingModalOpen(true);
-                              }}
-                              className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-bold flex items-center justify-between transition-colors cursor-pointer"
-                              title="Sortir selesai. Klik untuk melihat / edit rincian helai & cetak slip"
-                            >
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                <span className="truncate">
-                                  Sortir: {item.garmentCounts ? Object.values(item.garmentCounts).reduce((a: any, b: any) => Number(a) + Number(b), 0) : item.totalPieces} Pcs
+                          {(item.isSorted ||
+                            item.rackCode ||
+                            (item as any).qcStatus ||
+                            (item as any).finalWeightKg != null ||
+                            (item.transferStatus && item.transferStatus !== 'AT_OUTLET')) && (
+                            <div className="flex items-center gap-1 flex-wrap">
+                              {item.isSorted && (
+                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                  ✓ Sortir ({item.garmentCounts ? Object.values(item.garmentCounts).reduce((a: any, b: any) => Number(a) + Number(b), 0) : item.totalPieces} Pcs)
                                 </span>
-                              </div>
-                              <span className="text-[9px] text-emerald-700 font-black uppercase shrink-0">Lihat Slip</span>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedOrderForSorting(item);
-                                setSortingModalOpen(true);
-                              }}
-                              className="w-full py-1 px-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
-                              title="Hitung helai pakaian & catat kendala cacat kain"
-                            >
-                              <Scale className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                              <span>Sortir &amp; QC Helai</span>
-                            </button>
-                          )}
-
-                          {item.rackCode && (
-                            <div className="px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-[10px] font-bold flex items-center gap-1">
-                              <Archive className="w-3 h-3 text-emerald-700" />
-                              <span>Lokasi Rak: {item.rackCode}</span>
-                            </div>
-                          )}
-
-                          {/* Status Badges: QC Checklist & Berat Final (Core Phase 1) */}
-                          {((item as any).qcStatus || (item as any).finalWeightKg != null) && (
-                            <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                              )}
+                              {item.rackCode && (
+                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200 inline-flex items-center gap-1">
+                                  <Archive className="w-2.5 h-2.5 text-emerald-700" />
+                                  <span>Rak {item.rackCode}</span>
+                                </span>
+                              )}
                               {(item as any).qcStatus === 'PASSED' && (
                                 <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                  ✅ QC Lolos
+                                  ✓ QC Lolos
                                 </span>
                               )}
                               {(item as any).qcStatus === 'REWASH_REQUIRED' && (
                                 <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                                  🔄 Perlu Rewash
+                                  Perlu Rewash
                                 </span>
                               )}
                               {(item as any).finalWeightKg != null && (
                                 <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                                  ⚖️ Akhir: {(item as any).finalWeightKg} kg
+                                  Akhir: {(item as any).finalWeightKg} kg
                                 </span>
                               )}
-                            </div>
-                          )}
-
-                          {item.transferStatus && item.transferStatus !== 'AT_OUTLET' && (
-                            <div className="px-2 py-0.5 rounded-md bg-purple-50 border border-purple-200 text-purple-900 text-[9.5px] font-bold flex items-center gap-1">
-                              <Truck className="w-3 h-3 text-purple-700" />
-                              <span>
-                                {item.transferStatus === 'IN_TRANSIT_TO_WORKSHOP'
-                                  ? 'OTW ke Workshop'
-                                  : item.transferStatus === 'AT_WORKSHOP'
-                                  ? 'Sedang di Workshop'
-                                  : item.transferStatus === 'IN_TRANSIT_TO_OUTLET'
-                                  ? 'OTW Balik ke Toko'
-                                  : item.transferStatus}
-                              </span>
+                              {item.transferStatus && item.transferStatus !== 'AT_OUTLET' && (
+                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-purple-50 text-purple-900 border border-purple-200 inline-flex items-center gap-1">
+                                  <Truck className="w-2.5 h-2.5 text-purple-700" />
+                                  <span>
+                                    {item.transferStatus === 'IN_TRANSIT_TO_WORKSHOP'
+                                      ? 'OTW Workshop'
+                                      : item.transferStatus === 'AT_WORKSHOP'
+                                      ? 'Di Workshop'
+                                      : item.transferStatus === 'IN_TRANSIT_TO_OUTLET'
+                                      ? 'OTW Balik'
+                                      : item.transferStatus}
+                                  </span>
+                                </span>
+                              )}
                             </div>
                           )}
 
@@ -801,111 +865,36 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                             <span className="font-bold text-slate-700">Rp {item.grandTotal.toLocaleString('id-ID')}</span>
                           </div>
 
-                          {/* Advance Pipeline Button with Mobile Touch Target >= 44px */}
-                          {item.status !== 'COMPLETED' && (
+                          {/* Baris Aksi Ringkas: 1 Tombol Utama + 1 Tombol Unik "Aksi" */}
+                          <div className="flex items-center gap-2 pt-1.5">
+                            {item.status !== 'COMPLETED' && (
+                              <button
+                                type="button"
+                                onClick={() => handleAdvanceStatus(item)}
+                                className="flex-1 min-h-[42px] sm:min-h-[34px] py-1.5 px-2.5 bg-blue-900 hover:bg-blue-800 text-white font-extrabold rounded-xl text-xs sm:text-[11px] flex items-center justify-center gap-1 transition-all cursor-pointer active:scale-95"
+                              >
+                                <span className="truncate">
+                                  {item.status === 'IRONING_PACKING'
+                                    ? 'Masukkan ke Rak'
+                                    : item.status === 'READY_FOR_PICKUP'
+                                    ? 'Serahkan'
+                                    : 'Lanjut Tahap'}
+                                </span>
+                                <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => handleAdvanceStatus(item)}
-                              className="w-full mt-1 min-h-[44px] sm:min-h-[36px] py-2 sm:py-1.5 px-2 bg-blue-50 hover:bg-blue-100 text-blue-900 font-extrabold rounded-xl text-xs sm:text-[10px] flex items-center justify-center gap-1 border border-blue-200 transition-all cursor-pointer active:scale-95"
+                              onClick={() => setActionMenuOrder(item)}
+                              className={`${
+                                item.status === 'COMPLETED' ? 'w-full' : 'shrink-0'
+                              } min-h-[42px] sm:min-h-[34px] px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl font-bold text-xs sm:text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-95`}
+                              title="Buka menu aksi lanjutan untuk nota ini"
                             >
-                              <span>
-                                {item.status === 'IRONING_PACKING'
-                                  ? 'Siap & Masukkan ke Rak'
-                                  : item.status === 'READY_FOR_PICKUP'
-                                  ? 'Serahkan ke Pelanggan'
-                                  : 'Lanjut ke Tahap Berikutnya'}
-                              </span>
-                              <ChevronRight className="w-3.5 h-3.5" />
+                              <MoreHorizontal className="w-4 h-4 text-slate-600 shrink-0" />
+                              <span>Aksi</span>
                             </button>
-                          )}
-
-                          {/* Quick WhatsApp Send Button (Khusus Status Siap Ambil) with Touch Target >= 44px */}
-                          {item.status === 'READY_FOR_PICKUP' && (
-                            <button
-                              type="button"
-                              onClick={() => handleSendWhatsAppReady(item)}
-                              className="w-full mt-1 min-h-[44px] sm:min-h-[36px] py-2 sm:py-1.5 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-extrabold rounded-xl text-xs sm:text-[10px] flex items-center justify-center gap-1 border border-emerald-200 transition-all cursor-pointer active:scale-95"
-                              title="Pratinjau & kirim pesan WA cucian sudah di rak & siap diambil"
-                            >
-                              <Send className="w-3.5 h-3.5 text-emerald-600" />
-                              <span>Kirim WA Siap Ambil</span>
-                            </button>
-                          )}
-
-                          {/* Tombol QC Checklist & Berat Final (Core Phase 1) with Touch Target >= 44px */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedOrderForQc(item);
-                              setQcModalOpen(true);
-                            }}
-                            className="w-full mt-1 min-h-[44px] sm:min-h-[36px] py-2 sm:py-1.5 px-2 bg-blue-50 hover:bg-blue-100 text-blue-900 font-extrabold rounded-xl text-xs sm:text-[10px] flex items-center justify-center gap-1 border border-blue-200 transition-all cursor-pointer active:scale-95"
-                            title="QC Checklist Pasca-Proses & Timbang Berat Final"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5 text-blue-700" />
-                            <span>QC &amp; Berat Final</span>
-                          </button>
-
-                          {/* Tombol Item & Tag (Core Phase 2) with Touch Target >= 44px */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedOrderForTracking({
-                                id: item.orderId,
-                                invoiceNumber: item.invoiceNumber,
-                                customerName: item.customerName,
-                              });
-                              setItemTrackingModalOpen(true);
-                            }}
-                            className="w-full mt-1 min-h-[44px] sm:min-h-[36px] py-2 sm:py-1.5 px-2 bg-sky-50 hover:bg-sky-100 text-sky-900 font-extrabold rounded-xl text-xs sm:text-[10px] flex items-center justify-center gap-1 border border-sky-200 transition-all cursor-pointer active:scale-95"
-                            title="Item-Level Tracking Pakaian & Serah Terima Sebagian"
-                          >
-                            <Tag className="w-3.5 h-3.5 text-sky-700" />
-                            <span>Item &amp; Tag</span>
-                          </button>
-
-                          {/* Tombol Cuci Ulang Garansi (Khusus Status Siap Ambil / Selesai) with Touch Target >= 44px */}
-                          {(item.status === 'READY_FOR_PICKUP' || item.status === 'COMPLETED') && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedOrderForRewash(item);
-                                setRewashModalOpen(true);
-                              }}
-                              className="w-full mt-1 min-h-[44px] sm:min-h-[36px] py-2 sm:py-1.5 px-2 bg-rose-50 hover:bg-rose-100 text-rose-800 font-extrabold rounded-xl text-xs sm:text-[10px] flex items-center justify-center gap-1 border border-rose-200 transition-all cursor-pointer active:scale-95"
-                              title="Klaim Garansi Cuci Ulang Pelanggan (Rp 0)"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
-                              <span>Cuci Ulang (Garansi)</span>
-                            </button>
-                          )}
-
-                          {/* Tombol Lapor Insiden Produksi */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedOrderForIncident(item);
-                              setIncidentModalOpen(true);
-                            }}
-                            className="w-full mt-1 min-h-[44px] sm:min-h-[36px] py-2 sm:py-1.5 px-2 bg-slate-50 hover:bg-rose-50 text-slate-700 hover:text-rose-800 font-extrabold rounded-xl text-xs sm:text-[10px] flex items-center justify-center gap-1 border border-slate-200 hover:border-rose-200 transition-all cursor-pointer active:scale-95"
-                            title="Catat Pakaian Rusak / Hilang"
-                          >
-                            <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
-                            <span>Lapor Insiden</span>
-                          </button>
-
-                          {/* Tombol Void / Batalkan Pra-Produksi (Khusus Status RECEIVED & Stage DROP_OFF) */}
-                          {canVoidOrder(item) && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenVoidModal(item)}
-                              className="w-full mt-1 min-h-[44px] sm:min-h-[36px] py-2 sm:py-1.5 px-2 bg-rose-50 hover:bg-rose-100 text-rose-700 font-extrabold rounded-xl text-xs sm:text-[10px] flex items-center justify-center gap-1 border border-rose-200 transition-all cursor-pointer active:scale-95"
-                              title="Batalkan (Void) nota sebelum masuk produksi"
-                            >
-                              <Ban className="w-3.5 h-3.5 text-rose-600" />
-                              <span>Void / Batalkan</span>
-                            </button>
-                          )}
+                          </div>
                         </div>
                       );
                     })
@@ -914,6 +903,231 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Action Menu Bottom Sheet / Compact Modal */}
+      {actionMenuOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-xs p-0 sm:p-4 animate-fadeIn"
+          onClick={() => setActionMenuOrder(null)}
+        >
+          <div
+            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 max-h-[92dvh] sm:max-h-[85vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header Sheet */}
+            <div className="px-5 py-4 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-mono font-extrabold text-sm text-blue-950">
+                    {actionMenuOrder.invoiceNumber}
+                  </span>
+                  {actionMenuOrder.isDepositCustomer ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200">
+                      <Wallet className="w-3 h-3" />
+                      <span>{actionMenuOrder.depositLabel || 'DEPOSIT'}</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-600 border border-slate-300/70">
+                      REGULER
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs font-semibold text-slate-600 truncate mt-0.5">
+                  {actionMenuOrder.customerName}
+                  {actionMenuOrder.customerPhone ? ` • ${actionMenuOrder.customerPhone}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActionMenuOrder(null)}
+                aria-label="Tutup menu aksi"
+                className="p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Daftar Aksi Sekunder */}
+            <div className="flex-1 overflow-y-auto overscroll-contain p-3.5 sm:p-4 space-y-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              {/* 1. Tracking 11 Tahapan & Operator */}
+              <button
+                type="button"
+                onClick={() => {
+                  const target = actionMenuOrder;
+                  setActionMenuOrder(null);
+                  setSelectedOrderForTracker(target);
+                  setStageTrackerModalOpen(true);
+                }}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-blue-50/70 hover:bg-blue-100/80 border border-blue-200 text-blue-950 text-xs font-bold flex items-center justify-between transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Layers className="w-4 h-4 text-blue-800 shrink-0" />
+                  <span>Tracking 11 Tahapan &amp; Operator</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-blue-600 shrink-0" />
+              </button>
+
+              {/* 2. Sortir & QC Helai */}
+              <button
+                type="button"
+                onClick={() => {
+                  const target = actionMenuOrder;
+                  setActionMenuOrder(null);
+                  setSelectedOrderForSorting(target);
+                  setSortingModalOpen(true);
+                }}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-200 text-slate-800 text-xs font-bold flex items-center justify-between transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Scale className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>Sortir &amp; QC Helai</span>
+                </span>
+                {actionMenuOrder.isSorted ? (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    Selesai
+                  </span>
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                )}
+              </button>
+
+              {/* 3. QC Checklist & Berat Final */}
+              <button
+                type="button"
+                onClick={() => {
+                  const target = actionMenuOrder;
+                  setActionMenuOrder(null);
+                  setSelectedOrderForQc(target);
+                  setQcModalOpen(true);
+                }}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-200 text-slate-800 text-xs font-bold flex items-center justify-between transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-blue-700 shrink-0" />
+                  <span>QC Checklist &amp; Berat Final</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+
+              {/* 4. Item & Tag Pakaian */}
+              <button
+                type="button"
+                onClick={() => {
+                  const target = actionMenuOrder;
+                  setActionMenuOrder(null);
+                  setSelectedOrderForTracking({
+                    id: target.orderId,
+                    invoiceNumber: target.invoiceNumber,
+                    customerName: target.customerName,
+                  });
+                  setItemTrackingModalOpen(true);
+                }}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-white hover:bg-sky-50 border border-slate-200 hover:border-sky-200 text-slate-800 text-xs font-bold flex items-center justify-between transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Tag className="w-4 h-4 text-sky-700 shrink-0" />
+                  <span>Item &amp; Tag Pakaian</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+
+              {/* 5. Cetak Struk & Tag Produksi */}
+              <button
+                type="button"
+                onClick={() => {
+                  const target = actionMenuOrder;
+                  setActionMenuOrder(null);
+                  setSelectedOrderForReceipt(target);
+                  setReceiptModalOpen(true);
+                }}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-bold flex items-center justify-between transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Printer className="w-4 h-4 text-slate-700 shrink-0" />
+                  <span>Cetak Struk &amp; Tag Produksi</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+
+              {/* 6. Kirim WA Siap Ambil (Saat READY_FOR_PICKUP) */}
+              {actionMenuOrder.status === 'READY_FOR_PICKUP' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = actionMenuOrder;
+                    setActionMenuOrder(null);
+                    handleSendWhatsAppReady(target);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-extrabold flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Send className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Kirim WA Siap Ambil</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-emerald-600 shrink-0" />
+                </button>
+              )}
+
+              {/* 7. Cuci Ulang (Garansi Rp 0) */}
+              {(actionMenuOrder.status === 'READY_FOR_PICKUP' || actionMenuOrder.status === 'COMPLETED') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = actionMenuOrder;
+                    setActionMenuOrder(null);
+                    setSelectedOrderForRewash(target);
+                    setRewashModalOpen(true);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-rose-50/70 hover:bg-rose-100 border border-rose-200 text-rose-900 text-xs font-bold flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <RotateCcw className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>Cuci Ulang (Garansi Rp 0)</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-rose-500 shrink-0" />
+                </button>
+              )}
+
+              {/* 8. Lapor Insiden */}
+              <button
+                type="button"
+                onClick={() => {
+                  const target = actionMenuOrder;
+                  setActionMenuOrder(null);
+                  setSelectedOrderForIncident(target);
+                  setIncidentModalOpen(true);
+                }}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-amber-50/60 hover:bg-amber-100/70 border border-amber-200 text-amber-950 text-xs font-bold flex items-center justify-between transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>Lapor Insiden</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-amber-600 shrink-0" />
+              </button>
+
+              {/* 9. Void / Batalkan Nota (Hanya Pra-Produksi) */}
+              {canVoidOrder(actionMenuOrder) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = actionMenuOrder;
+                    setActionMenuOrder(null);
+                    handleOpenVoidModal(target);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800 text-xs font-extrabold flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Ban className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>Void / Batalkan Nota</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-rose-600 shrink-0" />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

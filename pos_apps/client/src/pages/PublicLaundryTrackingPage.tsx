@@ -290,8 +290,8 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
               </div>
             </div>
 
-            {/* Banner Akses Portal Pelanggan */}
-            {(data.outlet?.id || (data as any).outletId) && (
+            {/* Banner Akses Portal Pelanggan (Khusus Pelanggan Deposit / Kuota Kiloan) */}
+            {Boolean(data.isDepositCustomer) && (data.outlet?.id || (data as any).outletId) && (
               <a
                 href={`/#portal?outletId=${data.outlet?.id || (data as any).outletId}`}
                 className="block bg-gradient-to-r from-blue-900 to-indigo-900 text-white p-4 rounded-2xl shadow-sm hover:from-blue-800 hover:to-indigo-800 transition group"

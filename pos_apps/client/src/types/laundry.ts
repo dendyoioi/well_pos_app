@@ -176,6 +176,11 @@ export interface LaundryQueueOrder {
   pickedUpAt?: string | null;
   incidentCount?: number;
   hasOpenIncident?: boolean;
+  isDepositCustomer?: boolean;
+  paidWithDeposit?: boolean;
+  depositLabel?: string | null;
+  walletBalance?: number;
+  walletQuotaKg?: number;
   incidents?: Array<{
     id: string;
     incidentType: string;

@@ -1496,7 +1496,17 @@ export const getLaundryOrders = async (req: Request, res: Response) => {
                 name: true,
                 phone: true,
                 address: true,
+                laundryWallet: {
+                  select: {
+                    balanceAmount: true,
+                    quotaKg: true,
+                  },
+                },
               },
+            },
+            payments: {
+              where: { status: { in: [PaymentTxStatus.CAPTURED, PaymentTxStatus.PENDING] } },
+              select: { paymentMethod: true },
             },
             cashier: { select: { id: true, name: true } },
             laundryIncidents: {
@@ -1529,6 +1539,20 @@ export const getLaundryOrders = async (req: Request, res: Response) => {
         itemsCount > 1
           ? `${primaryServiceName} (+${itemsCount - 1} layanan)`
           : primaryServiceName;
+
+      const walletBalance = Number(detail.order.customer?.laundryWallet?.balanceAmount || 0);
+      const walletQuotaKg = Number(detail.order.customer?.laundryWallet?.quotaKg || 0);
+      const orderPayments = detail.order.payments || [];
+      const paidWithQuota = orderPayments.some((p) => p.paymentMethod === PaymentMethod.LAUNDRY_QUOTA);
+      const paidWithBalance = orderPayments.some((p) => p.paymentMethod === PaymentMethod.CUSTOMER_DEPOSIT);
+      const paidWithDeposit = paidWithQuota || paidWithBalance;
+      const isDepositCustomer = paidWithDeposit || walletBalance > 0 || walletQuotaKg > 0;
+      const depositLabel =
+        walletQuotaKg > 0 || paidWithQuota
+          ? 'KUOTA KG'
+          : walletBalance > 0 || paidWithBalance
+          ? 'DEPOSIT'
+          : null;
 
       return {
         id: detail.id,
@@ -1585,6 +1609,11 @@ export const getLaundryOrders = async (req: Request, res: Response) => {
         incidentCount,
         hasOpenIncident,
         incidents,
+        walletBalance,
+        walletQuotaKg,
+        paidWithDeposit,
+        isDepositCustomer,
+        depositLabel,
         // Laundry Core Phase 1: Operational Precision Fields
         initialWeightKg: detail.initialWeightKg ? Number(detail.initialWeightKg) : (detail.totalWeightKg ? Number(detail.totalWeightKg) : null),
         finalWeightKg: detail.finalWeightKg ? Number(detail.finalWeightKg) : null,
@@ -4009,7 +4038,20 @@ export const getPublicLaundryTracking = async (req: Request, res: Response) => {
         invoiceNumber: { equals: invoiceNumber.trim(), mode: 'insensitive' },
       },
       include: {
-        customer: true,
+        customer: {
+          include: {
+            laundryWallet: {
+              select: {
+                balanceAmount: true,
+                quotaKg: true,
+              },
+            },
+          },
+        },
+        payments: {
+          where: { status: { in: [PaymentTxStatus.CAPTURED, PaymentTxStatus.PENDING] } },
+          select: { paymentMethod: true },
+        },
         outlet: {
           select: {
             id: true,
@@ -4054,6 +4096,13 @@ export const getPublicLaundryTracking = async (req: Request, res: Response) => {
         ? `${nameParts[0]} ${nameParts[1].charAt(0)}***`
         : `${rawName.slice(0, 3)}***`;
 
+    const isDepositCustomer =
+      Number(order.customer?.laundryWallet?.balanceAmount || 0) > 0 ||
+      Number(order.customer?.laundryWallet?.quotaKg || 0) > 0 ||
+      (order.payments || []).some(
+        (p) => p.paymentMethod === PaymentMethod.CUSTOMER_DEPOSIT || p.paymentMethod === PaymentMethod.LAUNDRY_QUOTA
+      );
+
     return res.status(200).json({
       status: 'success',
       data: {
@@ -4061,6 +4110,7 @@ export const getPublicLaundryTracking = async (req: Request, res: Response) => {
         status: order.laundryDetail.status,
         currentStage: order.laundryDetail.currentStage,
         customerName: maskedName,
+        isDepositCustomer,
         outlet: order.outlet,
         tenantName: tenant?.name || 'Well POS Laundry',
         createdAt: order.createdAt,
