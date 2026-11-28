@@ -19,6 +19,7 @@ import {
   X,
   ChevronDown,
   Loader2,
+  Clock,
 } from 'lucide-react';
 import { api, authStorage } from '../services/api';
 import { useDialog } from '../context/DialogContext';
@@ -26,8 +27,19 @@ import { SupervisorFeesModal } from '../components/SupervisorFeesModal';
 import { WhatsAppInput } from '../components/ui';
 import { TablePagination } from '../components/TablePagination';
 import { checkIsLaundry } from '../utils/businessType';
-import type { Outlet, OutletFee } from '../types/outlet';
+import { DEFAULT_OUTLET_OPERATING_HOURS, normalizeOperatingHoursConfig } from '../utils/laundrySla';
+import type { Outlet, OutletFee, OutletOperatingHoursConfig } from '../types/outlet';
 import type { BusinessItem } from '../types/business';
+
+const WEEKDAY_PILLS: Array<{ day: number; label: string }> = [
+  { day: 0, label: 'Min' },
+  { day: 1, label: 'Sen' },
+  { day: 2, label: 'Sel' },
+  { day: 3, label: 'Rab' },
+  { day: 4, label: 'Kam' },
+  { day: 5, label: 'Jum' },
+  { day: 6, label: 'Sab' },
+];
 
 interface OutletsViewProps {
   activeOutletId?: string;
@@ -85,12 +97,20 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
   const [editingOutlet, setEditingOutlet] = useState<Outlet | null>(null);
 
   // Form State (Murni untuk Toko Penjualan POS)
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState<{
+    name: string;
+    address: string;
+    phone: string;
+    warehouseId: string | null;
+    isActive: boolean;
+    operatingHoursConfig: OutletOperatingHoursConfig;
+  }>({
     name: '',
     address: '',
     phone: '',
-    warehouseId: null as string | null,
+    warehouseId: null,
     isActive: true,
+    operatingHoursConfig: { ...DEFAULT_OUTLET_OPERATING_HOURS },
   });
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -144,6 +164,7 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
       phone: '',
       warehouseId: defaultWh?.id || null,
       isActive: true,
+      operatingHoursConfig: { ...DEFAULT_OUTLET_OPERATING_HOURS },
     });
     setFormError(null);
     setIsAddModalOpen(true);
@@ -157,6 +178,7 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
       phone: outlet.phone || '',
       warehouseId: outlet.warehouseId || null,
       isActive: outlet.isActive,
+      operatingHoursConfig: normalizeOperatingHoursConfig(outlet.operatingHoursConfig),
     });
     setFormError(null);
     setIsEditModalOpen(true);
@@ -166,6 +188,13 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
     e.preventDefault();
     if (!formData.name.trim()) {
       setFormError('Nama toko wajib diisi');
+      return;
+    }
+    if (
+      formData.operatingHoursConfig.enabled &&
+      formData.operatingHoursConfig.closeTime <= formData.operatingHoursConfig.openTime
+    ) {
+      setFormError('Jam tutup operasional harus lebih besar dari jam buka.');
       return;
     }
 
@@ -179,6 +208,7 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
         isWarehouse: false,
         warehouseId: formData.warehouseId || null,
         businessId: activeBusiness?.id,
+        operatingHoursConfig: formData.operatingHoursConfig,
       } as any);
 
       if (res.status === 'success') {
@@ -203,6 +233,13 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
       setFormError('Nama toko wajib diisi');
       return;
     }
+    if (
+      formData.operatingHoursConfig.enabled &&
+      formData.operatingHoursConfig.closeTime <= formData.operatingHoursConfig.openTime
+    ) {
+      setFormError('Jam tutup operasional harus lebih besar dari jam buka.');
+      return;
+    }
 
     setSubmitting(true);
     setFormError(null);
@@ -214,6 +251,7 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
         isWarehouse: false,
         warehouseId: formData.warehouseId || null,
         isActive: formData.isActive,
+        operatingHoursConfig: formData.operatingHoursConfig,
       } as any);
 
       if (res.status === 'success') {
@@ -258,6 +296,122 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
     (currentPage - 1) * pageSize,
     currentPage * pageSize
   );
+
+  const renderOperatingHoursSection = () => {
+    const cfg = formData.operatingHoursConfig;
+    const toggleClosedDay = (day: number) => {
+      const exists = cfg.closedDays.includes(day);
+      const nextDays = exists
+        ? cfg.closedDays.filter((d) => d !== day)
+        : [...cfg.closedDays, day].sort((a, b) => a - b);
+      setFormData({
+        ...formData,
+        operatingHoursConfig: { ...cfg, closedDays: nextDays },
+      });
+    };
+
+    return (
+      <div className="p-3.5 sm:p-4 bg-blue-50/50 border border-blue-200/80 rounded-2xl space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2 min-w-0">
+            <Clock className="w-4 h-4 text-blue-900 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <span className="text-xs font-extrabold text-blue-950 block">
+                Jam Operasional Outlet (Acuan Estimasi Selesai Laundry)
+              </span>
+              <span className="text-[11px] text-slate-600 leading-relaxed block">
+                Sesuaikan Estimasi Selesai dengan Jam Buka–Tutup Outlet
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={cfg.enabled}
+            onClick={() =>
+              setFormData({
+                ...formData,
+                operatingHoursConfig: { ...cfg, enabled: !cfg.enabled },
+              })
+            }
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${
+              cfg.enabled ? 'bg-blue-900' : 'bg-slate-300'
+            }`}
+          >
+            <span
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                cfg.enabled ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
+        {cfg.enabled && (
+          <>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Jam Buka</label>
+                <input
+                  type="time"
+                  value={cfg.openTime}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      operatingHoursConfig: { ...cfg, openTime: e.target.value || '08:00' },
+                    })
+                  }
+                  className="w-full h-9 px-3 bg-white border border-slate-200 focus:border-blue-900 rounded-xl text-xs font-bold text-slate-900 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Jam Tutup</label>
+                <input
+                  type="time"
+                  value={cfg.closeTime}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      operatingHoursConfig: { ...cfg, closeTime: e.target.value || '21:00' },
+                    })
+                  }
+                  className="w-full h-9 px-3 bg-white border border-slate-200 focus:border-blue-900 rounded-xl text-xs font-bold text-slate-900 outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1.5">
+                Hari Libur Mingguan (Opsional)
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {WEEKDAY_PILLS.map((p) => {
+                  const isClosed = cfg.closedDays.includes(p.day);
+                  return (
+                    <button
+                      key={p.day}
+                      type="button"
+                      onClick={() => toggleClosedDay(p.day)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                        isClosed
+                          ? 'bg-rose-600 text-white border-rose-600'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        )}
+
+        <p className="text-[10.5px] text-slate-600 leading-relaxed bg-white/80 px-3 py-2 rounded-xl border border-blue-100">
+          Layanan Express (&lt; 24 jam) dihitung berdasarkan jam buka aktif, sedangkan Reguler (&gt;= 24 jam) otomatis digeser ke jam buka berikutnya bila jatuh di luar jam operasional.
+        </p>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6 pb-28 sm:pb-16 font-sans animate-fadeIn">
@@ -808,6 +962,8 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
                     Bahan baku menu yang diproses kasir di toko ini akan otomatis dipotong langsung ke gudang yang dipilih.
                   </p>
                 </div>
+
+                {renderOperatingHoursSection()}
               </div>
 
               {/* Sticky Action Footer */}
@@ -922,6 +1078,8 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
                     Bahan baku menu yang diproses kasir di toko ini akan otomatis dipotong langsung ke gudang yang dipilih.
                   </p>
                 </div>
+
+                {renderOperatingHoursSection()}
 
                 {/* Status Operasional Toko (Canonical Pill Toggle Switch) */}
                 <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between">

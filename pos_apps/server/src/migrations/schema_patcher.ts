@@ -1565,6 +1565,13 @@ WHERE c.id = sub.customer_id AND (c.total_spent = 0 OR c.visit_count = 0 OR c.lo
       ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "void_pin_hash" TEXT;
     `,
   },
+  {
+    id: '2026_11_29_add_outlets_operating_hours_config',
+    description: 'Menambahkan kolom operating_hours_config pada tabel outlets untuk pengaturan jam buka, tutup, dan hari libur operasional',
+    sql: `
+      ALTER TABLE "outlets" ADD COLUMN IF NOT EXISTS "operating_hours_config" JSONB;
+    `,
+  },
 ];
 
 const SCHEMA_PATCHER_LOCK_KEY = 88442211;

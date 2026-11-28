@@ -38,6 +38,13 @@ const updateFeesSchema = z.object({
   supervisorPin: z.string().optional(),
 });
 
+const operatingHoursConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  openTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Format jam buka harus HH:mm').default('08:00'),
+  closeTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Format jam tutup harus HH:mm').default('21:00'),
+  closedDays: z.array(z.number().int().min(0).max(6)).default([]),
+});
+
 const createOutletSchema = z.object({
   name: z.string().min(2, 'Nama toko / outlet minimal 2 karakter'),
   address: z.string().optional(),
@@ -47,6 +54,7 @@ const createOutletSchema = z.object({
   feesConfig: z.array(feeItemSchema).optional(),
   industries: z.array(z.string()).optional(),
   businessId: z.string().uuid().optional().nullable(),
+  operatingHoursConfig: operatingHoursConfigSchema.optional().nullable(),
 });
 
 const updateOutletSchema = z.object({
@@ -59,6 +67,7 @@ const updateOutletSchema = z.object({
   googleReviewUrl: z.string().optional().nullable(),
   industries: z.array(z.string()).optional(),
   businessId: z.string().uuid().optional().nullable(),
+  operatingHoursConfig: operatingHoursConfigSchema.optional().nullable(),
   receiptConfig: z.object({
     paperSize: z.enum(['58mm', '80mm']).default('58mm'),
     footerText: z.string().optional(),
@@ -227,7 +236,14 @@ export const createOutlet = async (req: Request, res: Response) => {
       });
     }
 
-    const { name, address, phone, isWarehouse, warehouseId, feesConfig, industries, businessId } = parseResult.data;
+    const { name, address, phone, isWarehouse, warehouseId, feesConfig, industries, businessId, operatingHoursConfig } = parseResult.data;
+
+    if (operatingHoursConfig && operatingHoursConfig.enabled && operatingHoursConfig.closeTime <= operatingHoursConfig.openTime) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Jam tutup operasional harus lebih besar dari jam buka.',
+      });
+    }
 
     // Guardrail: Validasi businessId jika dikirimkan
     let targetBusiness: any = null;
@@ -349,16 +365,18 @@ export const createOutlet = async (req: Request, res: Response) => {
         outlet.warehouseId = effectiveWarehouseId;
       }
 
-      if (businessId || effectiveIndustries) {
+      if (businessId || effectiveIndustries || operatingHoursConfig !== undefined) {
         await tx.outlet.update({
           where: { id: outlet.id },
           data: {
             ...(businessId && { businessId }),
             ...(effectiveIndustries && { industries: effectiveIndustries }),
+            ...(operatingHoursConfig !== undefined && { operatingHoursConfig: operatingHoursConfig as any }),
           },
         });
         if (businessId) outlet.businessId = businessId;
         if (effectiveIndustries) outlet.industries = effectiveIndustries;
+        if (operatingHoursConfig !== undefined) outlet.operatingHoursConfig = operatingHoursConfig;
       }
 
       // Duplikasi master produk ke OutletProduct cabang baru (stok awal 0)
@@ -437,6 +455,17 @@ export const updateOutlet = async (req: Request, res: Response) => {
     }
 
     const updateData = { ...parseResult.data };
+
+    if (
+      updateData.operatingHoursConfig &&
+      updateData.operatingHoursConfig.enabled &&
+      updateData.operatingHoursConfig.closeTime <= updateData.operatingHoursConfig.openTime
+    ) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Jam tutup operasional harus lebih besar dari jam buka.',
+      });
+    }
 
     // Konversi logo struk jika berupa Base64 Data URL menjadi URL media tersimpan
     if (updateData.receiptConfig && typeof updateData.receiptConfig === 'object') {

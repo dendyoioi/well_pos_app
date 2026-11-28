@@ -61,6 +61,7 @@ import { api, customerApi, attendanceApi } from '../services/api';
 import { useDialog } from '../context/DialogContext';
 import { WhatsAppInput, CurrencyInput } from '../components/ui';
 import { setOfflineCache, getOfflineCache, formatCacheTime } from '../utils/offlineDataCache';
+import { calculateLaundryEstimatedReadyAt, normalizeOperatingHoursConfig } from '../utils/laundrySla';
 import { LaundryReceiptModal } from '../components/laundry/LaundryReceiptModal';
 import { CustomerPreferenceBadges } from '../components/laundry/CustomerPreferenceBadges';
 import { CustomerPreferenceModal } from '../components/laundry/CustomerPreferenceModal';
@@ -1064,7 +1065,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
     let subtotal = 0;
     let totalKg = 0;
     let totalPcs = 0;
-    let maxHours = 24;
+    let maxHours = cartItems.length > 0 ? 0 : 24;
 
     cartItems.forEach((item) => {
       subtotal += item.subtotal;
@@ -1076,8 +1077,16 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
         maxHours = item.estimatedReadyHours;
       }
     });
+    if (maxHours <= 0) {
+      maxHours = 24;
+    }
 
-    const readyDate = new Date(Date.now() + maxHours * 3600 * 1000);
+    const readyDate = calculateLaundryEstimatedReadyAt(
+      new Date(),
+      maxHours,
+      activeOutlet?.operatingHoursConfig,
+      activeOutlet?.timezone
+    );
 
     // 1. Diskon Voucher Terkelola (Pilar 2)
     let promoDiscount = 0;
@@ -1168,6 +1177,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
     pointsToRedeem,
     selectedCustomer,
     pointValueIdr,
+    activeOutlet,
   ]);
 
   // Transaksi Baru (Reset Form & Keranjang)
@@ -1756,23 +1766,33 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
         {/* Bagian 2: Ringkasan Finansial, Moda Antar-Jemput & Opsi Pembayaran */}
         <div className="bg-white p-3 space-y-2.5">
           {/* Info Estimasi Selesai */}
-          {cartItems.length > 0 && (
-            <div className="p-2 rounded-xl bg-blue-50/80 border border-blue-200 flex items-center justify-between text-xs text-blue-950">
-              <span className="flex items-center gap-1 font-semibold">
-                <Clock className="w-3.5 h-3.5 text-blue-700" />
-                Estimasi Selesai:
-              </span>
-              <span className="font-black text-blue-900">
-                {cartTotals.readyDate.toLocaleDateString('id-ID', {
-                  weekday: 'short',
-                  day: 'numeric',
-                  month: 'short',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
-              </span>
-            </div>
-          )}
+          {cartItems.length > 0 && (() => {
+            const opHours = normalizeOperatingHoursConfig(activeOutlet?.operatingHoursConfig);
+            return (
+              <div className="p-2 rounded-xl bg-blue-50/80 border border-blue-200 flex items-center justify-between gap-2 text-xs text-blue-950">
+                <div className="min-w-0">
+                  <span className="flex items-center gap-1 font-semibold">
+                    <Clock className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                    <span>Estimasi Selesai:</span>
+                  </span>
+                  {opHours.enabled && (
+                    <span className="text-[10px] text-blue-700/85 font-medium block pl-4">
+                      Mengikuti jam buka {opHours.openTime}–{opHours.closeTime}
+                    </span>
+                  )}
+                </div>
+                <span className="font-black text-blue-900 text-right shrink-0">
+                  {cartTotals.readyDate.toLocaleDateString('id-ID', {
+                    weekday: 'short',
+                    day: 'numeric',
+                    month: 'short',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </div>
+            );
+          })()}
 
           {/* Opsi Pengantaran & Penjemputan Pelanggan (Delivery) */}
           <div className="space-y-1.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200">

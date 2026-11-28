@@ -341,6 +341,7 @@ model Outlet {
   laundryDeliveryConfig Json? @map("laundry_delivery_config")
   laundryCommissionConfig Json? @map("laundry_commission_config")
   laundryDepositConfig Json? @map("laundry_deposit_config")
+  operatingHoursConfig Json? @map("operating_hours_config")
   googleReviewUrl      String? @map("google_review_url")
   isActive      Boolean   @default(true) @map("is_active")
   createdAt     DateTime  @default(now()) @map("created_at")

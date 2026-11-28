@@ -161,6 +161,8 @@ export const loginWithPassword = async (req: Request, res: Response) => {
             address: true,
             phone: true,
             industries: true,
+            timezone: true,
+            operatingHoursConfig: true,
           },
         },
         tenant: {
@@ -342,6 +344,8 @@ export const loginWithPin = async (req: Request, res: Response) => {
             address: true,
             phone: true,
             industries: true,
+            timezone: true,
+            operatingHoursConfig: true,
           },
         },
         tenant: {
@@ -462,6 +466,8 @@ export const getProfile = async (req: Request, res: Response) => {
             phone: true,
             isActive: true,
             industries: true,
+            timezone: true,
+            operatingHoursConfig: true,
           },
         },
         tenant: {
@@ -612,6 +618,8 @@ export const pairDevice = async (req: Request, res: Response) => {
             address: true,
             phone: true,
             industries: true,
+            timezone: true,
+            operatingHoursConfig: true,
           },
         },
         tenant: {

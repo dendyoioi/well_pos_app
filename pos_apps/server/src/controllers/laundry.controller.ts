@@ -11,6 +11,7 @@ import { storageService } from '../services/storage.service';
 import { promotionService } from '../services/promotion.service';
 import { loyaltyService } from '../services/loyalty.service';
 import { verifyVoidPin } from '../utils/voidPinAuth';
+import { calculateLaundryEstimatedReadyAt } from '../utils/laundrySla';
 
 // ==========================================
 // 1. SCHEMAS
@@ -2008,8 +2009,17 @@ export const createLaundryOrder = async (req: Request, res: Response) => {
     });
     const invoiceNumber = `LD-${dateStr}-${String(orderCountToday + 1).padStart(4, '0')}`;
 
-    // Waktu estimasi selesai
-    const estimatedReadyAt = new Date(Date.now() + estimatedReadyHours * 3600 * 1000);
+    // Waktu estimasi selesai berbasis jam buka, jam tutup, dan hari libur operasional outlet (Hybrid SLA)
+    const outletSchedule = await prisma.outlet.findUnique({
+      where: { id: outletId },
+      select: { timezone: true, operatingHoursConfig: true },
+    });
+    const estimatedReadyAt = calculateLaundryEstimatedReadyAt(
+      new Date(),
+      estimatedReadyHours,
+      (outletSchedule?.operatingHoursConfig as any) || null,
+      outletSchedule?.timezone
+    );
 
     // Cari shift kasir aktif di outlet untuk pelacakan kas laci
     const activeShift = await prisma.shift.findFirst({

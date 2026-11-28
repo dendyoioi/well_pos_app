@@ -386,6 +386,13 @@ export interface OutletLoyaltyConfig {
   minPointsToRedeem?: number; // default: 10 (minimal tukar 10 poin)
 }
 
+export interface OutletOperatingHoursConfig {
+  enabled: boolean;
+  openTime: string; // "HH:mm", default "08:00"
+  closeTime: string; // "HH:mm", default "21:00"
+  closedDays: number[]; // 0=Minggu .. 6=Sabtu
+}
+
 export interface Outlet {
   id: string;
   tenantId?: string | null;
@@ -403,6 +410,7 @@ export interface Outlet {
   channelsConfig?: SalesChannelConfig[] | null;
   paymentConfig?: PaymentConfig | null;
   loyaltyConfig?: OutletLoyaltyConfig | null;
+  operatingHoursConfig?: OutletOperatingHoursConfig | null;
   timezone?: string | null;
   attendanceConfig?: any;
   industries?: string[] | null;
