@@ -28,6 +28,7 @@ import {
   AlertTriangle,
   Wallet,
   MoreHorizontal,
+  Package,
 } from 'lucide-react';
 import type { Outlet } from '../types/outlet';
 import { api, authStorage } from '../services/api';
@@ -83,6 +84,8 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
   const [rackAssignModalOpen, setRackAssignModalOpen] = useState(false);
   const [targetOrderForRack, setTargetOrderForRack] = useState<LaundryQueueOrder | null>(null);
   const [chosenRackCode, setChosenRackCode] = useState('');
+  const [rackPackageCount, setRackPackageCount] = useState<number>(1);
+  const [rackPackageNotes, setRackPackageNotes] = useState<string>('');
   const [assigningRack, setAssigningRack] = useState(false);
 
   // State Modal Penyerahan Cucian (Handover & Pelunasan)
@@ -90,6 +93,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
   const [targetOrderForHandover, setTargetOrderForHandover] = useState<LaundryQueueOrder | null>(null);
   const [handoverPayMethod, setHandoverPayMethod] = useState<'CASH' | 'QRIS' | 'TRANSFER'>('CASH');
   const [pickedUpByName, setPickedUpByName] = useState('');
+  const [handoverPackageConfirmed, setHandoverPackageConfirmed] = useState<boolean>(false);
   const [processingHandover, setProcessingHandover] = useState(false);
 
   // State Notifikasi Toast WhatsApp Manual (wa.me) & Modal Pratinjau WA
@@ -259,7 +263,9 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
     // Jika beralih ke READY_FOR_PICKUP, minta alokasi rak
     if (nextStatus === 'READY_FOR_PICKUP') {
       setTargetOrderForRack(order);
-      setChosenRackCode(racks[0]?.code || 'RAK-A1');
+      setChosenRackCode(order.rackCode || racks[0]?.code || 'RAK-A1');
+      setRackPackageCount(Math.max(1, Number(order.packageCount || 1)));
+      setRackPackageNotes(order.packageNotes || '');
       setRackAssignModalOpen(true);
       return;
     }
@@ -268,6 +274,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
     if (nextStatus === 'COMPLETED') {
       setTargetOrderForHandover(order);
       setPickedUpByName(order.customerName);
+      setHandoverPackageConfirmed(false);
       setHandoverModalOpen(true);
       return;
     }
@@ -289,6 +296,8 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
       await api.updateLaundryOrderStatus(targetOrderForRack.orderId, {
         status: 'READY_FOR_PICKUP',
         rackCode: chosenRackCode.trim() || undefined,
+        packageCount: Math.max(1, Number(rackPackageCount || 1)),
+        packageNotes: rackPackageNotes.trim() || null,
       });
       setRackAssignModalOpen(false);
       setTargetOrderForRack(null);
@@ -344,6 +353,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
       ``,
       `• No. Nota: *${order.invoiceNumber}*`,
       ...(order.rackCode ? [`• Lokasi Rak: *${order.rackCode}*`] : []),
+      ...((order.packageCount || 1) > 1 ? [`• Jumlah Kemasan: *${order.packageCount} Bungkusan*`] : []),
       `• Status Pembayaran: *${isPaid ? 'LUNAS' : `BELUM LUNAS (Sisa: Rp ${remaining.toLocaleString('id-ID')})`}*`,
       ``,
       `🔍 Pantau detail nota di:`,
@@ -826,6 +836,14 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                                   <span>Rak {item.rackCode}</span>
                                 </span>
                               )}
+                              {(item.packageCount || 1) > 1 && (
+                                <span
+                                  title={item.packageNotes || ''}
+                                  className="px-1.5 py-0.5 rounded text-[9.5px] font-black bg-amber-100 text-amber-900 border border-amber-300 inline-flex items-center gap-1"
+                                >
+                                  <span>📦 {item.packageCount} Bungkusan</span>
+                                </span>
+                              )}
                               {(item as any).qcStatus === 'PASSED' && (
                                 <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                   ✓ QC Lolos
@@ -1176,6 +1194,53 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
               </div>
             </div>
 
+            <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-2xl space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
+                  <Package className="w-3.5 h-3.5 text-amber-700" />
+                  <span>Jumlah Pengemasan / Bungkusan</span>
+                </label>
+                <span className="text-[10px] font-bold text-amber-800">{rackPackageCount} koli</span>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[1, 2, 3, 4].map((num) => (
+                  <button
+                    key={num}
+                    type="button"
+                    onClick={() => setRackPackageCount(num)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-black border transition-all cursor-pointer ${
+                      rackPackageCount === num
+                        ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
+                        : 'bg-white text-slate-700 border-amber-200 hover:bg-amber-100/70'
+                    }`}
+                  >
+                    {num}
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  min={1}
+                  max={99}
+                  value={rackPackageCount}
+                  onChange={(e) => setRackPackageCount(Math.max(1, Math.min(99, parseInt(e.target.value, 10) || 1)))}
+                  className="w-18 px-2.5 py-1.5 text-xs rounded-lg border border-amber-300 bg-white font-mono font-bold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
+                  aria-label="Jumlah Pengemasan Custom"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-amber-900 mb-1">
+                  Catatan Rincian Kemasan (Opsional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Contoh: 2 plastik kiloan + 1 hanger jas"
+                  value={rackPackageNotes}
+                  onChange={(e) => setRackPackageNotes(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs rounded-xl border border-amber-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-900"
+                />
+              </div>
+            </div>
+
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
               <button
                 type="button"
@@ -1201,19 +1266,53 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
       {handoverModalOpen && targetOrderForHandover && (() => {
         const remaining = Math.max(0, targetOrderForHandover.grandTotal - (targetOrderForHandover.paidAmount || 0));
         const needPayment = remaining > 0;
+        const handoverPkgCount = Math.max(1, Number(targetOrderForHandover.packageCount || 1));
+        const requiresPkgVerification = handoverPkgCount > 1;
 
         return (
           <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-xs p-0 sm:p-4">
-            <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl p-5 space-y-4">
+            <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl p-5 space-y-4 max-h-[92dvh] overflow-y-auto">
               <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
                 <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-900 flex items-center justify-center font-bold">
                   <CheckCircle2 className="w-5 h-5" />
                 </div>
                 <div>
                   <h3 className="font-bold text-slate-900 text-sm">Penyerahan Cucian ke Pelanggan</h3>
-                  <p className="text-xs text-slate-500">Nota {targetOrderForHandover.invoiceNumber}</p>
+                  <p className="text-xs text-slate-500">
+                    Nota {targetOrderForHandover.invoiceNumber}
+                    {targetOrderForHandover.rackCode ? ` • Rak ${targetOrderForHandover.rackCode}` : ''}
+                    {` • ${handoverPkgCount} Bungkusan`}
+                  </p>
                 </div>
               </div>
+
+              {requiresPkgVerification && (
+                <div className="p-3.5 rounded-2xl bg-amber-50 border-2 border-amber-400 space-y-2.5 text-xs">
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-black text-amber-950 uppercase tracking-tight">
+                        PERHATIAN: Terdapat {handoverPkgCount} Pengemasan / Bungkusan
+                      </p>
+                      <p className="text-[11px] text-amber-900 font-semibold">
+                        Lokasi Rak: <span className="font-mono font-black">{targetOrderForHandover.rackCode || '-'}</span>
+                        {targetOrderForHandover.packageNotes ? ` • Rincian: ${targetOrderForHandover.packageNotes}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white border border-amber-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={handoverPackageConfirmed}
+                      onChange={(e) => setHandoverPackageConfirmed(e.target.checked)}
+                      className="w-4 h-4 text-blue-900 rounded mt-0.5 cursor-pointer shrink-0"
+                    />
+                    <span className="text-[11px] font-bold text-slate-800 leading-snug">
+                      Semua {handoverPkgCount} bungkusan sudah dicek lengkap &amp; siap diserahkan
+                    </span>
+                  </label>
+                </div>
+              )}
 
               {/* Status Tagihan */}
               {needPayment ? (
@@ -1278,9 +1377,9 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                 </button>
                 <button
                   type="button"
-                  disabled={processingHandover}
+                  disabled={processingHandover || (requiresPkgVerification && !handoverPackageConfirmed)}
                   onClick={handleConfirmHandover}
-                  className="px-5 py-2 text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white rounded-xl shadow-xs disabled:opacity-50 flex items-center gap-1.5"
+                  className="px-5 py-2 text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white rounded-xl shadow-xs disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 cursor-pointer"
                 >
                   {needPayment && <Coins className="w-3.5 h-3.5" />}
                   <span>{processingHandover ? 'Memproses...' : needPayment ? 'Lunasi & Serahkan' : 'Serahkan Pakaian'}</span>

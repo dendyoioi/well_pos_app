@@ -561,6 +561,15 @@ export const DriverAssignmentBoardPanel: React.FC<DriverAssignmentBoardPanelProp
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-900">
                       Antar: {delivery.laundryDetail?.deliveryStatus || 'PENDING'}
                     </span>
+                    {(delivery.laundryDetail?.packageCount || 1) > 1 && (
+                      <span
+                        title={delivery.laundryDetail?.packageNotes || ''}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-black bg-amber-100 text-amber-900 border border-amber-300"
+                      >
+                        <Package className="w-3 h-3 text-amber-700" />
+                        <span>{delivery.laundryDetail?.packageCount} Bungkusan</span>
+                      </span>
+                    )}
                     {(delivery.laundryDetail?.deliveryAttemptCount || 0) > 0 && (
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800">
                         Gagal Antar {delivery.laundryDetail?.deliveryAttemptCount}x

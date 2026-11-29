@@ -1716,6 +1716,8 @@ model LaundryOrderDetail {
   qcCheckedById    String?   @map("qc_checked_by_id")
   qcCheckedByName  String?   @map("qc_checked_by_name")
   totalPieces      Int       @default(0) @map("total_pieces")
+  packageCount     Int       @default(1) @map("package_count")
+  packageNotes     String?   @map("package_notes")
   perfumeVariant   String?   @map("perfume_variant")
   transferStatus   String?   @default("AT_OUTLET") @map("transfer_status") // 'AT_OUTLET', 'IN_TRANSIT_TO_WORKSHOP', 'AT_WORKSHOP', 'IN_TRANSIT_TO_OUTLET'
   workshopOutletId String?   @map("workshop_outlet_id")

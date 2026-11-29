@@ -13,6 +13,7 @@ import {
   X,
   RefreshCw,
   Edit2,
+  Package,
 } from 'lucide-react';
 import type { Outlet } from '../types/outlet';
 import { api } from '../services/api';
@@ -662,16 +663,33 @@ export const LaundryRacksView: React.FC<LaundryRacksViewProps> = ({ activeOutlet
                             )}
                           </div>
 
-                          <div className="flex items-center justify-between text-xs">
+                          <div className="flex items-center justify-between gap-2 text-xs">
                             <span className="font-extrabold text-slate-800">{order.customerName}</span>
-                            <span
-                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                                isPaid ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
-                              }`}
-                            >
-                              {isPaid ? 'LUNAS' : 'BELUM LUNAS'}
-                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {(order.packageCount || 1) > 1 && (
+                                <span
+                                  title={order.packageNotes || ''}
+                                  className="inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300"
+                                >
+                                  <Package className="w-3 h-3 text-amber-700" />
+                                  <span>{order.packageCount} Bungkusan</span>
+                                </span>
+                              )}
+                              <span
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                  isPaid ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {isPaid ? 'LUNAS' : 'BELUM LUNAS'}
+                              </span>
+                            </div>
                           </div>
+
+                          {order.packageNotes && (order.packageCount || 1) > 1 && (
+                            <p className="text-[10.5px] text-amber-900 bg-amber-50/80 border border-amber-200 rounded-lg px-2 py-1 font-medium">
+                              Kemasan: {order.packageNotes}
+                            </p>
+                          )}
 
                           <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-200/60">
                             <span>

@@ -203,17 +203,40 @@ export const CustomerLaundryPortalPage: React.FC<CustomerLaundryPortalPageProps>
   };
 
   const renderStageLabel = (stage?: string) => {
-    switch (stage) {
+    switch (String(stage || '').toUpperCase()) {
       case 'DROP_OFF':
         return 'Diterima';
+      case 'LABEL':
+      case 'TAGGING':
+        return 'Label & Tagging';
+      case 'SORTIR':
+      case 'SORTING':
+        return 'Sortir & QC Helai';
+      case 'CLEANING':
+        return 'Cleaning Awal';
+      case 'SPOTTING':
+        return 'Spotting Noda';
+      case 'DETAILING':
+        return 'Detailing & Proteksi';
+      case 'CUCI':
       case 'WASHING':
         return 'Sedang Dicuci';
+      case 'KERING':
       case 'DRYING':
         return 'Pengeringan';
+      case 'SETRIKA':
       case 'IRONING':
         return 'Sedang Disetrika';
+      case 'EXTRA_SETRIKA':
+        return 'Extra Setrika / Finishing';
+      case 'LIPAT':
+      case 'FOLDING':
+        return 'Pelipatan (Folding)';
+      case 'PENGEMASAN':
+      case 'PACKING':
       case 'QC_PACKING':
-        return 'Quality Control / Packing';
+        return 'Pengemasan (Packing)';
+      case 'RACK_STORAGE':
       case 'READY':
         return 'Siap Diambil / Diantar';
       case 'HANDOVER':

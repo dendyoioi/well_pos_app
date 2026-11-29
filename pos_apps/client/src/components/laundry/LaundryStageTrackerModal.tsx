@@ -17,10 +17,34 @@ import {
   Package,
   Scale,
   ChevronDown,
+  AlertTriangle,
+  ShieldAlert,
+  Wrench,
 } from 'lucide-react';
-import type { LaundryQueueOrder, LaundryStageLog, LaundryProductionStageKey, LaundryMachine } from '../../types/laundry';
+import type {
+  LaundryQueueOrder,
+  LaundryStageLog,
+  LaundryProductionStageKey,
+  LaundryMachine,
+  ProductionStageDefinition,
+} from '../../types/laundry';
 import { LAUNDRY_11_STAGES } from '../../types/laundry';
 import { api } from '../../services/api';
+
+const TRACKER_STAGE_ALIAS: Record<string, string> = {
+  TAGGING: 'LABEL',
+  SORTING: 'SORTIR',
+  WASHING: 'CUCI',
+  DRYING: 'KERING',
+  IRONING: 'SETRIKA',
+  FOLDING: 'LIPAT',
+  PACKING: 'PENGEMASAN',
+};
+
+const normalizeTrackerStage = (raw?: string | null): string => {
+  const upper = String(raw || '').trim().toUpperCase();
+  return TRACKER_STAGE_ALIAS[upper] || upper;
+};
 
 interface LaundryStageTrackerModalProps {
   isOpen: boolean;
@@ -36,6 +60,7 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
   onStageUpdated,
 }) => {
   const [logs, setLogs] = useState<LaundryStageLog[]>([]);
+  const [resolvedStages, setResolvedStages] = useState<ProductionStageDefinition[] | null>(null);
   const [loadingLogs, setLoadingLogs] = useState(true);
   const [operatorName, setOperatorName] = useState('');
   const [stageNotes, setStageNotes] = useState('');
@@ -44,6 +69,9 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
   const [handoverPaymentMethod, setHandoverPaymentMethod] = useState<'CASH' | 'QRIS' | 'TRANSFER'>('CASH');
   const [machineName, setMachineName] = useState('');
   const [machines, setMachines] = useState<LaundryMachine[]>([]);
+  const [packageCount, setPackageCount] = useState<number>(1);
+  const [packageNotes, setPackageNotes] = useState<string>('');
+  const [handoverPkgConfirmed, setHandoverPkgConfirmed] = useState<boolean>(false);
   const [advancing, setAdvancing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -53,8 +81,21 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
       setLoadingLogs(true);
       setErrorMsg(null);
       const res = await api.getLaundryStageLogs(order.orderId);
-      if (res.status === 'success' && res.data?.logs) {
-        setLogs(res.data.logs);
+      if (res.status === 'success' && res.data) {
+        if (Array.isArray(res.data.logs)) {
+          setLogs(res.data.logs);
+        }
+        if (Array.isArray(res.data.stages) && res.data.stages.length > 0) {
+          setResolvedStages(res.data.stages);
+        } else {
+          setResolvedStages(null);
+        }
+        if (typeof res.data.packageCount === 'number' && res.data.packageCount >= 1) {
+          setPackageCount(res.data.packageCount);
+        }
+        if (res.data.packageNotes !== undefined) {
+          setPackageNotes(res.data.packageNotes || '');
+        }
       }
     } catch {
       setErrorMsg('Gagal memuat riwayat log tahapan');
@@ -67,6 +108,9 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
     if (isOpen && order) {
       setTargetRackCode(order.rackCode || 'RAK-A1');
       setPickedUpByName(order.customerName || '');
+      setPackageCount(Math.max(1, Number(order.packageCount || 1)));
+      setPackageNotes(order.packageNotes || '');
+      setHandoverPkgConfirmed(false);
       fetchStageLogs();
       api.getLaundryMachines()
         .then((res) => {
@@ -80,21 +124,78 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
 
   if (!isOpen || !order) return null;
 
-  // Tentukan tahapan aktif saat ini
+  const dynamicStepperStages = (() => {
+    if (resolvedStages && resolvedStages.length > 0) {
+      const middle = resolvedStages.map((s, idx) => ({
+        key: s.key,
+        sequence: idx + 2,
+        label: `${idx + 2}. ${s.name}`,
+        shortLabel: s.name,
+        macroStatus: s.macroStatus || 'RECEIVED',
+        description: s.description || `Tahap ${s.name}`,
+      }));
+      const totalLen = middle.length + 3;
+      return [
+        {
+          key: 'DROP_OFF',
+          sequence: 1,
+          label: '1. Drop-off (Timbang)',
+          shortLabel: 'Drop-off',
+          macroStatus: 'RECEIVED',
+          description: 'Penerimaan & timbangan awal kasir',
+        },
+        ...middle,
+        {
+          key: 'RACK_STORAGE',
+          sequence: totalLen - 1,
+          label: `${totalLen - 1}. Masuk Rak (Siap Ambil)`,
+          shortLabel: 'Di Rak',
+          macroStatus: 'READY_FOR_PICKUP',
+          description: 'Penempatan ke slot rak simpan & notifikasi pelanggan',
+        },
+        {
+          key: 'HANDOVER',
+          sequence: totalLen,
+          label: `${totalLen}. Penyerahan (Selesai)`,
+          shortLabel: 'Selesai',
+          macroStatus: 'COMPLETED',
+          description: 'Penyerahan pakaian bersih ke pelanggan & pelunasan kasir',
+        },
+      ];
+    }
+    return LAUNDRY_11_STAGES.map((s) => ({ ...s }));
+  })();
+
+  // Tentukan tahapan aktif saat ini dengan normalisasi alias key
   const currentStageKey = (order.currentStage || 'DROP_OFF') as LaundryProductionStageKey;
-  const currentStageIndex = LAUNDRY_11_STAGES.findIndex((s) => s.key === currentStageKey);
+  const canonicalCurrent = normalizeTrackerStage(currentStageKey);
+  const currentStageIndexRaw = dynamicStepperStages.findIndex(
+    (s) => normalizeTrackerStage(s.key) === canonicalCurrent
+  );
+  const currentStageIndex = currentStageIndexRaw >= 0 ? currentStageIndexRaw : 0;
   const nextStage =
-    currentStageIndex >= 0 && currentStageIndex < LAUNDRY_11_STAGES.length - 1
-      ? LAUNDRY_11_STAGES[currentStageIndex + 1]
+    currentStageIndex < dynamicStepperStages.length - 1
+      ? dynamicStepperStages[currentStageIndex + 1]
       : null;
 
-  const isCompleted = currentStageKey === 'HANDOVER';
+  const isCompleted = canonicalCurrent === 'HANDOVER';
   const remainingAmount = Math.max(0, order.grandTotal - (order.paidAmount || 0));
   const needPayment = remainingAmount > 0;
+  const nextCanonKey = normalizeTrackerStage(nextStage?.key);
+  const isPackingOrRackNext = nextCanonKey === 'PENGEMASAN' || nextCanonKey === 'RACK_STORAGE';
+  const isWashingNext = nextCanonKey === 'CUCI';
+  const isDryingNext = nextCanonKey === 'KERING';
+  const effectivePackageCount = Math.max(1, Number(packageCount || order.packageCount || 1));
+  const effectivePackageNotes = packageNotes.trim() || order.packageNotes || '';
+  const requiresHandoverPkgCheck = nextCanonKey === 'HANDOVER' && effectivePackageCount > 1;
 
   const handleAdvanceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nextStage) return;
+    if (requiresHandoverPkgCheck && !handoverPkgConfirmed) {
+      setErrorMsg(`Harap centang konfirmasi kelengkapan ${effectivePackageCount} bungkusan terlebih dahulu.`);
+      return;
+    }
 
     try {
       setAdvancing(true);
@@ -106,17 +207,22 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
         notes: stageNotes.trim() || undefined,
       };
 
-      if (nextStage.key === 'RACK_STORAGE') {
+      if (isPackingOrRackNext) {
+        payload.packageCount = effectivePackageCount;
+        payload.packageNotes = packageNotes.trim() || null;
+      }
+
+      if (nextCanonKey === 'RACK_STORAGE') {
         payload.rackCode = targetRackCode.trim() || 'RAK-A1';
       }
 
-      if (nextStage.key === 'WASHING' || nextStage.key === 'DRYING') {
+      if (isWashingNext || isDryingNext) {
         if (machineName.trim()) {
           payload.machineName = machineName.trim().toUpperCase();
         }
       }
 
-      if (nextStage.key === 'HANDOVER') {
+      if (nextCanonKey === 'HANDOVER') {
         payload.pickedUpBy = pickedUpByName.trim() || order.customerName;
         if (needPayment) {
           payload.paymentMethod = handoverPaymentMethod;
@@ -128,9 +234,10 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
         setOperatorName('');
         setStageNotes('');
         setMachineName('');
+        setHandoverPkgConfirmed(false);
         onStageUpdated();
         fetchStageLogs();
-        if (nextStage.key === 'HANDOVER') {
+        if (nextCanonKey === 'HANDOVER') {
           onClose();
         }
       } else {
@@ -143,25 +250,30 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
     }
   };
 
-  const getStageIcon = (key: LaundryProductionStageKey) => {
-    switch (key) {
+  const getStageIcon = (key: string) => {
+    switch (normalizeTrackerStage(key)) {
       case 'DROP_OFF':
         return <Scale className="w-3.5 h-3.5" />;
-      case 'TAGGING':
+      case 'LABEL':
         return <Tag className="w-3.5 h-3.5" />;
-      case 'SORTING':
+      case 'SORTIR':
         return <Filter className="w-3.5 h-3.5" />;
-      case 'SPOTTING':
+      case 'CLEANING':
         return <Sparkles className="w-3.5 h-3.5" />;
-      case 'WASHING':
+      case 'SPOTTING':
+        return <ShieldAlert className="w-3.5 h-3.5" />;
+      case 'DETAILING':
+        return <Wrench className="w-3.5 h-3.5" />;
+      case 'CUCI':
         return <Waves className="w-3.5 h-3.5" />;
-      case 'DRYING':
+      case 'KERING':
         return <Wind className="w-3.5 h-3.5" />;
-      case 'IRONING':
+      case 'SETRIKA':
+      case 'EXTRA_SETRIKA':
         return <Flame className="w-3.5 h-3.5" />;
-      case 'FOLDING':
+      case 'LIPAT':
         return <Layers className="w-3.5 h-3.5" />;
-      case 'PACKING':
+      case 'PENGEMASAN':
         return <Package className="w-3.5 h-3.5" />;
       case 'RACK_STORAGE':
         return <Archive className="w-3.5 h-3.5" />;
@@ -182,11 +294,17 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
               <Layers className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-bold text-slate-900 text-sm">Alur 11 Tahapan Produksi &amp; Quality Control</h3>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="font-bold text-slate-900 text-sm">Alur Tahapan Produksi &amp; Quality Control</h3>
                 <span className="font-mono text-xs font-bold text-blue-900 px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200">
                   #{order.invoiceNumber}
                 </span>
+                {effectivePackageCount > 1 && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-black">
+                    <Package className="w-3 h-3" />
+                    <span>{effectivePackageCount} Bungkusan</span>
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-500">
                 {order.customerName} • {order.serviceName} ({order.totalWeightKg ? `${order.totalWeightKg} Kg` : `${order.totalPieces} Pcs`}) • Aroma: {order.perfumeVariant}
@@ -211,20 +329,21 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
             </div>
           )}
 
-          {/* Stepper Visual 11 Tahapan Produksi */}
+          {/* Stepper Visual Tahapan Produksi Dinamis */}
           <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80">
             <div className="flex items-center justify-between mb-3">
               <span className="text-xs font-black uppercase tracking-wider text-slate-600">
-                Tracking 11 Tahapan Produksi (Baku &amp; Terkunci)
+                Tracking Tahapan SOP Layanan ({dynamicStepperStages.length} Tahap)
               </span>
               <span className="text-[11px] font-bold text-blue-900">
-                Tahap {currentStageIndex + 1} dari 11
+                Tahap {currentStageIndex + 1} dari {dynamicStepperStages.length}
               </span>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-              {LAUNDRY_11_STAGES.map((stg, idx) => {
-                const logForStage = logs.find((l) => l.stage === stg.key);
+              {dynamicStepperStages.map((stg, idx) => {
+                const stgCanon = normalizeTrackerStage(stg.key);
+                const logForStage = logs.find((l) => normalizeTrackerStage(l.stage) === stgCanon);
                 const isPassed = idx < currentStageIndex || (idx === currentStageIndex && isCompleted);
                 const isCurrent = idx === currentStageIndex && !isCompleted;
 
@@ -304,8 +423,8 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                   </div>
                 </div>
 
-                {/* Khusus Tahap Masuk Rak (Stage 10): Alokasi Nomor Rak */}
-                {nextStage.key === 'RACK_STORAGE' && (
+                {/* Khusus Tahap Masuk Rak: Alokasi Nomor Rak */}
+                {nextCanonKey === 'RACK_STORAGE' && (
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Nomor Slot Rak Penyimpanan <span className="text-rose-500">*</span>
@@ -324,22 +443,72 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                   </div>
                 )}
 
+                {/* Khusus Tahap Packing / Masuk Rak: Jumlah Pengemasan / Bungkusan (Koli) */}
+                {isPackingOrRackNext && (
+                  <div className="sm:col-span-2 p-3 bg-amber-50/70 rounded-xl border border-amber-200 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
+                        <Package className="w-3.5 h-3.5 text-amber-700" />
+                        <span>Jumlah Pengemasan / Bungkusan (Koli)</span>
+                      </label>
+                      <span className="text-[10px] font-bold text-amber-800">Default 1 bungkusan</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {[1, 2, 3, 4].map((num) => (
+                        <button
+                          key={num}
+                          type="button"
+                          onClick={() => setPackageCount(num)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-black border transition-all cursor-pointer ${
+                            packageCount === num
+                              ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
+                              : 'bg-white text-slate-700 border-amber-200 hover:bg-amber-100/70'
+                          }`}
+                        >
+                          {num} Bungkusan
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min={1}
+                        max={99}
+                        value={packageCount}
+                        onChange={(e) => setPackageCount(Math.max(1, Math.min(99, parseInt(e.target.value, 10) || 1)))}
+                        className="w-20 px-2.5 py-1.5 text-xs rounded-lg border border-amber-300 bg-white font-mono font-bold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
+                        aria-label="Jumlah Pengemasan Custom"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-amber-900 mb-1">
+                        Rincian Kemasan (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: 2 plastik kiloan + 1 hanger jas"
+                        value={packageNotes}
+                        onChange={(e) => setPackageNotes(e.target.value)}
+                        className="w-full px-3 py-1.5 text-xs rounded-xl border border-amber-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-900 font-medium"
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {/* Khusus Tahap Cuci & Pengering: Pemilihan / Input Nomor Mesin */}
-                {(nextStage.key === 'WASHING' || nextStage.key === 'DRYING') && (
+                {(isWashingNext || isDryingNext) && (
                   <div className="sm:col-span-2 p-3 bg-blue-50/60 rounded-xl border border-blue-200 space-y-2">
                     <div className="flex items-center justify-between">
                       <label className="block text-xs font-bold text-blue-950">
-                        {nextStage.key === 'WASHING' ? 'Nomor Mesin Cuci (Washer)' : 'Nomor Mesin Pengering (Dryer)'}
+                        {isWashingNext ? 'Nomor Mesin Cuci (Washer)' : 'Nomor Mesin Pengering (Dryer)'}
                       </label>
                       <span className="text-[10px] text-blue-700 font-semibold">Pilih cepat atau ketik manual</span>
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {(() => {
-                        const targetType = nextStage.key === 'WASHING' ? 'WASHER' : 'DRYER';
+                        const targetType = isWashingNext ? 'WASHER' : 'DRYER';
                         const filtered = machines.filter((m) => m.machineType === targetType);
                         const list = filtered.length > 0
                           ? filtered
-                          : (nextStage.key === 'WASHING'
+                          : (isWashingNext
                               ? ['W-01', 'W-02', 'W-03', 'W-04']
                               : ['D-01', 'D-02', 'D-03', 'D-04']
                             ).map((c) => ({ id: c, code: c, name: c, machineType: targetType, status: 'ACTIVE' as const }));
@@ -370,7 +539,7 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                     </div>
                     <input
                       type="text"
-                      placeholder={nextStage.key === 'WASHING' ? 'Contoh: W-01 atau Washer-02' : 'Contoh: D-01 atau Dryer-03'}
+                      placeholder={isWashingNext ? 'Contoh: W-01 atau Washer-02' : 'Contoh: D-01 atau Dryer-03'}
                       value={machineName}
                       onChange={(e) => setMachineName(e.target.value)}
                       className="w-full px-3 py-1.5 text-xs rounded-xl border border-blue-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-900 font-mono font-bold uppercase"
@@ -440,11 +609,40 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                 </div>
               )}
 
+              {/* Peringatan Wajib Multi-Pengemasan saat Handover */}
+              {requiresHandoverPkgCheck && (
+                <div className="p-3.5 bg-amber-50 border-2 border-amber-400 rounded-2xl space-y-2.5 text-xs">
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-black text-amber-950 uppercase tracking-tight">
+                        PERHATIAN SERAH TERIMA: Nota ini terdiri dari {effectivePackageCount} Pengemasan / Bungkusan
+                      </p>
+                      <p className="text-[11px] text-amber-900 font-semibold">
+                        Lokasi Rak: <span className="font-mono font-black">{order.rackCode || targetRackCode || '-'}</span>
+                        {effectivePackageNotes ? ` • Rincian: ${effectivePackageNotes}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white border border-amber-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={handoverPkgConfirmed}
+                      onChange={(e) => setHandoverPkgConfirmed(e.target.checked)}
+                      className="w-4 h-4 text-blue-900 rounded mt-0.5 cursor-pointer shrink-0"
+                    />
+                    <span className="text-[11px] font-bold text-slate-800 leading-snug">
+                      Saya sudah mengecek seluruh {effectivePackageCount} bungkusan lengkap diserahkan ke pelanggan
+                    </span>
+                  </label>
+                </div>
+              )}
+
               <div className="flex items-center justify-end pt-2">
                 <button
                   type="submit"
-                  disabled={advancing}
-                  className="px-5 py-2.5 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-xs font-bold shadow-xs disabled:opacity-50 transition-colors flex items-center gap-2 cursor-pointer"
+                  disabled={advancing || (requiresHandoverPkgCheck && !handoverPkgConfirmed)}
+                  className="px-5 py-2.5 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-xs font-bold shadow-xs disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-2 cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>
@@ -487,11 +685,14 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-[11px] text-slate-700">
                     {logs.map((lg) => {
-                      const stg = LAUNDRY_11_STAGES.find((s) => s.key === lg.stage);
+                      const lgCanon = normalizeTrackerStage(lg.stage);
+                      const dynStg = dynamicStepperStages.find((s) => normalizeTrackerStage(s.key) === lgCanon);
+                      const fallbackStg = LAUNDRY_11_STAGES.find((s) => normalizeTrackerStage(s.key) === lgCanon);
+                      const stgLabel = dynStg?.label || fallbackStg?.label || lg.stage;
                       return (
                         <tr key={lg.id} className="hover:bg-slate-50/50">
                           <td className="py-2 px-3 font-bold text-slate-900">
-                            <div>{stg ? stg.label : lg.stage}</div>
+                            <div>{stgLabel}</div>
                             {lg.machineName && (
                               <span className="inline-block px-1.5 py-0.5 rounded bg-blue-100 text-blue-900 text-[9.5px] font-mono font-bold mt-0.5">
                                 Mesin: {lg.machineName}

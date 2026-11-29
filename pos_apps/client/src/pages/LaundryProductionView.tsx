@@ -62,6 +62,8 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
   const [rewashModalOpen, setRewashModalOpen] = useState(false);
   const [advancingId, setAdvancingId] = useState<string | null>(null);
   const [selectedMachines, setSelectedMachines] = useState<Record<string, string>>({});
+  const [packingPackageCounts, setPackingPackageCounts] = useState<Record<string, number>>({});
+  const [packingPackageNotes, setPackingPackageNotes] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [selectedOrderForIncident, setSelectedOrderForIncident] = useState<LaundryQueueOrder | null>(null);
@@ -343,11 +345,24 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
       setAdvancingId(order.id);
       const isWashing = current === 'WASHING' || current === 'CUCI';
       const isDrying = current === 'DRYING' || current === 'KERING';
+      const isPackingStage = current === 'PACKING' || current === 'PENGEMASAN';
       const machine = selectedMachines[order.id] || (isWashing ? 'W-01' : isDrying ? 'D-01' : undefined);
+      const pkgCount = isPackingStage
+        ? Math.max(1, packingPackageCounts[order.id] ?? order.packageCount ?? 1)
+        : undefined;
+      const pkgNote = isPackingStage
+        ? (packingPackageNotes[order.id] ?? order.packageNotes ?? '')
+        : undefined;
 
       const res = await api.advanceLaundryStage(order.id, {
         nextStage,
         machineName: machine,
+        ...(isPackingStage
+          ? {
+              packageCount: pkgCount,
+              packageNotes: pkgNote && pkgNote.trim() ? pkgNote.trim() : null,
+            }
+          : {}),
         notes: machine
           ? `Pengerjaan di mesin ${machine} selesai -> lanjut ke ${nextStage}`
           : `Pengerjaan stasiun selesai -> lanjut ke ${nextStage}`,
@@ -720,6 +735,9 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
               currentStage === 'DROP_OFF' || currentStage === 'TAGGING' || currentStage === 'LABEL' || currentStage === 'SORTING' || currentStage === 'SORTIR';
             const isWashing = currentStage === 'WASHING' || currentStage === 'CUCI';
             const isDrying = currentStage === 'DRYING' || currentStage === 'KERING';
+            const isAtPacking = currentStage === 'PACKING' || currentStage === 'PENGEMASAN';
+            const cardPkgCount = packingPackageCounts[order.id] ?? order.packageCount ?? 1;
+            const cardPkgNotes = packingPackageNotes[order.id] ?? order.packageNotes ?? '';
             const isAdvancing = advancingId === order.id;
             const slaStatus = getSlaStatus(order);
             const currentMachineTag = selectedMachines[order.id] || (isWashing ? 'W-01' : isDrying ? 'D-01' : undefined);
@@ -764,6 +782,16 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
                       <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-50 text-blue-900 border border-blue-200">
                         {stages.find((st) => st.key === currentStage || st.id === currentStage)?.name || order.currentStage || 'Drop-off'}
                       </span>
+
+                      {(order.packageCount || 1) > 1 && (
+                        <span
+                          title={order.packageNotes || undefined}
+                          className="px-2 py-0.5 rounded-full text-[9.5px] font-black bg-amber-100 text-amber-900 border border-amber-300 flex items-center gap-1"
+                        >
+                          <Package className="w-2.5 h-2.5 text-amber-700" />
+                          <span>{order.packageCount} Bungkusan</span>
+                        </span>
+                      )}
 
                       {/* SLA Alert Badge */}
                       {slaStatus === 'OVERDUE' ? (
@@ -855,6 +883,57 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
 
                 {/* Footer Action Buttons with Mobile-Ergonomic Touch Targets (>= 44px) */}
                 <div className="pt-3 border-t border-slate-100 flex flex-col gap-2">
+                  {!isAtSorting && isAtPacking && (
+                    <div className="w-full bg-amber-50/80 p-2.5 rounded-2xl border border-amber-200 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-amber-950">
+                        <span className="flex items-center gap-1">
+                          <Package className="w-3.5 h-3.5 text-amber-700" />
+                          <span>Jumlah Pengemasan / Bungkusan</span>
+                        </span>
+                        <span className="font-mono font-black text-amber-900">{cardPkgCount} koli</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {[1, 2, 3, 4].map((num) => (
+                          <button
+                            key={num}
+                            type="button"
+                            onClick={() =>
+                              setPackingPackageCounts((prev) => ({ ...prev, [order.id]: num }))
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-black border transition-all cursor-pointer ${
+                              cardPkgCount === num
+                                ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
+                                : 'bg-white text-slate-700 border-amber-200 hover:bg-amber-100/70'
+                            }`}
+                          >
+                            {num}
+                          </button>
+                        ))}
+                        <input
+                          type="number"
+                          min={1}
+                          max={99}
+                          value={cardPkgCount}
+                          onChange={(e) => {
+                            const val = Math.max(1, Math.min(99, parseInt(e.target.value, 10) || 1));
+                            setPackingPackageCounts((prev) => ({ ...prev, [order.id]: val }));
+                          }}
+                          className="w-16 px-2 py-1 text-[11px] rounded-lg border border-amber-300 bg-white font-mono font-bold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
+                          aria-label="Jumlah Pengemasan Custom"
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="Catatan rincian kemasan (cth: 2 plastik + 1 hanger)"
+                        value={cardPkgNotes}
+                        onChange={(e) =>
+                          setPackingPackageNotes((prev) => ({ ...prev, [order.id]: e.target.value }))
+                        }
+                        className="w-full px-2.5 py-1.5 text-[11px] rounded-xl border border-amber-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-900"
+                      />
+                    </div>
+                  )}
+
                   {!isAtSorting && (isWashing || isDrying) && (
                     <div className="w-full bg-slate-50 p-2.5 rounded-2xl border border-slate-200/80">
                       <div className="flex items-center justify-between text-[11px] mb-2 font-bold text-slate-600">

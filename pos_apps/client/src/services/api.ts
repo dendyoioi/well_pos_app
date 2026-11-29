@@ -2865,7 +2865,17 @@ export const api = {
     return res.json();
   },
 
-  updateLaundryOrderStatus: async (id: string, data: { status: string; rackCode?: string | null; pickedUpBy?: string | null; paymentMethod?: 'CASH' | 'QRIS' | 'TRANSFER' }): Promise<any> => {
+  updateLaundryOrderStatus: async (
+    id: string,
+    data: {
+      status: string;
+      rackCode?: string | null;
+      pickedUpBy?: string | null;
+      paymentMethod?: 'CASH' | 'QRIS' | 'TRANSFER';
+      packageCount?: number;
+      packageNotes?: string | null;
+    }
+  ): Promise<any> => {
     const res = await fetch(`/api/laundry/orders/${id}/status`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', ...authHeader() },
@@ -2960,6 +2970,8 @@ export const api = {
       pickedUpBy?: string;
       paymentMethod?: 'CASH' | 'QRIS' | 'TRANSFER';
       machineName?: string;
+      packageCount?: number;
+      packageNotes?: string | null;
     }
   ): Promise<any> => {
     const res = await fetch(`/api/laundry/orders/${id}/advance-stage`, {

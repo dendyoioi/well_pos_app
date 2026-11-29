@@ -97,7 +97,7 @@ export const StartShiftModal: React.FC<StartShiftModalProps> = ({
                 required
               />
               <p className="text-[11px] text-slate-500 mt-1">
-                Uang tunai fisik pecahan kecil untuk uang kembalian pembeli.
+                Uang tunai fisik pecahan kecil untuk uang kembalian pelanggan.
               </p>
             </div>
 
@@ -131,7 +131,7 @@ export const StartShiftModal: React.FC<StartShiftModalProps> = ({
                 rows={2}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Contoh: Cup awal 100, uang laci pas"
+                placeholder="Contoh: Uang laci pas, mesin & perlengkapan kasir siap operasional"
                 className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 focus:border-blue-900 focus:bg-white rounded-xl text-xs text-slate-800 outline-none transition-all resize-none leading-relaxed"
               />
             </div>

@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Printer,
   Smartphone,
@@ -13,6 +13,8 @@ import {
   Check,
   QrCode,
   MessageCircle,
+  MoreHorizontal,
+  ChevronUp,
 } from 'lucide-react';
 import type { LaundryQueueOrder } from '../../types/laundry';
 import type { Outlet } from '../../types/outlet';
@@ -21,6 +23,7 @@ import { printElementViaThermalIframe } from '../../utils/thermalPrinter';
 import { buildLaundryProductionTagEscPos, buildReceiptEscPos } from '../../utils/escpos';
 import { useDialog } from '../../context/DialogContext';
 import { WhatsAppSendPreviewModal } from '../ui/WhatsAppSendPreviewModal';
+import { generateQrDataUrl } from '../../utils/qrGenerator';
 
 interface LaundryReceiptModalProps {
   isOpen: boolean;
@@ -44,18 +47,81 @@ export const LaundryReceiptModal: React.FC<LaundryReceiptModalProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [waPreviewOpen, setWaPreviewOpen] = useState(false);
   const [waPreviewMessage, setWaPreviewMessage] = useState('');
+  const [actionMenuOpen, setActionMenuOpen] = useState(false);
+  const [trackingQrDataUrl, setTrackingQrDataUrl] = useState('');
+  const [tagQrDataUrl, setTagQrDataUrl] = useState('');
   const receiptPrintRef = useRef<HTMLDivElement>(null);
+  const actionMenuRef = useRef<HTMLDivElement>(null);
   const printerHub = useThermalPrinterHub();
 
+  const trackingUrl = order
+    ? typeof window !== 'undefined'
+      ? `${window.location.origin}/track/${encodeURIComponent(order.invoiceNumber)}`
+      : `https://wellpos.id/track/${encodeURIComponent(order.invoiceNumber)}`
+    : '';
+
+  const complaintUrl = order
+    ? typeof window !== 'undefined'
+      ? `${window.location.origin}/complaint/${encodeURIComponent(order.invoiceNumber)}`
+      : `https://wellpos.id/complaint/${encodeURIComponent(order.invoiceNumber)}`
+    : '';
+
+  useEffect(() => {
+    if (!isOpen || !order?.invoiceNumber) {
+      setTrackingQrDataUrl('');
+      setTagQrDataUrl('');
+      return;
+    }
+
+    let active = true;
+    Promise.all([
+      generateQrDataUrl(trackingUrl, 180),
+      generateQrDataUrl(order.invoiceNumber, 160),
+    ])
+      .then(([trackingQr, tagQr]) => {
+        if (!active) return;
+        setTrackingQrDataUrl(trackingQr);
+        setTagQrDataUrl(tagQr);
+      })
+      .catch((err) => {
+        console.error('Failed to generate local QR codes:', err);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isOpen, order?.invoiceNumber, trackingUrl]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setActionMenuOpen(false);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!actionMenuOpen) return;
+
+    const handleClickOutside = (event: MouseEvent) => {
+      if (actionMenuRef.current && !actionMenuRef.current.contains(event.target as Node)) {
+        setActionMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setActionMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [actionMenuOpen]);
+
   if (!isOpen || !order) return null;
-
-  const trackingUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}/track/${encodeURIComponent(order.invoiceNumber)}`
-    : `https://wellpos.id/track/${encodeURIComponent(order.invoiceNumber)}`;
-
-  const complaintUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}/complaint/${encodeURIComponent(order.invoiceNumber)}`
-    : `https://wellpos.id/complaint/${encodeURIComponent(order.invoiceNumber)}`;
 
   const handleCopyLink = () => {
     if (navigator?.clipboard?.writeText) {
@@ -65,7 +131,7 @@ export const LaundryReceiptModal: React.FC<LaundryReceiptModalProps> = ({
     }
   };
 
-  const handleDownloadQrCard = () => {
+  const handleDownloadQrCard = async () => {
     const canvas = document.createElement('canvas');
     canvas.width = 600;
     canvas.height = 780;
@@ -122,9 +188,9 @@ export const LaundryReceiptModal: React.FC<LaundryReceiptModalProps> = ({
     ctx.font = 'bold 18px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.fillText('Scan untuk Lacak Status Cucian', canvas.width / 2, 265);
 
-    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(trackingUrl)}`;
+    const qrUrl = (await generateQrDataUrl(trackingUrl, 350)) || trackingQrDataUrl;
+    if (!qrUrl) return;
     const qrImg = new Image();
-    qrImg.crossOrigin = 'anonymous';
 
     const triggerDownload = () => {
       try {
@@ -136,7 +202,6 @@ export const LaundryReceiptModal: React.FC<LaundryReceiptModalProps> = ({
         link.click();
         document.body.removeChild(link);
       } catch {
-        // Fallback jika canvas CORS security mencegah toDataURL
         const fallbackLink = document.createElement('a');
         fallbackLink.href = qrUrl;
         fallbackLink.download = `QR-Tracking-${order.invoiceNumber}.png`;
@@ -184,7 +249,11 @@ export const LaundryReceiptModal: React.FC<LaundryReceiptModalProps> = ({
   const handlePrintCustomerReceipt = async () => {
     const tabChanged = activeTab !== 'RECEIPT';
     setActiveTab('RECEIPT');
-    if (tabChanged) {
+    if (!trackingQrDataUrl) {
+      const generated = await generateQrDataUrl(trackingUrl, 180);
+      setTrackingQrDataUrl(generated);
+      await new Promise((r) => setTimeout(r, 40));
+    } else if (tabChanged) {
       await new Promise((r) => setTimeout(r, 80));
     }
     setPrintStatusMsg('Memproses pencetakan nota...');
@@ -212,7 +281,11 @@ export const LaundryReceiptModal: React.FC<LaundryReceiptModalProps> = ({
   const handlePrintProductionTag = async () => {
     const tabChanged = activeTab !== 'PRODUCTION_TAG';
     setActiveTab('PRODUCTION_TAG');
-    if (tabChanged) {
+    if (!tagQrDataUrl) {
+      const generated = await generateQrDataUrl(order.invoiceNumber, 160);
+      setTagQrDataUrl(generated);
+      await new Promise((r) => setTimeout(r, 40));
+    } else if (tabChanged) {
       await new Promise((r) => setTimeout(r, 80));
     }
     setPrintStatusMsg('Memproses pencetakan tag...');
@@ -423,14 +496,24 @@ Harap simpan pesan tanda terima ini saat pengambilan cucian. Terima kasih!`;
                   <div className="text-lg font-black text-slate-900 tracking-wider">
                     {order.invoiceNumber}
                   </div>
-                  <div className="flex justify-center py-1">
-                    <img
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent(
-                        order.invoiceNumber
-                      )}`}
-                      alt={order.invoiceNumber}
-                      className="w-24 h-24 object-contain mx-auto"
-                    />
+                  <div className="flex justify-center py-1 text-center">
+                    {tagQrDataUrl ? (
+                      <img
+                        src={tagQrDataUrl}
+                        alt={order.invoiceNumber}
+                        className={`receipt-qr-img block mx-auto object-contain border border-slate-200 rounded p-1 bg-white ${
+                          is58mm ? 'w-[72px] h-[72px]' : 'w-[84px] h-[84px]'
+                        }`}
+                      />
+                    ) : (
+                      <div
+                        className={`mx-auto flex items-center justify-center border border-slate-200 rounded bg-white text-[8px] text-slate-400 ${
+                          is58mm ? 'w-[72px] h-[72px]' : 'w-[84px] h-[84px]'
+                        }`}
+                      >
+                        Memuat QR...
+                      </div>
+                    )}
                   </div>
                   <div className="text-[9px] font-bold text-slate-600">
                     Pindai QR di Stasiun Cuci / Pengering
@@ -684,14 +767,24 @@ Harap simpan pesan tanda terima ini saat pengambilan cucian. Terima kasih!`;
               <div className="text-[9px] font-black uppercase tracking-wider text-blue-950">
                 PANTAU STATUS CUCIAN LIVE
               </div>
-              <div className="flex justify-center py-0.5">
-                <img
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(
-                    trackingUrl
-                  )}`}
-                  alt="QR Tracking"
-                  className="w-24 h-24 object-contain mx-auto border border-slate-200 rounded p-1 bg-white"
-                />
+              <div className="flex justify-center py-0.5 text-center">
+                {trackingQrDataUrl ? (
+                  <img
+                    src={trackingQrDataUrl}
+                    alt="QR Tracking"
+                    className={`receipt-qr-img block mx-auto object-contain border border-slate-200 rounded p-1 bg-white ${
+                      is58mm ? 'w-[72px] h-[72px]' : 'w-[84px] h-[84px]'
+                    }`}
+                  />
+                ) : (
+                  <div
+                    className={`mx-auto flex items-center justify-center border border-slate-200 rounded bg-white text-[8px] text-slate-400 ${
+                      is58mm ? 'w-[72px] h-[72px]' : 'w-[84px] h-[84px]'
+                    }`}
+                  >
+                    Memuat QR...
+                  </div>
+                )}
               </div>
               <div className="text-[9px] font-bold text-slate-700">
                 Pindai QR untuk pantau status cucian live
@@ -728,87 +821,156 @@ Harap simpan pesan tanda terima ini saat pengambilan cucian. Terima kasih!`;
       </div>
     </div>
 
-    {/* Sticky Action Footer */}
-    <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-      <div className="flex items-center gap-2 flex-wrap">
-        <button
-          type="button"
-          onClick={handleCopyLink}
-          className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-          title="Salin tautan pelacakan online ke clipboard"
-        >
-          {copiedLink ? (
-            <>
-              <Check className="w-3.5 h-3.5 text-emerald-600" />
-              <span className="text-emerald-700 font-bold">Tersalin!</span>
-            </>
-          ) : (
-            <>
-              <Copy className="w-3.5 h-3.5 text-slate-500" />
-              <span>Salin Link</span>
-            </>
-          )}
-        </button>
-        <button
-          type="button"
-          onClick={handleDownloadQrCard}
-          className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-          title="Download gambar QR Code untuk dibagikan ke pelanggan"
-        >
-          <QrCode className="w-3.5 h-3.5 text-blue-900" />
-          <span>Unduh QR</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleShareWhatsApp}
-          className="flex-1 sm:flex-none px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-          title="Pratinjau pesan nota sebelum dikirim via WhatsApp"
-        >
-          <MessageCircle className="w-3.5 h-3.5" />
-          <span>Kirim via WhatsApp</span>
-        </button>
-      </div>
+    {/* Sticky Action Footer (1 Clean Row: Aksi + Primary Print) */}
+    <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2">
+      {printStatusMsg && (
+        <div className="text-[11px] font-bold text-blue-900 bg-blue-50 px-3 py-1.5 rounded-lg border border-blue-200 text-center animate-fadeIn">
+          {printStatusMsg}
+        </div>
+      )}
 
-      <div className="flex items-center justify-end gap-2 flex-wrap">
-        {printStatusMsg && (
-          <span className="text-[11px] font-bold text-blue-900 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200 animate-fadeIn">
-            {printStatusMsg}
-          </span>
+      <div className="relative flex items-center gap-2.5">
+        {/* Tombol Aksi Sekunder + Popover Menu */}
+        <div ref={actionMenuRef} className="relative shrink-0">
+          {actionMenuOpen && (
+            <div
+              role="menu"
+              aria-label="Menu aksi nota"
+              className="absolute bottom-full left-0 mb-2 w-64 sm:w-72 bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 z-30 space-y-0.5 animate-fadeIn"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setActionMenuOpen(false);
+                  handleShareWhatsApp();
+                }}
+                className="w-full px-3 py-2.5 rounded-xl text-left text-xs font-bold text-slate-800 hover:bg-emerald-50 hover:text-emerald-900 flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <MessageCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Kirim via WhatsApp</span>
+              </button>
+
+              {activeTab === 'RECEIPT' ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActionMenuOpen(false);
+                    handlePrintProductionTag();
+                  }}
+                  className="w-full px-3 py-2.5 rounded-xl text-left text-xs font-bold text-slate-800 hover:bg-amber-50 hover:text-amber-900 flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <Tag className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>Cetak Tag Produksi</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActionMenuOpen(false);
+                    handlePrintCustomerReceipt();
+                  }}
+                  className="w-full px-3 py-2.5 rounded-xl text-left text-xs font-bold text-slate-800 hover:bg-blue-50 hover:text-blue-950 flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <Printer className="w-4 h-4 text-blue-900 shrink-0" />
+                  <span>Cetak Nota Pelanggan</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  handleCopyLink();
+                  dialog.toast('Link tracking disalin ke clipboard', 'success');
+                  setActionMenuOpen(false);
+                }}
+                className="w-full px-3 py-2.5 rounded-xl text-left text-xs font-bold text-slate-800 hover:bg-slate-100 flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="text-emerald-700">Tersalin!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4 text-slate-500 shrink-0" />
+                    <span>Salin Link Tracking</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setActionMenuOpen(false);
+                  handleDownloadQrCard();
+                }}
+                className="w-full px-3 py-2.5 rounded-xl text-left text-xs font-bold text-slate-800 hover:bg-slate-100 flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <QrCode className="w-4 h-4 text-blue-900 shrink-0" />
+                <span>Unduh Kartu QR</span>
+              </button>
+
+              <div className="border-t border-slate-100 my-1" />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setActionMenuOpen(false);
+                  handlePrintRawBt(activeTab);
+                }}
+                className="w-full px-3 py-2.5 rounded-xl text-left text-xs font-bold text-slate-700 hover:bg-slate-100 flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <ExternalLink className="w-4 h-4 text-slate-500 shrink-0" />
+                <span>Cetak via RawBT (Android)</span>
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setActionMenuOpen((prev) => !prev)}
+            aria-expanded={actionMenuOpen}
+            aria-haspopup="menu"
+            className="px-4 py-2.5 min-h-[42px] rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <MoreHorizontal className="w-4 h-4 text-slate-600" />
+            <span>Aksi</span>
+            <ChevronUp
+              className={`w-3.5 h-3.5 text-slate-500 transition-transform ${
+                actionMenuOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* Tombol Cetak Utama Dinamis Sesuai Tab Aktif */}
+        {activeTab === 'PRODUCTION_TAG' ? (
+          <button
+            type="button"
+            onClick={handlePrintProductionTag}
+            className="flex-1 px-4 py-2.5 min-h-[42px] text-xs font-bold bg-amber-500 hover:bg-amber-600 text-white rounded-xl shadow-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+            title="Cetak Tag Produksi untuk keranjang pakaian"
+          >
+            <Tag className="w-4 h-4" />
+            <span>Cetak Tag Produksi</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handlePrintCustomerReceipt}
+            className="flex-1 px-4 py-2.5 min-h-[42px] text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white rounded-xl shadow-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+            title="Cetak Nota Resmi untuk Pelanggan"
+          >
+            <Printer className="w-4 h-4" />
+            <span>Cetak Nota Pelanggan</span>
+          </button>
         )}
-        <button
-          type="button"
-          onClick={() => handlePrintRawBt(activeTab)}
-          className="flex px-2.5 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-200/50 rounded-xl transition-colors items-center gap-1 cursor-pointer"
-          title="Kirim cetak via aplikasi RawBT Print Bridge (Android)"
-        >
-          <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
-          <span>RawBT</span>
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200/60 rounded-xl transition-colors cursor-pointer"
-        >
-          Tutup
-        </button>
-        <button
-          type="button"
-          onClick={handlePrintProductionTag}
-          className="px-3.5 py-2 text-xs font-bold bg-amber-500 hover:bg-amber-600 text-white rounded-xl shadow-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-          title="Cetak Tag Produksi untuk keranjang pakaian"
-        >
-          <Tag className="w-3.5 h-3.5" />
-          <span>Cetak Tag Produksi</span>
-        </button>
-        <button
-          type="button"
-          onClick={handlePrintCustomerReceipt}
-          className="px-4 py-2 text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white rounded-xl shadow-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-          title="Cetak Nota Resmi untuk Pelanggan"
-        >
-          <Printer className="w-3.5 h-3.5" />
-          <span>Cetak Nota Pelanggan</span>
-        </button>
       </div>
     </div>
       </div>

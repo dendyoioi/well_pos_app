@@ -20,6 +20,7 @@ import {
   Loader2,
   Trash2,
   Bell,
+  Package,
 } from 'lucide-react';
 import type { Outlet } from '../types/outlet';
 import { api, authStorage } from '../services/api';
@@ -817,7 +818,7 @@ export const LaundryTransfersView: React.FC<LaundryTransfersViewProps> = ({ acti
 
                       <div className="space-y-1">
                         <span className="text-[10px] font-bold text-slate-400 uppercase">Status Cucian &amp; Rak</span>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-semibold text-slate-800">
                             {task.order.serviceName || 'Layanan Laundry'}
                           </span>
@@ -826,7 +827,21 @@ export const LaundryTransfersView: React.FC<LaundryTransfersViewProps> = ({ acti
                               Rak {task.order.rackCode}
                             </span>
                           )}
+                          {(task.packageCount || task.order?.packageCount || 1) > 1 && (
+                            <span
+                              title={task.packageNotes || task.order?.packageNotes || ''}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black"
+                            >
+                              <Package className="w-3 h-3 text-amber-700" />
+                              <span>{task.packageCount || task.order?.packageCount} Bungkusan</span>
+                            </span>
+                          )}
                         </div>
+                        {(task.packageNotes || task.order?.packageNotes) && (task.packageCount || task.order?.packageCount || 1) > 1 && (
+                          <p className="text-[11px] text-amber-900 font-medium">
+                            Kemasan: {task.packageNotes || task.order?.packageNotes}
+                          </p>
+                        )}
                         {task.deliveryNotes && (
                           <p className="text-[11px] text-slate-500 italic">
                             Catatan: {task.deliveryNotes}
@@ -1389,11 +1404,26 @@ export const LaundryTransfersView: React.FC<LaundryTransfersViewProps> = ({ acti
               <div className="p-5 overflow-y-auto overscroll-contain flex-1 space-y-4 text-xs">
                 {/* Rincian Nota & Status Piutang */}
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-1.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-xs font-black text-blue-900">{taskToComplete.invoiceNumber}</span>
                     <span className="font-bold text-slate-800">{taskToComplete.order.customer?.name}</span>
                   </div>
                   <p className="text-slate-600 text-[11px]">{taskToComplete.deliveryAddress}</p>
+                  {(taskToComplete.packageCount || taskToComplete.order?.packageCount || 1) > 1 && (
+                    <div className="mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[11px] flex items-start gap-2">
+                      <Package className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-black block">
+                          PERHATIAN KURIR: Total {taskToComplete.packageCount || taskToComplete.order?.packageCount} Bungkusan (Koli)
+                        </span>
+                        {(taskToComplete.packageNotes || taskToComplete.order?.packageNotes) && (
+                          <span className="text-amber-900">
+                            Rincian: {taskToComplete.packageNotes || taskToComplete.order?.packageNotes}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Pelunasan COD Checkbox & Pilihan Metode */}

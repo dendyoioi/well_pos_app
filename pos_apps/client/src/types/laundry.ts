@@ -122,6 +122,8 @@ export interface LaundryRack {
     customerPhone?: string | null;
     totalWeightKg?: number | null;
     totalPieces: number;
+    packageCount?: number;
+    packageNotes?: string | null;
     paymentStatus: string;
     totalAmount?: number;
     paidAmount?: number;
@@ -147,6 +149,8 @@ export interface LaundryQueueOrder {
   serviceName: string;
   totalWeightKg?: number | null;
   totalPieces: number;
+  packageCount?: number;
+  packageNotes?: string | null;
   grandTotal: number;
   paidAmount: number;
   paymentStatus: string;
@@ -458,6 +462,8 @@ export interface LaundryDeliveryTask {
   serviceName?: string;
   totalWeightKg?: number | null;
   totalPieces: number;
+  packageCount?: number;
+  packageNotes?: string | null;
   totalAmount: number;
   paidAmount: number;
   remainingAmount: number;
@@ -505,6 +511,8 @@ export interface LaundryDeliveryTask {
     rackCode?: string | null;
     totalWeightKg?: number | null;
     totalPieces?: number;
+    packageCount?: number;
+    packageNotes?: string | null;
   };
 }
 

@@ -18,8 +18,34 @@ import {
   Send,
   ChevronDown,
   ChevronRight,
+  Package,
 } from 'lucide-react';
 import { api } from '../services/api';
+
+const STAGE_ALIAS_MAP: Record<string, string> = {
+  TAGGING: 'LABEL',
+  SORTING: 'SORTIR',
+  WASHING: 'CUCI',
+  DRYING: 'KERING',
+  IRONING: 'SETRIKA',
+  FOLDING: 'LIPAT',
+  PACKING: 'PENGEMASAN',
+};
+
+const normalizeStageKey = (raw?: string | null): string => {
+  const upper = String(raw || '').trim().toUpperCase();
+  return STAGE_ALIAS_MAP[upper] || upper;
+};
+
+const formatTrackDateTime = (iso?: string | null): string => {
+  if (!iso) return '';
+  return new Date(iso).toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
 
 interface PublicLaundryTrackingPageProps {
   initialInvoiceNumber?: string;
@@ -33,6 +59,7 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
   const [data, setData] = useState<any | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showStageDetails, setShowStageDetails] = useState(false);
 
   // State Rating & Komplain (Fase A Retensi)
   const [selectedRating, setSelectedRating] = useState<number>(0);
@@ -62,6 +89,7 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
     try {
       setLoading(true);
       setError(null);
+      setShowStageDetails(false);
       const res = await api.getPublicLaundryTracking(inv.trim());
       if (res.status === 'success' && res.data) {
         setData(res.data);
@@ -246,48 +274,64 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
                       Lokasi Rak: {data.rackCode}
                     </div>
                   )}
+                  {Number(data.packageCount || 1) > 1 && (
+                    <div className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black">
+                      <Package className="w-3 h-3 shrink-0" />
+                      <span>{data.packageCount} Bungkusan</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
               {/* Rincian Berat & Waktu */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100 text-xs">
-                <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center gap-2">
-                  <Scale className="w-4 h-4 text-blue-900 shrink-0" />
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-bold">Berat / Qty</span>
-                    <span className="font-mono font-black text-slate-900">
-                      {data.totalWeightKg ? `${data.totalWeightKg} Kg` : '-'}
-                    </span>
-                  </div>
-                </div>
+              {(() => {
+                const hasTotalPieces = Boolean(data.totalPieces && Number(data.totalPieces) > 0);
+                return (
+                  <div
+                    className={`grid grid-cols-2 ${
+                      hasTotalPieces ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+                    } gap-2.5 pt-2 border-t border-slate-100 text-xs`}
+                  >
+                    <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center gap-2">
+                      <Scale className="w-4 h-4 text-blue-900 shrink-0" />
+                      <div>
+                        <span className="text-[10px] text-slate-400 block font-bold">Berat / Qty</span>
+                        <span className="font-mono font-black text-slate-900">
+                          {data.totalWeightKg ? `${data.totalWeightKg} Kg` : '-'}
+                        </span>
+                      </div>
+                    </div>
 
-                <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-blue-900 shrink-0" />
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-bold">Total Helai</span>
-                    <span className="font-mono font-black text-slate-900">
-                      {data.totalPieces || 0} Pcs
-                    </span>
-                  </div>
-                </div>
+                    {hasTotalPieces && (
+                      <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center gap-2">
+                        <Layers className="w-4 h-4 text-blue-900 shrink-0" />
+                        <div>
+                          <span className="text-[10px] text-slate-400 block font-bold">Total Helai</span>
+                          <span className="font-mono font-black text-slate-900">
+                            {data.totalPieces} Pcs
+                          </span>
+                        </div>
+                      </div>
+                    )}
 
-                <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center gap-2 col-span-2 sm:col-span-1">
-                  <Clock className="w-4 h-4 text-blue-900 shrink-0" />
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-bold">Estimasi Selesai</span>
-                    <span className="font-bold text-slate-900 text-[11px]">
-                      {data.estimatedReadyAt
-                        ? new Date(data.estimatedReadyAt).toLocaleDateString('id-ID', {
-                            day: 'numeric',
-                            month: 'short',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })
-                        : '-'}
-                    </span>
+                    <div
+                      className={`p-2.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center gap-2 ${
+                        hasTotalPieces ? 'col-span-2 sm:col-span-1' : ''
+                      }`}
+                    >
+                      <Clock className="w-4 h-4 text-blue-900 shrink-0" />
+                      <div>
+                        <span className="text-[10px] text-slate-400 block font-bold">Estimasi Selesai</span>
+                        <span className="font-bold text-slate-900 text-[11px]">
+                          {data.estimatedReadyAt
+                            ? formatTrackDateTime(data.estimatedReadyAt)
+                            : '-'}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
+                );
+              })()}
             </div>
 
             {/* Banner Akses Portal Pelanggan (Khusus Pelanggan Deposit / Kuota Kiloan) */}
@@ -417,66 +461,423 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
               </div>
             )}
 
-            {/* Stepper Timeline Pengerjaan */}
-            <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-3">
-              <h3 className="font-black text-slate-900 text-xs flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-blue-900" />
-                <span>Tahapan Alur Pengerjaan Cucian</span>
-              </h3>
+            {/* Ringkasan Stepper Status Cucian (3 Langkah Reguler / 4 Langkah Delivery) */}
+            {(() => {
+              const stagesList: any[] = Array.isArray(data.stages) ? data.stages : [];
+              const stageLogsList: any[] = Array.isArray(data.stageLogs) ? data.stageLogs : [];
+              const canonicalCurrent = normalizeStageKey(data.canonicalCurrentStage || data.currentStage);
+              const isPreProduction = !canonicalCurrent || canonicalCurrent === 'DROP_OFF';
+              const isCompleted = data.status === 'COMPLETED' || canonicalCurrent === 'HANDOVER';
+              const isPostProduction =
+                isCompleted ||
+                data.status === 'READY_FOR_PICKUP' ||
+                canonicalCurrent === 'RACK_STORAGE';
 
-              <div className="space-y-2">
-                {Array.isArray(data.stages) &&
-                  data.stages.map((stage: any, idx: number) => {
-                    const isDone = data.stageLogs?.some((l: any) => l.stage === stage.key);
-                    const isCurrent = data.currentStage === stage.key;
+              const activeStageIdx = stagesList.findIndex(
+                (s) => normalizeStageKey(s.key) === canonicalCurrent
+              );
+              const activeStageObj = activeStageIdx >= 0 ? stagesList[activeStageIdx] : null;
+              const activeLog = [...stageLogsList]
+                .reverse()
+                .find((l) => normalizeStageKey(l.canonicalStage || l.stage) === canonicalCurrent);
+              const activeMachine = activeLog?.machineName;
 
-                    return (
-                      <div
-                        key={stage.key}
-                        className={`p-3 rounded-2xl border flex items-center justify-between gap-3 transition-all ${
-                          isCurrent
-                            ? 'bg-blue-50/70 border-blue-300 ring-1 ring-blue-300 shadow-2xs'
-                            : isDone
-                            ? 'bg-emerald-50/40 border-emerald-200'
-                            : 'bg-slate-50/50 border-slate-200/60 opacity-60'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3">
-                          <div
-                            className={`w-7 h-7 rounded-xl flex items-center justify-center font-black text-xs shrink-0 ${
-                              isDone
-                                ? 'bg-emerald-600 text-white'
-                                : isCurrent
-                                ? 'bg-blue-900 text-white animate-pulse'
-                                : 'bg-slate-200 text-slate-500'
-                            }`}
-                          >
-                            {isDone ? <Check className="w-3.5 h-3.5" /> : idx + 1}
-                          </div>
-                          <div>
-                            <div className="font-extrabold text-xs text-slate-900">
-                              {stage.name}
-                            </div>
-                            <div className="text-[10px] text-slate-500">{stage.description}</div>
-                          </div>
-                        </div>
+              const deliveryMode = String(data.deliveryType || 'NONE').toUpperCase();
+              const deliveryStatus = String(data.deliveryStatus || '').toUpperCase();
+              const pkgCount = Number(data.packageCount || 1);
+              const pkgBadgeText = pkgCount > 1 ? `${pkgCount} Bungkusan` : '';
+              const rackText = data.rackCode ? `Rak ${data.rackCode}` : '';
 
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            isDone
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : isCurrent
-                              ? 'bg-blue-100 text-blue-900 font-extrabold'
-                              : 'bg-slate-100 text-slate-400'
+              type SummaryStep = {
+                key: string;
+                title: string;
+                subtitle: string;
+                state: 'done' | 'active' | 'pending';
+                hasDetailToggle?: boolean;
+              };
+
+              const processStep: SummaryStep = isPostProduction
+                ? {
+                    key: 'PROCESS',
+                    title: 'Order Diproses',
+                    subtitle: `Selesai diproses • ${stagesList.length} tahapan`,
+                    state: 'done',
+                    hasDetailToggle: stagesList.length > 0,
+                  }
+                : isPreProduction
+                ? {
+                    key: 'PROCESS',
+                    title: 'Order Diproses',
+                    subtitle: 'Menunggu antrean produksi',
+                    state: 'pending',
+                    hasDetailToggle: stagesList.length > 0,
+                  }
+                : {
+                    key: 'PROCESS',
+                    title: `Order Diproses : ${activeStageObj?.name || activeStageObj?.label || canonicalCurrent}`,
+                    subtitle: [
+                      activeStageIdx >= 0
+                        ? `Tahap ${activeStageIdx + 1} dari ${stagesList.length}`
+                        : 'Sedang diproses',
+                      activeMachine ? `Mesin: ${activeMachine}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' • '),
+                    state: 'active',
+                    hasDetailToggle: stagesList.length > 0,
+                  };
+
+              const buildCourierDeliveryStep = (): SummaryStep => {
+                const courierSuffix = data.courierName ? `Kurir: ${data.courierName}` : '';
+                if (deliveryStatus === 'DELIVERED' || isCompleted) {
+                  return {
+                    key: 'DELIVERY',
+                    title: 'Pengantaran Kurir',
+                    subtitle: ['Selesai Diantar', courierSuffix, pkgBadgeText].filter(Boolean).join(' • '),
+                    state: 'done',
+                  };
+                }
+                if (deliveryStatus === 'OUT_FOR_DELIVERY') {
+                  return {
+                    key: 'DELIVERY',
+                    title: 'Pengantaran Kurir',
+                    subtitle: ['Sedang Diantar', courierSuffix, pkgBadgeText].filter(Boolean).join(' • '),
+                    state: 'active',
+                  };
+                }
+                if (deliveryStatus === 'READY_TO_DELIVER' || isPostProduction) {
+                  return {
+                    key: 'DELIVERY',
+                    title: 'Pengantaran Kurir',
+                    subtitle: ['Siap Diantar', pkgBadgeText].filter(Boolean).join(' • '),
+                    state: 'active',
+                  };
+                }
+                return {
+                  key: 'DELIVERY',
+                  title: 'Pengantaran Kurir',
+                  subtitle: 'Menunggu selesai diproses untuk diantar',
+                  state: 'pending',
+                };
+              };
+
+              let summarySteps: SummaryStep[] = [];
+              if (deliveryMode === 'DELIVERY_ONLY' || deliveryMode === 'DELIVERY') {
+                summarySteps = [
+                  {
+                    key: 'RECEIVED',
+                    title: 'Order Diterima',
+                    subtitle: data.createdAt
+                      ? `Diterima kasir • ${formatTrackDateTime(data.createdAt)}`
+                      : 'Diterima kasir',
+                    state: 'done',
+                  },
+                  processStep,
+                  buildCourierDeliveryStep(),
+                  isCompleted || deliveryStatus === 'DELIVERED'
+                    ? {
+                        key: 'DONE',
+                        title: 'Order Selesai : Telah Diterima',
+                        subtitle:
+                          data.deliveredAt || data.completedAt
+                            ? `Diterima • ${formatTrackDateTime(data.deliveredAt || data.completedAt)}`
+                            : 'Telah diterima pelanggan',
+                        state: 'done',
+                      }
+                    : {
+                        key: 'DONE',
+                        title: 'Order Selesai',
+                        subtitle: 'Menunggu pengantaran selesai',
+                        state: 'pending',
+                      },
+                ];
+              } else if (deliveryMode === 'PICKUP_ONLY') {
+                const waitingPickup = deliveryStatus === 'PENDING_PICKUP' && isPreProduction;
+                summarySteps = [
+                  waitingPickup
+                    ? {
+                        key: 'PICKUP',
+                        title: 'Penjemputan Kurir',
+                        subtitle: ['Menunggu Dijemput', data.courierName ? `Kurir: ${data.courierName}` : '']
+                          .filter(Boolean)
+                          .join(' • '),
+                        state: 'active',
+                      }
+                    : {
+                        key: 'PICKUP',
+                        title: 'Penjemputan Kurir',
+                        subtitle: 'Sudah Dijemput',
+                        state: 'done',
+                      },
+                  {
+                    key: 'OUTLET_RECEIVED',
+                    title: 'Order Diterima di Outlet',
+                    subtitle: waitingPickup
+                      ? 'Menunggu kedatangan kurir'
+                      : data.createdAt
+                      ? formatTrackDateTime(data.createdAt)
+                      : 'Sudah diterima di outlet',
+                    state: waitingPickup ? 'pending' : 'done',
+                  },
+                  processStep,
+                  isCompleted
+                    ? {
+                        key: 'DONE',
+                        title: 'Order Selesai : Sudah Diambil',
+                        subtitle: [
+                          data.pickedUpAt || data.completedAt
+                            ? formatTrackDateTime(data.pickedUpAt || data.completedAt)
+                            : 'Sudah diserahkan',
+                          pkgBadgeText,
+                        ]
+                          .filter(Boolean)
+                          .join(' • '),
+                        state: 'done',
+                      }
+                    : isPostProduction
+                    ? {
+                        key: 'DONE',
+                        title: 'Order Selesai : Siap Diambil',
+                        subtitle: [rackText || 'Siap diambil di toko', pkgBadgeText]
+                          .filter(Boolean)
+                          .join(' • '),
+                        state: 'active',
+                      }
+                    : {
+                        key: 'DONE',
+                        title: 'Order Selesai',
+                        subtitle: 'Menunggu selesai diproses',
+                        state: 'pending',
+                      },
+                ];
+              } else if (deliveryMode === 'PICKUP_AND_DELIVERY') {
+                const waitingPickup = deliveryStatus === 'PENDING_PICKUP' && isPreProduction;
+                summarySteps = [
+                  waitingPickup
+                    ? {
+                        key: 'RECEIVED',
+                        title: 'Order Diterima',
+                        subtitle: ['Menunggu Dijemput Kurir', data.courierName ? `Kurir: ${data.courierName}` : '']
+                          .filter(Boolean)
+                          .join(' • '),
+                        state: 'active',
+                      }
+                    : {
+                        key: 'RECEIVED',
+                        title: 'Order Diterima',
+                        subtitle: [
+                          'Sudah Dijemput • Diterima di Outlet',
+                          data.createdAt ? formatTrackDateTime(data.createdAt) : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' • '),
+                        state: 'done',
+                      },
+                  processStep,
+                  buildCourierDeliveryStep(),
+                  isCompleted || deliveryStatus === 'DELIVERED'
+                    ? {
+                        key: 'DONE',
+                        title: 'Order Selesai : Telah Diterima',
+                        subtitle:
+                          data.deliveredAt || data.completedAt
+                            ? `Diterima • ${formatTrackDateTime(data.deliveredAt || data.completedAt)}`
+                            : 'Telah diterima pelanggan',
+                        state: 'done',
+                      }
+                    : {
+                        key: 'DONE',
+                        title: 'Order Selesai',
+                        subtitle: 'Menunggu pengantaran selesai',
+                        state: 'pending',
+                      },
+                ];
+              } else {
+                // Reguler / Ambil Sendiri (NONE / SELF_PICKUP) - 3 Langkah Ringkas
+                summarySteps = [
+                  {
+                    key: 'RECEIVED',
+                    title: 'Order Diterima',
+                    subtitle: data.createdAt
+                      ? `Diterima kasir • ${formatTrackDateTime(data.createdAt)}`
+                      : 'Diterima kasir',
+                    state: 'done',
+                  },
+                  processStep,
+                  isCompleted
+                    ? {
+                        key: 'DONE',
+                        title: 'Order Selesai : Sudah Diambil',
+                        subtitle: [
+                          data.pickedUpAt || data.completedAt
+                            ? formatTrackDateTime(data.pickedUpAt || data.completedAt)
+                            : 'Sudah diserahkan',
+                          pkgBadgeText,
+                        ]
+                          .filter(Boolean)
+                          .join(' • '),
+                        state: 'done',
+                      }
+                    : isPostProduction
+                    ? {
+                        key: 'DONE',
+                        title: 'Order Selesai : Siap Diambil',
+                        subtitle: [rackText || 'Siap diambil di toko', pkgBadgeText]
+                          .filter(Boolean)
+                          .join(' • '),
+                        state: 'active',
+                      }
+                    : {
+                        key: 'DONE',
+                        title: 'Order Selesai',
+                        subtitle: 'Menunggu selesai diproses',
+                        state: 'pending',
+                      },
+                ];
+              }
+
+              return (
+                <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-black text-slate-900 text-xs flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-blue-900" />
+                      <span>Status Pengerjaan Cucian</span>
+                    </h3>
+                    <span className="text-[10px] font-bold text-slate-400">
+                      {summarySteps.length} Langkah
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    {summarySteps.map((step, idx) => {
+                      const isDone = step.state === 'done';
+                      const isActive = step.state === 'active';
+
+                      return (
+                        <div
+                          key={step.key}
+                          className={`p-3 rounded-2xl border transition-all ${
+                            isActive
+                              ? 'bg-blue-50/80 border-blue-300 ring-1 ring-blue-300 shadow-2xs'
+                              : isDone
+                              ? 'bg-emerald-50/40 border-emerald-200'
+                              : 'bg-slate-50/60 border-slate-200/70 opacity-75'
                           }`}
                         >
-                          {isDone ? 'Selesai' : isCurrent ? 'Sedang Dikerjakan' : 'Menunggu'}
-                        </span>
-                      </div>
-                    );
-                  })}
-              </div>
-            </div>
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-3 min-w-0">
+                              <div
+                                className={`w-7 h-7 rounded-xl flex items-center justify-center font-black text-xs shrink-0 mt-0.5 ${
+                                  isDone
+                                    ? 'bg-emerald-600 text-white'
+                                    : isActive
+                                    ? 'bg-blue-900 text-white animate-pulse'
+                                    : 'bg-slate-200 text-slate-500'
+                                }`}
+                              >
+                                {isDone ? <Check className="w-3.5 h-3.5" /> : idx + 1}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-extrabold text-xs text-slate-900 leading-snug">
+                                  {step.title}
+                                </div>
+                                <div className="text-[11px] text-slate-600 mt-0.5 leading-snug">
+                                  {step.subtitle}
+                                </div>
+                              </div>
+                            </div>
+
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap ${
+                                isDone
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : isActive
+                                  ? 'bg-blue-100 text-blue-900 font-extrabold'
+                                  : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              {isDone ? 'Selesai' : isActive ? 'Aktif' : 'Menunggu'}
+                            </span>
+                          </div>
+
+                          {/* Detail Tahapan SOP Layanan (Default Tertutup / Collapsed) */}
+                          {step.hasDetailToggle && stagesList.length > 0 && (
+                            <div className="mt-2.5 pt-2 border-t border-slate-200/70 pl-10">
+                              <button
+                                type="button"
+                                onClick={() => setShowStageDetails((prev) => !prev)}
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-900 hover:text-blue-700 transition-colors cursor-pointer"
+                              >
+                                {showStageDetails ? (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {showStageDetails
+                                    ? `Sembunyikan detail tahapan (${stagesList.length} tahap)`
+                                    : `Lihat detail tahapan (${stagesList.length} tahap)`}
+                                </span>
+                              </button>
+
+                              {showStageDetails && (
+                                <div className="mt-2 space-y-1.5 animate-fadeIn">
+                                  {stagesList.map((st: any, stIdx: number) => {
+                                    const stCanon = normalizeStageKey(st.key);
+                                    const isStCurrent = !isPostProduction && canonicalCurrent === stCanon;
+                                    const hasLog = stageLogsList.some(
+                                      (l) => normalizeStageKey(l.canonicalStage || l.stage) === stCanon
+                                    );
+                                    const isPassedByIndex =
+                                      isPostProduction || (activeStageIdx >= 0 && stIdx < activeStageIdx);
+                                    const isStDone = !isStCurrent && (hasLog || isPassedByIndex);
+
+                                    return (
+                                      <div
+                                        key={st.key}
+                                        className={`px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 text-[11px] ${
+                                          isStCurrent
+                                            ? 'bg-white border-blue-300 text-blue-950 font-bold shadow-2xs'
+                                            : isStDone
+                                            ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                                            : 'bg-white/60 border-slate-200/70 text-slate-500'
+                                        }`}
+                                      >
+                                        <div className="flex items-center gap-2 min-w-0">
+                                          <span
+                                            className={`w-5 h-5 rounded-lg flex items-center justify-center text-[10px] font-black shrink-0 ${
+                                              isStDone
+                                                ? 'bg-emerald-600 text-white'
+                                                : isStCurrent
+                                                ? 'bg-blue-900 text-white'
+                                                : 'bg-slate-200 text-slate-600'
+                                            }`}
+                                          >
+                                            {isStDone ? <Check className="w-3 h-3" /> : stIdx + 1}
+                                          </span>
+                                          <span className="truncate font-semibold">{st.name}</span>
+                                        </div>
+                                        <span className="text-[10px] font-bold shrink-0">
+                                          {isStDone
+                                            ? 'Selesai'
+                                            : isStCurrent
+                                            ? 'Sedang Dikerjakan'
+                                            : 'Menunggu'}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Hasil Sortir Helai Pakaian */}
             {data.isSorted && Array.isArray(data.garmentCounts) && data.garmentCounts.length > 0 && (

@@ -1572,6 +1572,14 @@ WHERE c.id = sub.customer_id AND (c.total_spent = 0 OR c.visit_count = 0 OR c.lo
       ALTER TABLE "outlets" ADD COLUMN IF NOT EXISTS "operating_hours_config" JSONB;
     `,
   },
+  {
+    id: '2026_11_29_add_laundry_order_details_package_count',
+    description: 'Menambahkan kolom package_count dan package_notes pada tabel laundry_order_details untuk dukungan multi-pengemasan (koli)',
+    sql: `
+      ALTER TABLE "laundry_order_details" ADD COLUMN IF NOT EXISTS "package_count" INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE "laundry_order_details" ADD COLUMN IF NOT EXISTS "package_notes" TEXT;
+    `,
+  },
 ];
 
 const SCHEMA_PATCHER_LOCK_KEY = 88442211;

@@ -272,7 +272,7 @@ export const CashExpenseModal: React.FC<CashExpenseModalProps> = ({
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Contoh: Iuran sampah RT bulan September, beli es batu kristal 2 pack, dll."
+                placeholder="Contoh: Iuran kebersihan, beli perlengkapan operasional, atau biaya harian toko lainnya."
                 className="h-10 w-full px-4 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
                 required
               />

@@ -12,6 +12,12 @@ import { promotionService } from '../services/promotion.service';
 import { loyaltyService } from '../services/loyalty.service';
 import { verifyVoidPin } from '../utils/voidPinAuth';
 import { calculateLaundryEstimatedReadyAt } from '../utils/laundrySla';
+import {
+  DEFAULT_PRODUCTION_STAGES,
+  type ProductionStageDefinition,
+  normalizeLaundryStageKey,
+  resolveOrderProductionStages,
+} from '../utils/laundryStages';
 
 // ==========================================
 // 1. SCHEMAS
@@ -106,6 +112,8 @@ const updateLaundryStatusSchema = z.object({
   rackCode: z.string().optional().nullable(),
   pickedUpBy: z.string().optional().nullable(),
   paymentMethod: z.enum(['CASH', 'QRIS', 'TRANSFER']).optional().default('CASH'),
+  packageCount: z.coerce.number().int().min(1).max(99).optional(),
+  packageNotes: z.string().optional().nullable(),
 });
 
 // ==========================================
@@ -1002,6 +1010,8 @@ export const getLaundryRacks = async (req: Request, res: Response) => {
             customerPhone: o.order.customer?.phone || null,
             totalWeightKg: o.totalWeightKg ? Number(o.totalWeightKg) : null,
             totalPieces: o.totalPieces,
+            packageCount: o.packageCount || 1,
+            packageNotes: o.packageNotes || null,
             totalAmount,
             paidAmount,
             remainingAmount: Math.max(0, totalAmount - paidAmount),
@@ -1580,6 +1590,8 @@ export const getLaundryOrders = async (req: Request, res: Response) => {
         })),
         totalWeightKg: detail.totalWeightKg ? Number(detail.totalWeightKg) : null,
         totalPieces: detail.totalPieces,
+        packageCount: detail.packageCount || 1,
+        packageNotes: detail.packageNotes || null,
         grandTotal: Number(detail.order.totalAmount),
         paidAmount: Number(detail.order.paidAmount || 0),
         paymentStatus: detail.order.paymentStatus,
@@ -2355,7 +2367,7 @@ export const updateLaundryStatus = async (req: Request, res: Response) => {
       });
     }
 
-    const { status, rackCode, pickedUpBy, paymentMethod } = parseResult.data;
+    const { status, rackCode, pickedUpBy, paymentMethod, packageCount, packageNotes } = parseResult.data;
 
     // Cari detail laundry berdasarkan id atau orderId
     const detail = await prisma.laundryOrderDetail.findFirst({
@@ -2376,6 +2388,12 @@ export const updateLaundryStatus = async (req: Request, res: Response) => {
 
     if (rackCode !== undefined) {
       updatePayload.rackCode = rackCode ? rackCode.toUpperCase().trim() : null;
+    }
+    if (packageCount !== undefined) {
+      updatePayload.packageCount = packageCount;
+    }
+    if (packageNotes !== undefined) {
+      updatePayload.packageNotes = packageNotes && packageNotes.trim() ? packageNotes.trim() : null;
     }
 
     if (status === 'READY_FOR_PICKUP') {
@@ -2992,6 +3010,8 @@ export const getAvailableOrdersForManifest = async (req: Request, res: Response)
       serviceName: d.order.items[0]?.productName || 'Layanan Laundry',
       totalWeightKg: d.totalWeightKg ? Number(d.totalWeightKg) : null,
       totalPieces: d.totalPieces,
+      packageCount: d.packageCount || 1,
+      packageNotes: d.packageNotes || null,
       status: d.status,
       perfumeVariant: d.perfumeVariant,
       outletName: d.outlet?.name,
@@ -3087,31 +3107,7 @@ export const toggleOutletWorkshopMode = async (req: Request, res: Response) => {
 // 7. SISTEM 11 TAHAPAN WORKFLOW PRODUKSI & KPI OPERATOR
 // ==========================================
 
-export interface ProductionStageDefinition {
-  key: string;            // e.g. 'LABEL', 'SORTIR', 'CLEANING', 'SPOTTING', 'DETAILING', 'CUCI', 'KERING', 'SETRIKA', 'EXTRA_SETRIKA', 'LIPAT', 'PENGEMASAN'
-  code?: string;          // e.g. '2000', '3000', '3100', '4000', '4100', '5000', '6000', '7000', '7100', '7200', '8000'
-  name: string;           // e.g. 'Label & Tagging', 'Sortir & QC Helai', etc.
-  sequence: number;       // 1, 2, 3, ...
-  isActive: boolean;      // true / false
-  isDefault?: boolean;
-  macroStatus: string;    // 'RECEIVED' | 'WASHING_DRYING' | 'IRONING_PACKING' | 'READY_FOR_PICKUP' | 'COMPLETED'
-  description?: string;
-  icon?: string;
-}
-
-export const DEFAULT_PRODUCTION_STAGES: ProductionStageDefinition[] = [
-  { key: 'LABEL', code: '2000', name: 'Label & Tagging', sequence: 1, isActive: true, isDefault: true, macroStatus: 'RECEIVED', icon: 'Tag', description: 'Pemasangan tag label barcode pita anti-luntur pada pakaian' },
-  { key: 'SORTIR', code: '3000', name: 'Sortir & QC Helai', sequence: 2, isActive: true, isDefault: true, macroStatus: 'RECEIVED', icon: 'Filter', description: 'Penghitungan jumlah helai, pemisahan warna/bahan, dan cek kendala fisik' },
-  { key: 'CLEANING', code: '3100', name: 'Cleaning (Pembersihan Awal)', sequence: 3, isActive: true, isDefault: true, macroStatus: 'RECEIVED', icon: 'Sparkles', description: 'Pembersihan awal untuk kotoran berat, sepatu, tas, atau stroller' },
-  { key: 'SPOTTING', code: '4000', name: 'Spotting (Treatment Noda)', sequence: 4, isActive: true, isDefault: true, macroStatus: 'RECEIVED', icon: 'ShieldAlert', description: 'Penanganan noda membandel (darah, tinta, karat, minyak) dengan bahan kimia khusus' },
-  { key: 'DETAILING', code: '4100', name: 'Detailing & Proteksi', sequence: 5, isActive: true, isDefault: true, macroStatus: 'RECEIVED', icon: 'Wrench', description: 'Perawatan detail kancing, resleting, unyellowing sepatu, dan proteksi kain' },
-  { key: 'CUCI', code: '5000', name: 'Cuci (Washing)', sequence: 6, isActive: true, isDefault: true, macroStatus: 'WASHING_DRYING', icon: 'Waves', description: 'Pencucian pakaian pada mesin washer / extractor sesuai takaran deterjen' },
-  { key: 'KERING', code: '6000', name: 'Kering (Drying)', sequence: 7, isActive: true, isDefault: true, macroStatus: 'WASHING_DRYING', icon: 'Wind', description: 'Pengeringan pada mesin dryer tumbler dengan temperatur aman serat kain' },
-  { key: 'SETRIKA', code: '7000', name: 'Setrika Uap (Ironing)', sequence: 8, isActive: true, isDefault: true, macroStatus: 'IRONING_PACKING', icon: 'Flame', description: 'Penyetrikaan uap boiler bertekanan tinggi hingga rapi dan licin' },
-  { key: 'EXTRA_SETRIKA', code: '7100', name: 'Extra Setrika / Finishing', sequence: 9, isActive: true, isDefault: true, macroStatus: 'IRONING_PACKING', icon: 'Sparkles', description: 'Finishing khusus jas, gaun, kebaya, lipatan gorden, atau pewangi ekstra' },
-  { key: 'LIPAT', code: '7200', name: 'Lipat (Folding)', sequence: 10, isActive: true, isDefault: true, macroStatus: 'IRONING_PACKING', icon: 'Layers', description: 'Pelipatan rapi sesuai standar dimensi kemasan' },
-  { key: 'PENGEMASAN', code: '8000', name: 'Pengemasan & Rak (Packing)', sequence: 11, isActive: true, isDefault: true, macroStatus: 'READY_FOR_PICKUP', icon: 'Package', description: 'Penyemprotan parfum wangi, segel plastik higienis, dan simpan di rak' },
-];
+export { DEFAULT_PRODUCTION_STAGES, type ProductionStageDefinition };
 
 export const LAUNDRY_11_STAGES = [
   { key: 'DROP_OFF', sequence: 1, label: '1. Drop-off (Timbang)', macroStatus: 'RECEIVED', icon: 'Scale' },
@@ -3454,9 +3450,32 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
       return res.status(400).json({ status: 'error', message: 'Tenant ID tidak ditemukan' });
     }
 
-    const { nextStage, operatorId, operatorName, notes, rackCode, pickedUpBy, paymentMethod, machineName } = req.body;
+    const {
+      nextStage,
+      operatorId,
+      operatorName,
+      notes,
+      rackCode,
+      pickedUpBy,
+      paymentMethod,
+      machineName,
+      packageCount,
+      packageNotes,
+    } = req.body;
     if (!nextStage) {
       return res.status(400).json({ status: 'error', message: 'Tahapan produksi (nextStage) wajib dipilih' });
+    }
+
+    let parsedPackageCount: number | undefined;
+    if (packageCount !== undefined && packageCount !== null && packageCount !== '') {
+      const numericPkg = Number(packageCount);
+      if (!Number.isInteger(numericPkg) || numericPkg < 1 || numericPkg > 99) {
+        return res.status(400).json({
+          status: 'error',
+          message: 'Jumlah pengemasan / bungkusan harus bilangan bulat antara 1 sampai 99',
+        });
+      }
+      parsedPackageCount = numericPkg;
     }
 
     // Ambil tahapan aktif dari tenant atau gunakan default
@@ -3524,6 +3543,25 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
       status: stageConfig.macroStatus,
     };
 
+    if (parsedPackageCount !== undefined) {
+      detailUpdate.packageCount = parsedPackageCount;
+    }
+    if (packageNotes !== undefined) {
+      detailUpdate.packageNotes =
+        typeof packageNotes === 'string' && packageNotes.trim() ? packageNotes.trim() : null;
+    }
+
+    const effectivePkgCount = parsedPackageCount ?? detail.packageCount ?? 1;
+    const baseLogNotes = typeof notes === 'string' && notes.trim() ? notes.trim() : '';
+    const pkgSummaryNote =
+      effectivePkgCount > 1 &&
+      (parsedPackageCount !== undefined ||
+        ['PACKING', 'PENGEMASAN', 'RACK_STORAGE', 'HANDOVER'].includes(String(nextStage).toUpperCase())) &&
+      !baseLogNotes.includes('Total Kemasan:')
+        ? `[Total Kemasan: ${effectivePkgCount} Bungkusan]`
+        : '';
+    const finalLogNotes = [baseLogNotes, pkgSummaryNote].filter(Boolean).join(' ') || null;
+
     if (nextStage === 'RACK_STORAGE' || stageConfig.macroStatus === 'READY_FOR_PICKUP') {
       detailUpdate.rackCode = rackCode ? rackCode.toUpperCase().trim() : detail.rackCode || 'RAK-A1';
       if (!detail.completedAt) detailUpdate.completedAt = now;
@@ -3574,7 +3612,7 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
           machineName: machineName?.trim() || null,
           completedAt: now,
           durationMinutes,
-          notes: notes?.trim() || null,
+          notes: finalLogNotes,
         },
       });
 
@@ -3705,9 +3743,10 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
       );
     }
 
+    const stageDisplayName = stageConfig.label || stageConfig.name || nextStage;
     return res.status(200).json({
       status: 'success',
-      message: `Pengerjaan cucian berhasil dialihkan ke tahap ${stageConfig.label}`,
+      message: `Pengerjaan cucian berhasil dialihkan ke tahap ${stageDisplayName}`,
       data: result,
     });
   } catch (error: any) {
@@ -3733,18 +3772,40 @@ export const getOrderStageLogs = async (req: Request, res: Response) => {
         tenantId,
         OR: [{ id }, { orderId: id }],
       },
+      include: {
+        order: {
+          include: {
+            items: true,
+          },
+        },
+      },
     });
 
     if (!detail) {
       return res.status(404).json({ status: 'error', message: 'Pesanan laundry tidak ditemukan' });
     }
 
-    const logs = await prisma.laundryStageLog.findMany({
-      where: {
-        tenantId,
-        orderId: detail.orderId,
-      },
-      orderBy: { createdAt: 'asc' },
+    const [logs, tenant] = await Promise.all([
+      prisma.laundryStageLog.findMany({
+        where: {
+          tenantId,
+          orderId: detail.orderId,
+        },
+        orderBy: { createdAt: 'asc' },
+      }),
+      prisma.tenant.findUnique({
+        where: { id: tenantId },
+        select: { laundryStages: true },
+      }),
+    ]);
+
+    const stages = await resolveOrderProductionStages({
+      prismaClient: prisma,
+      tenantId,
+      tenantStages: tenant?.laundryStages,
+      orderItems: detail.order?.items || [],
+      stageLogs: logs,
+      currentStage: detail.currentStage,
     });
 
     return res.status(200).json({
@@ -3752,6 +3813,10 @@ export const getOrderStageLogs = async (req: Request, res: Response) => {
       data: {
         orderId: detail.orderId,
         currentStage: detail.currentStage,
+        canonicalCurrentStage: normalizeLaundryStageKey(detail.currentStage),
+        packageCount: detail.packageCount || 1,
+        packageNotes: detail.packageNotes || null,
+        stages,
         logs,
       },
     });
@@ -4088,15 +4153,19 @@ export const getPublicLaundryTracking = async (req: Request, res: Response) => {
       return res.status(404).json({ status: 'error', message: 'Nota pesanan laundry tidak ditemukan' });
     }
 
-    // Ambil tahapan aktif dari tenant atau default
+    // Ambil tahapan aktif dari tenant lalu resolusi per layanan di nota
     const tenant = await prisma.tenant.findUnique({
       where: { id: order.tenantId },
       select: { laundryStages: true, name: true },
     });
-    const allStages =
-      Array.isArray(tenant?.laundryStages) && tenant.laundryStages.length > 0
-        ? tenant.laundryStages
-        : DEFAULT_PRODUCTION_STAGES;
+    const resolvedStages = await resolveOrderProductionStages({
+      prismaClient: prisma,
+      tenantId: order.tenantId,
+      tenantStages: tenant?.laundryStages,
+      orderItems: order.items,
+      stageLogs: order.laundryDetail.stageLogs,
+      currentStage: order.laundryDetail.currentStage,
+    });
 
     // Mask nama pelanggan untuk privasi publik (cth: "Budi Santoso" -> "Budi S***")
     const rawName = order.customer?.name || 'Pelanggan';
@@ -4119,6 +4188,9 @@ export const getPublicLaundryTracking = async (req: Request, res: Response) => {
         invoiceNumber: order.invoiceNumber,
         status: order.laundryDetail.status,
         currentStage: order.laundryDetail.currentStage,
+        canonicalCurrentStage: normalizeLaundryStageKey(order.laundryDetail.currentStage),
+        packageCount: order.laundryDetail.packageCount || 1,
+        packageNotes: order.laundryDetail.packageNotes || null,
         customerName: maskedName,
         isDepositCustomer,
         outlet: order.outlet,
@@ -4175,9 +4247,10 @@ export const getPublicLaundryTracking = async (req: Request, res: Response) => {
               createdAt: order.laundryFeedback.createdAt,
             }
           : null,
-        stages: allStages,
+        stages: resolvedStages,
         stageLogs: order.laundryDetail.stageLogs.map((log) => ({
           stage: log.stage,
+          canonicalStage: normalizeLaundryStageKey(log.stage),
           completedAt: log.completedAt || log.startedAt,
           notes: log.notes,
           machineName: log.machineName || null,
@@ -4938,6 +5011,8 @@ export const getLaundryDeliveries = async (req: Request, res: Response) => {
       rackCode: d.rackCode,
       totalWeightKg: d.totalWeightKg ? Number(d.totalWeightKg) : null,
       totalPieces: d.totalPieces,
+      packageCount: d.packageCount || 1,
+      packageNotes: d.packageNotes || null,
       totalAmount: Number(d.order.totalAmount),
       paidAmount: Number(d.order.paidAmount || 0),
       remainingAmount: Math.max(0, Number(d.order.totalAmount) - Number(d.order.paidAmount || 0)),
@@ -4982,6 +5057,8 @@ export const getLaundryDeliveries = async (req: Request, res: Response) => {
         serviceName: d.order.items[0]?.productName || 'Layanan Laundry',
         totalWeightKg: d.totalWeightKg ? Number(d.totalWeightKg) : undefined,
         totalPieces: d.totalPieces,
+        packageCount: d.packageCount || 1,
+        packageNotes: d.packageNotes || null,
         customer: d.order.customer
           ? {
               id: d.order.customer.id,

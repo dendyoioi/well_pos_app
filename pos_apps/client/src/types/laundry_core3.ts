@@ -175,6 +175,8 @@ export interface DriverBoardDeliveryTask {
     deliveryStatus: string;
     currentStage: string;
     rackCode?: string | null;
+    packageCount?: number;
+    packageNotes?: string | null;
     deliveryAttemptCount?: number;
     deliveryLastFailureReason?: string | null;
     deliveryRescheduledAt?: string | null;

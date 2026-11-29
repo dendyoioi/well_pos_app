@@ -285,7 +285,7 @@ export const ShiftReconciliationSummary: React.FC<ShiftReconciliationSummaryProp
           rows={2}
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
-          placeholder="Contoh: Sisa cup 20, selisih nilai kasir -5000 rupiah"
+          placeholder="Contoh: Uang laci sesuai Z-Report, setoran kas aman, atau catatan serah terima shift"
           className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 focus:border-blue-900 focus:bg-white rounded-xl text-xs text-slate-800 outline-none transition-all resize-none leading-relaxed"
         />
       </div>
