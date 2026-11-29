@@ -5,7 +5,6 @@ import {
   Search,
   Printer,
   CheckCircle2,
-  AlertCircle,
   FileText,
   ArrowRight,
   Building2,
@@ -25,6 +24,7 @@ import {
 import type { Outlet } from '../types/outlet';
 import { api, authStorage } from '../services/api';
 import { CurrencyInput } from '../components/ui/CurrencyInput';
+import { FloatingToast } from '../components/ui';
 import { DriverAssignmentBoardPanel } from '../components/laundry/DriverAssignmentBoardPanel';
 import { NotificationAutomationModal } from '../components/laundry/NotificationAutomationModal';
 import type {
@@ -125,7 +125,6 @@ export const LaundryTransfersView: React.FC<LaundryTransfersViewProps> = ({ acti
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
-    setTimeout(() => setToast(null), 4000);
   };
 
   // ==========================================
@@ -1875,22 +1874,11 @@ export const LaundryTransfersView: React.FC<LaundryTransfersViewProps> = ({ acti
       )}
 
       {/* Floating Feedback Toast */}
-      {toast && (
-        <div
-          className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl shadow-xl border flex items-center gap-2.5 text-xs font-bold animate-fadeIn transition-all ${
-            toast.type === 'success'
-              ? 'bg-emerald-950 text-emerald-100 border-emerald-700'
-              : 'bg-rose-950 text-rose-100 border-rose-700'
-          }`}
-        >
-          {toast.type === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          ) : (
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-          )}
-          <span>{toast.message}</span>
-        </div>
-      )}
+      <FloatingToast
+        toast={toast}
+        onClose={() => setToast(null)}
+        durationMs={4000}
+      />
       {/* Notification Automation Modal (Core Phase 3) */}
       <NotificationAutomationModal
         isOpen={showAutomationModal}

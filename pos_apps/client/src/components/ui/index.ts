@@ -16,3 +16,4 @@ export * from './WellPosLogo';
 export * from './SessionExpiredModal';
 export * from './WhatsAppChatPreview';
 export * from './WhatsAppSendPreviewModal';
+export * from './FloatingToast';

@@ -38,7 +38,7 @@ import { LaundryCategoryManagerModal } from '../components/laundry/LaundryCatego
 import { LaundryServiceBomModal } from '../components/laundry/LaundryServiceBomModal';
 import { OutletServicePricingModal } from '../components/laundry/OutletServicePricingModal';
 import { ServicePriceHistoryModal } from '../components/laundry/ServicePriceHistoryModal';
-import { CurrencyInput } from '../components/ui';
+import { CurrencyInput, FloatingToast } from '../components/ui';
 import { useDialog } from '../context/DialogContext';
 import type { RecipeInventoryItem } from '../types/recipe';
 
@@ -564,7 +564,6 @@ export const LaundryServicesView: React.FC<LaundryServicesViewProps> = ({ active
 
     const showToast = (message: string, type: 'success' | 'error' = 'success') => {
         setFeedback({ message, type });
-        setTimeout(() => setFeedback(null), 3500);
     };
 
     const fetchServices = async () => {
@@ -2786,21 +2785,11 @@ export const LaundryServicesView: React.FC<LaundryServicesViewProps> = ({ active
             )}
 
             {/* Floating Toast Feedback */}
-            {feedback && (
-                <div
-                    className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl shadow-xl border flex items-center gap-2.5 text-xs font-bold animate-fadeIn transition-all ${feedback.type === 'success'
-                        ? 'bg-emerald-950 text-emerald-100 border-emerald-700'
-                        : 'bg-rose-950 text-rose-100 border-rose-700'
-                        }`}
-                >
-                    {feedback.type === 'success' ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    ) : (
-                        <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-                    )}
-                    <span>{feedback.message}</span>
-                </div>
-            )}
+            <FloatingToast
+                toast={feedback}
+                onClose={() => setFeedback(null)}
+                durationMs={3500}
+            />
         </div>
     );
 };

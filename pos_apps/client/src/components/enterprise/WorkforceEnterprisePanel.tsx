@@ -23,6 +23,7 @@ import type { Outlet } from '../../types/outlet';
 import type { User as AuthUser } from '../../types/auth';
 import { formatRupiah } from '../../utils/currency';
 import { CurrencyInput } from '../ui/CurrencyInput';
+import { FloatingToast } from '../ui';
 
 interface WorkforceEnterprisePanelProps {
   activeOutlet?: Outlet | null;
@@ -174,7 +175,6 @@ export const WorkforceEnterprisePanel: React.FC<WorkforceEnterprisePanelProps> =
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
   };
 
   // ----------------------------------------------------
@@ -589,12 +589,11 @@ export const WorkforceEnterprisePanel: React.FC<WorkforceEnterprisePanelProps> =
   return (
     <div className="space-y-6">
       {/* Toast */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl border border-slate-700 text-sm animate-in fade-in slide-in-from-bottom-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
+      <FloatingToast
+        toast={toastMessage}
+        onClose={() => setToastMessage(null)}
+        durationMs={3500}
+      />
 
       {/* Sub-tab Navigation */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-3">

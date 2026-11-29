@@ -6,7 +6,6 @@ import {
   AlertTriangle,
   Printer,
   CheckCircle2,
-  AlertCircle,
   FileText,
   UserCheck,
   Scale,
@@ -19,6 +18,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { compressImage } from '../utils/imageCompressor';
+import { FloatingToast } from './ui';
 import type { LaundryQueueOrder } from '../types/laundry';
 
 interface LaundrySortingModalProps {
@@ -80,7 +80,6 @@ export const LaundrySortingModal: React.FC<LaundrySortingModalProps> = ({
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setFeedback({ message, type });
-    setTimeout(() => setFeedback(null), 3000);
   };
 
   useEffect(() => {
@@ -650,22 +649,11 @@ export const LaundrySortingModal: React.FC<LaundrySortingModalProps> = ({
       </div>
 
       {/* Toast Feedback */}
-      {feedback && (
-        <div
-          className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl shadow-xl border flex items-center gap-2.5 text-xs font-bold animate-fadeIn transition-all ${
-            feedback.type === 'success'
-              ? 'bg-emerald-950 text-emerald-100 border-emerald-700'
-              : 'bg-rose-950 text-rose-100 border-rose-700'
-          }`}
-        >
-          {feedback.type === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          ) : (
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-          )}
-          <span>{feedback.message}</span>
-        </div>
-      )}
+      <FloatingToast
+        toast={feedback}
+        onClose={() => setFeedback(null)}
+        durationMs={3500}
+      />
     </div>
   );
 };

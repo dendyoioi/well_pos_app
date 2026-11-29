@@ -36,6 +36,7 @@ import { formatRupiah } from '../utils/currency';
 import { TablePagination } from '../components/TablePagination';
 import { TableSkeleton } from '../components/ui/TableSkeleton';
 import { CurrencyInput } from '../components/ui/CurrencyInput';
+import { FloatingToast } from '../components/ui';
 import { StaffPerformanceEvaluationView } from '../components/laundry/StaffPerformanceEvaluationView';
 import { WorkforceEnterprisePanel } from '../components/enterprise/WorkforceEnterprisePanel';
 import { useDialog } from '../context/DialogContext';
@@ -276,8 +277,7 @@ export const LaundryCommissionView: React.FC<LaundryCommissionViewProps> = ({
         setAdvanceStaffId('');
         setAdvanceAmount(0);
         setAdvanceReason('');
-        setToastMessage(`✅ ${res.message || 'Kasbon karyawan berhasil dicatat!'}`);
-        setTimeout(() => setToastMessage(null), 4000);
+        setToastMessage(res.message || 'Kasbon karyawan berhasil dicatat!');
         fetchAdvances();
         fetchCommissions();
       } else {
@@ -313,8 +313,7 @@ export const LaundryCommissionView: React.FC<LaundryCommissionViewProps> = ({
         setSelectedAdvanceForRepay(null);
         setRepayAmount(0);
         setRepayNotes('');
-        setToastMessage(`✅ ${res.message || 'Pelunasan kasbon berhasil dicatat!'}`);
-        setTimeout(() => setToastMessage(null), 4000);
+        setToastMessage(res.message || 'Pelunasan kasbon berhasil dicatat!');
         fetchAdvances();
         fetchCommissions();
       } else {
@@ -2535,8 +2534,7 @@ export const LaundryCommissionView: React.FC<LaundryCommissionViewProps> = ({
                         setPaidOutKeys((prev) => ({ ...prev, [payoutKey]: true }));
                       }
                       setShowPayoutModal(false);
-                      setToastMessage(`✅ ${res.message || 'Pencairan komisi berhasil dicatat ke Kas Keluar!'}`);
-                      setTimeout(() => setToastMessage(null), 4000);
+                      setToastMessage(res.message || 'Pencairan komisi berhasil dicatat ke Kas Keluar!');
                       fetchCommissions();
                       fetchAdvances();
                     } else {
@@ -2558,12 +2556,11 @@ export const LaundryCommissionView: React.FC<LaundryCommissionViewProps> = ({
       )}
 
       {/* Toast Feedback */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 p-4 rounded-2xl bg-blue-900 text-white text-xs font-bold shadow-xl flex items-center gap-2 animate-fadeIn">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
+      <FloatingToast
+        toast={toastMessage}
+        onClose={() => setToastMessage(null)}
+        durationMs={4000}
+      />
     </div>
   );
 };

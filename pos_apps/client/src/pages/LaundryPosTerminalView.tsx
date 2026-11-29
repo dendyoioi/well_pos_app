@@ -5,7 +5,6 @@ import {
   Scale,
   Plus,
   Trash2,
-  CheckCircle2,
   Clock,
   Printer,
   Sparkles,
@@ -59,7 +58,7 @@ import type { Shift } from '../types/shift';
 import type { Promotion } from '../types/promotion';
 import { api, customerApi, attendanceApi } from '../services/api';
 import { useDialog } from '../context/DialogContext';
-import { WhatsAppInput, CurrencyInput } from '../components/ui';
+import { WhatsAppInput, CurrencyInput, FloatingToast } from '../components/ui';
 import { setOfflineCache, getOfflineCache, formatCacheTime } from '../utils/offlineDataCache';
 import { calculateLaundryEstimatedReadyAt, normalizeOperatingHoursConfig } from '../utils/laundrySla';
 import { LaundryReceiptModal } from '../components/laundry/LaundryReceiptModal';
@@ -187,7 +186,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
   const [selectedService, setSelectedService] = useState<LaundryService | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [itemWeightKg, setItemWeightKg] = useState('3.0');
-  const [itemPieces, setItemPieces] = useState('10');
+  const [itemPieces, setItemPieces] = useState('1');
   const [itemPerfume, setItemPerfume] = useState('Lavender');
   const [perfumes, setPerfumes] = useState<LaundryPerfume[]>([]);
   const [itemNotes, setItemNotes] = useState('');
@@ -468,7 +467,6 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
             message: `${successCount} transaksi laundry offline berhasil disinkronkan ke server!`,
             type: 'success',
           });
-          setTimeout(() => setFeedbackToast(null), 4000);
           fetchCustomers();
           loadCurrentShift();
         }
@@ -477,7 +475,6 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
             message: `${failCount} transaksi laundry offline gagal disinkronkan. Akan dicoba lagi otomatis.`,
             type: 'error',
           });
-          setTimeout(() => setFeedbackToast(null), 5000);
         }
       } catch (err: any) {
         console.error('Error saat menyinkronkan antrean laundry offline:', err);
@@ -508,7 +505,6 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
             message: `Nota #${entry.tempOrder?.invoiceNumber || entry.offlineId} berhasil disinkronkan!`,
             type: 'success',
           });
-          setTimeout(() => setFeedbackToast(null), 4000);
         } else {
           await markOfflineOrderFailed(entry.offlineId, res.message || 'Gagal sinkron');
           await refreshOfflineQueueCount();
@@ -516,7 +512,6 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
             message: res.message || 'Gagal menyinkronkan nota offline.',
             type: 'error',
           });
-          setTimeout(() => setFeedbackToast(null), 4000);
         }
       } catch (syncErr: any) {
         await markOfflineOrderFailed(entry.offlineId, syncErr?.message || 'Network error');
@@ -525,7 +520,6 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
           message: syncErr?.message || 'Koneksi terputus saat menyinkronkan.',
           type: 'error',
         });
-        setTimeout(() => setFeedbackToast(null), 4000);
       }
     },
     [refreshOfflineQueueCount]
@@ -609,7 +603,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
     setCustomerSearchModalOpen(false);
     setQuickAddModalOpen(false);
     setFeedbackToast({
-      message: `✅ Pelanggan "${cust.name}" terpilih.`,
+      message: `Pelanggan "${cust.name}" terpilih.`,
       type: 'success',
     });
     if (pendingService) {
@@ -627,7 +621,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
     setAppliedPromotion(null);
     setCustomerSearchModalOpen(false);
     setFeedbackToast({
-      message: `✅ Pelanggan "${name.trim()}" terpilih.`,
+      message: `Pelanggan "${name.trim()}" terpilih.`,
       type: 'success',
     });
     if (pendingService) {
@@ -794,7 +788,6 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
           message: res.message || '🎉 Top-up berhasil dicatat!',
           type: 'success',
         });
-        setTimeout(() => setFeedbackToast(null), 3500);
       } else {
         dialog.toast(res.message || 'Gagal memproses top-up', 'error');
       }
@@ -919,7 +912,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
     const rawMin = Number(srv.minOrderQty);
     const hasMinRule = rawMin > 1;
     setItemWeightKg(hasMinRule ? String(rawMin) : isWeightOrArea ? '3.0' : '1.0');
-    setItemPieces(unitUpper === 'KG' ? '10' : '1');
+    setItemPieces(isWeightOrArea ? '0' : '1');
     setItemPerfume(perfumes.length > 0 ? perfumes[0].name : 'Standard');
     setItemNotes('');
     setSelectedAddonIds([]);
@@ -1029,6 +1022,8 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
       return;
     }
 
+    const unitUpper = (selectedService.unit || '').toUpperCase();
+    const isWeightOrArea = ['KG', 'M2', 'M²', 'METER'].includes(unitUpper);
     const totalLinePrice = modalCalculatedPrice.subtotal + addonsCalculation.total;
 
     const newItem: CartItem = {
@@ -1042,7 +1037,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
       actualQuantity: modalCalculatedPrice.actualQty,
       isUnderMinimum: modalCalculatedPrice.isUnderMinimum,
       minOrderQty: modalCalculatedPrice.minQty,
-      totalPieces: parseInt(itemPieces, 10) || 1,
+      totalPieces: isWeightOrArea ? 0 : (parseInt(itemPieces, 10) || 1),
       perfumeVariant: itemPerfume,
       estimatedReadyHours: modalCalculatedPrice.hours,
       notes: itemNotes.trim(),
@@ -1069,10 +1064,13 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
 
     cartItems.forEach((item) => {
       subtotal += item.subtotal;
-      if (item.unit === 'KG') {
+      const unitUpper = (item.unit || '').toUpperCase();
+      if (unitUpper === 'KG') {
         totalKg += item.actualQuantity; // total bobot aktual fisik
       }
-      totalPcs += item.totalPieces;
+      if (!['KG', 'M2', 'M²', 'METER'].includes(unitUpper) && item.totalPieces > 0) {
+        totalPcs += item.totalPieces;
+      }
       if (item.estimatedReadyHours > maxHours) {
         maxHours = item.estimatedReadyHours;
       }
@@ -1460,7 +1458,6 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
         message: `Faktur #${tempInvoice} tersimpan di antrean offline. Struk & label siap dicetak!`,
         type: 'success',
       });
-      setTimeout(() => setFeedbackToast(null), 4000);
     };
 
     if (!navigator.onLine) {
@@ -1537,7 +1534,6 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
           message: `Nota ${newQueueOrder.invoiceNumber} berhasil dicatat & masuk antrean!`,
           type: 'success',
         });
-        setTimeout(() => setFeedbackToast(null), 4000);
       } else if ((res as any)?.offline === true && !isDigitalOrWallet) {
         await completeOfflineLaundryOrder();
       } else {
@@ -1715,8 +1711,13 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
                           Min. {item.minOrderQty} Kg (Asli: {item.actualQuantity.toFixed(2)} Kg)
                         </span>
                       )}
-                      <span>•</span>
-                      <span>{item.totalPieces} Pcs</span>
+                      {item.totalPieces > 0 &&
+                        !['KG', 'M2', 'M²', 'METER'].includes((item.unit || '').toUpperCase()) && (
+                          <>
+                            <span>•</span>
+                            <span>{item.totalPieces} Pcs</span>
+                          </>
+                        )}
                       <span>•</span>
                       <span className="text-blue-700 font-medium">{item.perfumeVariant}</span>
                     </div>
@@ -2151,12 +2152,13 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
                   <span className="text-emerald-700">Kembalian: Rp {changeAmount.toLocaleString('id-ID')}</span>
                 )}
               </div>
-              <input
-                type="text"
-                placeholder="Contoh: 50.000"
+              <CurrencyInput
                 value={cashReceived}
-                onChange={(e) => setCashReceived(e.target.value)}
-                className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 font-extrabold focus:outline-none focus:ring-2 focus:ring-blue-900"
+                onChange={(numVal) => setCashReceived(numVal > 0 ? String(numVal) : '')}
+                placeholder="50.000"
+                className="w-full"
+                inputClassName="py-1.5 pl-12 pr-2.5 text-xs rounded-xl border-slate-300 bg-white font-extrabold focus:ring-2 focus:ring-blue-900 focus:border-blue-900"
+                prefixClassName="left-2 py-0.5 px-1.5 text-[10px]"
               />
               <div className="flex gap-1 overflow-x-auto">
                 {[targetPayAmount, 20000, 50000, 100000].map((amt, idx) => (
@@ -2299,29 +2301,63 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => setDiscountType('FIXED')}
-                    className={`flex-1 py-1 text-[10px] font-bold rounded-lg border transition-all ${discountType === 'FIXED' ? 'bg-blue-900 text-white border-blue-900' : 'bg-white text-slate-600'
+                    onClick={() => {
+                      if (discountType !== 'FIXED') {
+                        setDiscountType('FIXED');
+                        setDiscountValue('0');
+                      }
+                    }}
+                    className={`flex-1 py-1 text-[10px] font-bold rounded-lg border transition-all cursor-pointer ${discountType === 'FIXED' ? 'bg-blue-900 text-white border-blue-900' : 'bg-white text-slate-600'
                       }`}
                   >
                     Nominal (Rp)
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDiscountType('PERCENT')}
-                    className={`flex-1 py-1 text-[10px] font-bold rounded-lg border transition-all ${discountType === 'PERCENT' ? 'bg-blue-900 text-white border-blue-900' : 'bg-white text-slate-600'
+                    onClick={() => {
+                      if (discountType !== 'PERCENT') {
+                        setDiscountType('PERCENT');
+                        setDiscountValue('0');
+                      }
+                    }}
+                    className={`flex-1 py-1 text-[10px] font-bold rounded-lg border transition-all cursor-pointer ${discountType === 'PERCENT' ? 'bg-blue-900 text-white border-blue-900' : 'bg-white text-slate-600'
                       }`}
                   >
                     Persen (%)
                   </button>
                 </div>
-                <input
-                  type="number"
-                  min="0"
-                  placeholder={discountType === 'FIXED' ? 'Nominal diskon Rp...' : 'Persen diskon (cth: 10)...'}
-                  value={discountValue}
-                  onChange={(e) => setDiscountValue(e.target.value)}
-                  className="w-full px-2 py-1 text-xs rounded-lg border border-slate-300 font-bold bg-white"
-                />
+                {discountType === 'FIXED' ? (
+                  <CurrencyInput
+                    value={discountValue}
+                    onChange={(numVal) => setDiscountValue(numVal > 0 ? String(numVal) : '0')}
+                    placeholder="10.000"
+                    className="w-full"
+                    inputClassName="py-1.5 pl-12 pr-2.5 text-xs rounded-lg border-slate-300 bg-white font-bold focus:ring-2 focus:ring-blue-900 focus:border-blue-900"
+                    prefixClassName="left-2 py-0.5 px-1.5 text-[10px]"
+                  />
+                ) : (
+                  <div className="relative flex items-center">
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      placeholder="Persen diskon (cth: 10)..."
+                      value={discountValue}
+                      onChange={(e) => {
+                        const rawDigits = e.target.value.replace(/\D/g, '');
+                        if (!rawDigits) {
+                          setDiscountValue('');
+                          return;
+                        }
+                        setDiscountValue(String(Math.min(100, parseInt(rawDigits, 10))));
+                      }}
+                      className="w-full pl-2.5 pr-8 py-1.5 text-xs rounded-lg border border-slate-300 font-bold bg-white focus:outline-none focus:ring-2 focus:ring-blue-900"
+                    />
+                    <span className="absolute right-2.5 text-xs font-extrabold text-slate-500 pointer-events-none select-none">
+                      %
+                    </span>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -2881,7 +2917,14 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
           </div>
           <div className="min-w-0 flex-1">
             <div className="text-[11px] text-slate-500 font-bold truncate">
-              {cartItems.length === 0 ? 'Keranjang Kosong' : `${cartTotals.totalKg > 0 ? `${cartTotals.totalKg} Kg • ` : ''}${cartTotals.totalPcs} Pcs`}
+              {cartItems.length === 0
+                ? 'Keranjang Kosong'
+                : [
+                    cartTotals.totalKg > 0 ? `${cartTotals.totalKg} Kg` : null,
+                    cartTotals.totalPcs > 0 ? `${cartTotals.totalPcs} Pcs` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' • ') || `${cartItems.length} Layanan`}
             </div>
             <div className="text-sm font-black text-blue-950 truncate">
               Rp {cartTotals.grandTotal.toLocaleString('id-ID')}
@@ -3056,22 +3099,6 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
                       +
                     </button>
                   </div>
-                </div>
-              )}
-
-              {/* Input Helai untuk Kiloan */}
-              {(selectedService.unit || '').toUpperCase() === 'KG' && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Estimasi Jumlah Helai Pakaian (Pcs)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={itemPieces}
-                    onChange={(e) => setItemPieces(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-xl border border-slate-300 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-900"
-                  />
                 </div>
               )}
 
@@ -4121,7 +4148,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
             onShiftClosed={() => {
               setCurrentShift(null);
               setCloseShiftModalOpen(false);
-              setFeedbackToast({ message: '✅ Shift kasir berhasil ditutup!', type: 'success' });
+              setFeedbackToast({ message: 'Shift kasir berhasil ditutup!', type: 'success' });
               if (onLogout && currentUser?.role === 'CASHIER') {
                 setTimeout(() => onLogout(), 1500);
               }
@@ -4141,7 +4168,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
             onClose={() => setCashExpenseModalOpen(false)}
             onExpenseRecorded={() => {
               loadCurrentShift();
-              setFeedbackToast({ message: '✅ Mutasi kas drawer berhasil dicatat!', type: 'success' });
+              setFeedbackToast({ message: 'Mutasi kas drawer berhasil dicatat!', type: 'success' });
             }}
             currentShift={currentShift}
           />
@@ -4218,21 +4245,11 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
       )}
 
       {/* Floating Feedback Toast */}
-      {feedbackToast && (
-        <div
-          className={`fixed bottom-24 lg:bottom-6 inset-x-3 sm:inset-x-auto sm:right-5 z-50 px-4 py-3 rounded-2xl shadow-xl border flex items-center gap-2.5 text-xs font-bold animate-fadeIn transition-all ${feedbackToast.type === 'success'
-            ? 'bg-emerald-950 text-emerald-100 border-emerald-700'
-            : 'bg-rose-950 text-rose-100 border-rose-700'
-            }`}
-        >
-          {feedbackToast.type === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          ) : (
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-          )}
-          <span>{feedbackToast.message}</span>
-        </div>
-      )}
+      <FloatingToast
+        toast={feedbackToast}
+        onClose={() => setFeedbackToast(null)}
+        durationMs={3500}
+      />
     </div>
   );
 };

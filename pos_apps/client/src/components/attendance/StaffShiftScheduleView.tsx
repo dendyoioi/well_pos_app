@@ -6,14 +6,13 @@ import {
   ChevronRight,
   Sparkles,
   Wrench,
-  CheckCircle2,
-  AlertTriangle,
   Loader2,
   Coffee,
   X,
 } from 'lucide-react';
 import { attendanceApi, api } from '../../services/api';
 import { useDialog } from '../../context/DialogContext';
+import { FloatingToast } from '../ui';
 import type { WorkShiftTemplate, StaffWorkSchedule } from '../../types/laundry';
 import type { User } from '../../types/auth';
 
@@ -143,7 +142,6 @@ export const StaffShiftScheduleView: React.FC<StaffShiftScheduleViewProps> = ({
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
-    setTimeout(() => setToast(null), 3500);
   };
 
   const handlePrev = () => {
@@ -916,22 +914,11 @@ export const StaffShiftScheduleView: React.FC<StaffShiftScheduleViewProps> = ({
       )}
 
       {/* Floating Toast Notification */}
-      {toast && (
-        <div
-          className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-2xl shadow-xl border flex items-center gap-2.5 text-xs font-bold animate-in fade-in transition-all ${
-            toast.type === 'success'
-              ? 'bg-emerald-950 text-emerald-100 border-emerald-700'
-              : 'bg-rose-950 text-rose-100 border-rose-700'
-          }`}
-        >
-          {toast.type === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          ) : (
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-          )}
-          <span>{toast.message}</span>
-        </div>
-      )}
+      <FloatingToast
+        toast={toast}
+        onClose={() => setToast(null)}
+        durationMs={3500}
+      />
     </div>
   );
 };

@@ -4,8 +4,6 @@ import {
   Bell,
   Settings,
   ListFilter,
-  CheckCircle2,
-  AlertCircle,
   Send,
   RotateCw,
   Info,
@@ -16,7 +14,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { authStorage, laundryCore3Api } from '../../services/api';
-import { WhatsAppInput, WhatsAppChatPreview } from '../ui';
+import { WhatsAppInput, WhatsAppChatPreview, FloatingToast } from '../ui';
 import { buildWhatsAppUrl } from '../../utils/phone';
 import type {
   NotificationAutomationRuleItem,
@@ -100,7 +98,6 @@ export const NotificationAutomationModal: React.FC<NotificationAutomationModalPr
 
   const showToast = (text: string, type: 'success' | 'error' = 'success') => {
     setToastMsg({ type, text });
-    setTimeout(() => setToastMsg(null), 4000);
   };
 
   const loadRules = async () => {
@@ -382,22 +379,11 @@ export const NotificationAutomationModal: React.FC<NotificationAutomationModalPr
         </div>
 
         {/* TOAST NOTIFIKASI DALAM MODAL */}
-        {toastMsg && (
-          <div
-            className={`p-3 text-xs font-semibold flex items-center gap-2 border-b shrink-0 ${
-              toastMsg.type === 'success'
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : 'bg-rose-50 text-rose-800 border-rose-200'
-            }`}
-          >
-            {toastMsg.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-            )}
-            <span className="break-words min-w-0">{toastMsg.text}</span>
-          </div>
-        )}
+        <FloatingToast
+          toast={toastMsg ? { message: toastMsg.text, type: toastMsg.type } : null}
+          onClose={() => setToastMsg(null)}
+          durationMs={4000}
+        />
 
         {/* TAB NAVIGATION */}
         {!simRule && (

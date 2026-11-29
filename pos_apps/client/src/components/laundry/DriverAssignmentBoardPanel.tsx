@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import {
   Truck,
   Clock,
-  CheckCircle2,
   AlertTriangle,
   MapPin,
   Phone,
@@ -15,6 +14,7 @@ import {
   Info,
 } from 'lucide-react';
 import { laundryCore3Api } from '../../services/api';
+import { FloatingToast } from '../ui';
 import type {
   DriverBoardResponse,
   LaundryPickupRequestRecord,
@@ -111,7 +111,6 @@ export const DriverAssignmentBoardPanel: React.FC<DriverAssignmentBoardPanelProp
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 4000);
   };
 
   // Handler Simpan Penugasan Kurir
@@ -278,12 +277,11 @@ export const DriverAssignmentBoardPanel: React.FC<DriverAssignmentBoardPanelProp
   return (
     <div className="space-y-6">
       {/* TOAST NOTIFIKASI */}
-      {toastMsg && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-800 flex items-center gap-2 shadow-sm animate-fadeIn">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>{toastMsg}</span>
-        </div>
-      )}
+      <FloatingToast
+        toast={toastMsg}
+        onClose={() => setToastMsg(null)}
+        durationMs={4000}
+      />
 
       {errorMsg && (
         <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center gap-2">

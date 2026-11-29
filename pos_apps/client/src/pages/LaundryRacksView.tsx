@@ -17,6 +17,7 @@ import {
 import type { Outlet } from '../types/outlet';
 import { api } from '../services/api';
 import { useDialog } from '../context/DialogContext';
+import { FloatingToast } from '../components/ui';
 import type { LaundryRack, LaundryAutoReminderResult } from '../types/laundry';
 
 interface LaundryRacksViewProps {
@@ -202,9 +203,8 @@ export const LaundryRacksView: React.FC<LaundryRacksViewProps> = ({ activeOutlet
       if (res.status === 'success' && res.data) {
         const totalSent = res.data.summary.sentCount;
         setReminderToast(
-          `✅ Berhasil memproses ${totalSent} pengingat WhatsApp! (${res.data.summary.totalStaleRack} rak, ${res.data.summary.totalExpiringQuota} kuota expired)`
+          `Berhasil memproses ${totalSent} pengingat WhatsApp! (${res.data.summary.totalStaleRack} rak, ${res.data.summary.totalExpiringQuota} kuota expired)`
         );
-        setTimeout(() => setReminderToast(null), 5000);
         setShowReminderModal(false);
         fetchRacks();
       } else {
@@ -1066,12 +1066,11 @@ export const LaundryRacksView: React.FC<LaundryRacksViewProps> = ({ activeOutlet
       )}
 
       {/* Toast Feedback */}
-      {reminderToast && (
-        <div className="fixed bottom-6 right-6 z-50 p-4 rounded-2xl bg-slate-900 text-white text-xs font-bold shadow-xl flex items-center gap-2 animate-fadeIn">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span>{reminderToast}</span>
-        </div>
-      )}
+      <FloatingToast
+        toast={reminderToast}
+        onClose={() => setReminderToast(null)}
+        durationMs={4000}
+      />
     </div>
   );
 };

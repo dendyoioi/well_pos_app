@@ -45,7 +45,7 @@ import { LaundryLostAndFoundDrawer } from '../components/laundry/LaundryLostAndF
 import { LaundryTagScannerModal } from '../components/laundry/LaundryTagScannerModal';
 import { LaundryItemTrackingModal } from '../components/laundry/LaundryItemTrackingModal';
 import { NotificationAutomationModal } from '../components/laundry/NotificationAutomationModal';
-import { WhatsAppSendPreviewModal } from '../components/ui/WhatsAppSendPreviewModal';
+import { WhatsAppSendPreviewModal, FloatingToast } from '../components/ui';
 
 interface LaundryQueueViewProps {
   activeOutlet: Outlet | null;
@@ -297,7 +297,6 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
         message: 'Status Siap Ambil & nomor rak tersimpan! Klik "Kirim WA Siap Ambil" untuk memberi tahu pelanggan.',
         type: 'success',
       });
-      setTimeout(() => setWaToast(null), 4000);
     } catch {
       dialog.toast('Gagal menetapkan nomor rak simpan', 'error');
     } finally {
@@ -321,7 +320,6 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
         message: 'Cucian berhasil diserahkan kepada pelanggan!',
         type: 'success',
       });
-      setTimeout(() => setWaToast(null), 4000);
     } catch {
       dialog.toast('Gagal menyelesaikan penyerahan pakaian', 'error');
     } finally {
@@ -1326,7 +1324,6 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
               message: `Nota ${order.invoiceNumber} (${order.customerName}) ditemukan!`,
               type: 'success',
             });
-            setTimeout(() => setWaToast(null), 3500);
           }}
         />
       )}
@@ -1347,7 +1344,6 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
               message: `Garansi cuci ulang (Rewash Rp 0) untuk Nota ${selectedOrderForRewash.invoiceNumber} berhasil diaktifkan!`,
               type: 'success',
             });
-            setTimeout(() => setWaToast(null), 3500);
           }}
         />
       )}
@@ -1368,7 +1364,6 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
               message: 'Laporan insiden berhasil dicatat',
               type: 'success',
             });
-            setTimeout(() => setWaToast(null), 3500);
           }}
         />
       )}
@@ -1445,7 +1440,6 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
         initialMessage={waPreviewData?.message || ''}
         onSent={() => {
           setWaToast({ message: 'Membuka WhatsApp dengan pesan cucian Siap Ambil...', type: 'success' });
-          setTimeout(() => setWaToast(null), 3500);
         }}
       />
 
@@ -1627,22 +1621,11 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
       )}
 
       {/* Floating Feedback Toast WhatsApp Gateway */}
-      {waToast && (
-        <div
-          className={`fixed bottom-24 md:bottom-6 right-5 z-50 px-4 py-3 rounded-2xl shadow-xl border flex items-center gap-2.5 text-xs font-bold animate-fadeIn transition-all ${
-            waToast.type === 'success'
-              ? 'bg-emerald-950 text-emerald-100 border-emerald-700'
-              : 'bg-rose-950 text-rose-100 border-rose-700'
-          }`}
-        >
-          {waToast.type === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          ) : (
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-          )}
-          <span>{waToast.message}</span>
-        </div>
-      )}
+      <FloatingToast
+        toast={waToast}
+        onClose={() => setWaToast(null)}
+        durationMs={3500}
+      />
     </div>
   );
 };

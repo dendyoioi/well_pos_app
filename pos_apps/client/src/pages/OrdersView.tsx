@@ -36,7 +36,7 @@ import { OrderDetailModal } from '../components/OrderDetailModal';
 import { TablePagination } from '../components/TablePagination';
 import { generateSalesRecapPdf } from '../utils/salesRecapPdf';
 import { exportOrdersToCsv } from '../utils/salesExportCsv';
-import { EmptyState, TableSkeleton } from '../components/ui';
+import { EmptyState, TableSkeleton, FloatingToast } from '../components/ui';
 import { PaymentItemsAuditView } from './PaymentItemsAuditView';
 import { api, authStorage } from '../services/api';
 import { checkIsLaundry } from '../utils/businessType';
@@ -1451,19 +1451,11 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
       )}
 
       {/* Toast Alert Sukses */}
-      {toastMsg && (
-        <div className="fixed bottom-20 md:bottom-6 inset-x-3 sm:inset-x-auto sm:right-6 z-50 p-4 bg-emerald-900 text-white rounded-2xl shadow-xl flex items-center justify-between sm:justify-start gap-3 animate-in fade-in slide-in-from-bottom-4 duration-300">
-          <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-          <span className="text-xs font-bold">{toastMsg}</span>
-          <button
-            type="button"
-            onClick={() => setToastMsg(null)}
-            className="p-1 hover:bg-white/20 rounded-lg text-emerald-200 hover:text-white transition-colors cursor-pointer"
-          >
-            ✕
-          </button>
-        </div>
-      )}
+      <FloatingToast
+        toast={toastMsg}
+        onClose={() => setToastMsg(null)}
+        durationMs={4000}
+      />
 
       {/* Modal Preview Struk */}
       <OrderSuccessModal
@@ -1516,7 +1508,6 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
         order={orderToVoid}
         onSuccess={(_orderId, invoiceNumber) => {
           setToastMsg(`Transaksi ${invoiceNumber} berhasil dibatalkan (VOID)`);
-          setTimeout(() => setToastMsg(null), 5000);
           loadOrders();
         }}
       />
@@ -1533,7 +1524,6 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
         orderItem={itemToVoid}
         onSuccess={(_orderId, invoiceNumber, itemName) => {
           setToastMsg(`Item "${itemName}" pada faktur ${invoiceNumber} berhasil dibatalkan (VOID)`);
-          setTimeout(() => setToastMsg(null), 5000);
           loadOrders();
         }}
       />
@@ -1607,7 +1597,6 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
                     setToastMsg('Ringkasan teks WhatsApp berhasil disalin ke clipboard!');
                     setTimeout(() => {
                       setCopiedWaText(false);
-                      setToastMsg(null);
                     }, 4000);
                   }}
                   className="h-10 px-3 sm:px-4 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs sm:text-sm font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap"
