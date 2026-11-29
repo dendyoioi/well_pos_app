@@ -4167,13 +4167,9 @@ export const getPublicLaundryTracking = async (req: Request, res: Response) => {
       currentStage: order.laundryDetail.currentStage,
     });
 
-    // Mask nama pelanggan untuk privasi publik (cth: "Budi Santoso" -> "Budi S***")
-    const rawName = order.customer?.name || 'Pelanggan';
-    const nameParts = rawName.split(' ');
-    const maskedName =
-      nameParts.length > 1
-        ? `${nameParts[0]} ${nameParts[1].charAt(0)}***`
-        : `${rawName.slice(0, 3)}***`;
+    const fullCustomerName = order.customer?.name || 'Pelanggan';
+    const resolvedCustomerAddress =
+      order.laundryDetail.deliveryAddress || order.customer?.address || null;
 
     const isDepositCustomer =
       Number(order.customer?.laundryWallet?.balanceAmount || 0) > 0 ||
@@ -4191,7 +4187,8 @@ export const getPublicLaundryTracking = async (req: Request, res: Response) => {
         canonicalCurrentStage: normalizeLaundryStageKey(order.laundryDetail.currentStage),
         packageCount: order.laundryDetail.packageCount || 1,
         packageNotes: order.laundryDetail.packageNotes || null,
-        customerName: maskedName,
+        customerName: fullCustomerName,
+        customerAddress: resolvedCustomerAddress,
         isDepositCustomer,
         outlet: order.outlet,
         tenantName: tenant?.name || 'Well POS Laundry',

@@ -130,7 +130,8 @@ export async function resolveOrderProductionStages(
   for (const item of orderItems || []) {
     if (item.laundryServiceId) {
       serviceIds.add(item.laundryServiceId);
-    } else if (item.productName && item.productName.trim()) {
+    }
+    if (item.productName && item.productName.trim()) {
       serviceNames.add(item.productName.trim());
     }
 

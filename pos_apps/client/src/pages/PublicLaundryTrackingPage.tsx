@@ -236,103 +236,144 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
         {data && !loading && (
           <div className="space-y-4 animate-fadeIn">
             {/* Status Hero Card */}
-            <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-                <div className="min-w-0">
-                  <span className="font-mono text-xs font-black text-blue-900 block">
-                    {data.invoiceNumber}
-                  </span>
-                  <h2 className="text-base sm:text-lg font-black text-slate-900 truncate">{data.customerName}</h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Toko: <strong>{data.outlet?.name || data.tenantName}</strong>
-                  </p>
-                </div>
+            {(() => {
+              const totalAmt = Number(data.totalAmount || 0);
+              const paidAmt = Number(data.paidAmount || 0);
+              const remainingAmt = Math.max(0, totalAmt - paidAmt);
+              const isFullyPaid = data.paymentStatus === 'PAID' || (totalAmt > 0 && remainingAmt === 0);
+              const isPartialPaid = data.paymentStatus === 'PARTIALLY_PAID' || (!isFullyPaid && paidAmt > 0);
+              const customerAddr = data.customerAddress || data.deliveryAddress;
 
-                {/* Macro Status Badge */}
-                <div className="self-start sm:text-right shrink-0">
-                  <span
-                    className={`inline-block px-3 py-1 rounded-full text-xs font-black tracking-wide border whitespace-nowrap shrink-0 ${
-                      data.status === 'COMPLETED'
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        : data.status === 'READY_FOR_PICKUP'
-                        ? 'bg-purple-50 text-purple-900 border-purple-200'
-                        : 'bg-blue-50 text-blue-900 border-blue-200'
-                    }`}
-                  >
-                    {data.status === 'COMPLETED'
-                      ? '✓ SELESAI DIAMBIL'
-                      : data.status === 'READY_FOR_PICKUP'
-                      ? '✨ SIAP DIAMBIL'
-                      : data.status === 'IRONING_PACKING'
-                      ? '🔥 SEDANG DISETRIKA'
-                      : data.status === 'WASHING_DRYING'
-                      ? '🌊 SEDANG DICUCI'
-                      : '🧺 DITERIMA DI KASIR'}
-                  </span>
-                  {data.rackCode && data.status === 'READY_FOR_PICKUP' && (
-                    <div className="font-mono text-[11px] font-black text-purple-900 mt-1 sm:text-right">
-                      Lokasi Rak: {data.rackCode}
-                    </div>
-                  )}
-                  {Number(data.packageCount || 1) > 1 && (
-                    <div className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black">
-                      <Package className="w-3 h-3 shrink-0" />
-                      <span>{data.packageCount} Bungkusan</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Rincian Berat & Waktu */}
-              {(() => {
-                const hasTotalPieces = Boolean(data.totalPieces && Number(data.totalPieces) > 0);
-                return (
-                  <div
-                    className={`grid grid-cols-2 ${
-                      hasTotalPieces ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
-                    } gap-2.5 pt-2 border-t border-slate-100 text-xs`}
-                  >
-                    <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center gap-2">
-                      <Scale className="w-4 h-4 text-blue-900 shrink-0" />
-                      <div>
-                        <span className="text-[10px] text-slate-400 block font-bold">Berat / Qty</span>
-                        <span className="font-mono font-black text-slate-900">
-                          {data.totalWeightKg ? `${data.totalWeightKg} Kg` : '-'}
-                        </span>
-                      </div>
-                    </div>
-
-                    {hasTotalPieces && (
-                      <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center gap-2">
-                        <Layers className="w-4 h-4 text-blue-900 shrink-0" />
-                        <div>
-                          <span className="text-[10px] text-slate-400 block font-bold">Total Helai</span>
-                          <span className="font-mono font-black text-slate-900">
-                            {data.totalPieces} Pcs
-                          </span>
+              return (
+                <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <span className="font-mono text-xs font-black text-blue-900 block">
+                        {data.invoiceNumber}
+                      </span>
+                      <h2 className="text-base sm:text-lg font-black text-slate-900 break-words">
+                        {data.customerName}
+                      </h2>
+                      {customerAddr && (
+                        <div className="flex items-start gap-1.5 text-xs text-slate-600">
+                          <MapPin className="w-3.5 h-3.5 text-blue-900 shrink-0 mt-0.5" />
+                          <span className="leading-snug">{customerAddr}</span>
                         </div>
-                      </div>
-                    )}
+                      )}
+                      <p
+                        className="text-xs text-slate-500"
+                        title={data.outlet?.address || undefined}
+                      >
+                        Toko: <strong>{data.outlet?.name || data.tenantName}</strong>
+                      </p>
+                    </div>
 
-                    <div
-                      className={`p-2.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center gap-2 ${
-                        hasTotalPieces ? 'col-span-2 sm:col-span-1' : ''
-                      }`}
-                    >
-                      <Clock className="w-4 h-4 text-blue-900 shrink-0" />
-                      <div>
-                        <span className="text-[10px] text-slate-400 block font-bold">Estimasi Selesai</span>
-                        <span className="font-bold text-slate-900 text-[11px]">
-                          {data.estimatedReadyAt
-                            ? formatTrackDateTime(data.estimatedReadyAt)
-                            : '-'}
+                    {/* Macro Status & Payment Status Badges */}
+                    <div className="self-start sm:text-right shrink-0 flex flex-col items-start sm:items-end gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
+                        <span
+                          className={`inline-block px-3 py-1 rounded-full text-xs font-black tracking-wide border whitespace-nowrap shrink-0 ${
+                            data.status === 'COMPLETED'
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : data.status === 'READY_FOR_PICKUP'
+                              ? 'bg-purple-50 text-purple-900 border-purple-200'
+                              : 'bg-blue-50 text-blue-900 border-blue-200'
+                          }`}
+                        >
+                          {data.status === 'COMPLETED'
+                            ? '✓ SELESAI DIAMBIL'
+                            : data.status === 'READY_FOR_PICKUP'
+                            ? '✨ SIAP DIAMBIL'
+                            : data.status === 'IRONING_PACKING'
+                            ? '🔥 SEDANG DISETRIKA'
+                            : data.status === 'WASHING_DRYING'
+                            ? '🌊 SEDANG DICUCI'
+                            : '🧺 DITERIMA DI KASIR'}
+                        </span>
+
+                        <span
+                          className={`inline-block px-2.5 py-1 rounded-full text-[11px] font-black border whitespace-nowrap shrink-0 ${
+                            isFullyPaid
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : isPartialPaid
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : 'bg-rose-50 text-rose-700 border-rose-200'
+                          }`}
+                        >
+                          {isFullyPaid
+                            ? '✓ LUNAS'
+                            : isPartialPaid
+                            ? `DP • Sisa Rp ${remainingAmt.toLocaleString('id-ID')}`
+                            : `BELUM BAYAR • Rp ${(remainingAmt || totalAmt).toLocaleString('id-ID')}`}
                         </span>
                       </div>
+
+                      {data.rackCode && data.status === 'READY_FOR_PICKUP' && (
+                        <div className="font-mono text-[11px] font-black text-purple-900 sm:text-right">
+                          Lokasi Rak: {data.rackCode}
+                        </div>
+                      )}
+                      {Number(data.packageCount || 1) > 1 && (
+                        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black">
+                          <Package className="w-3 h-3 shrink-0" />
+                          <span>{data.packageCount} Bungkusan</span>
+                        </div>
+                      )}
                     </div>
                   </div>
-                );
-              })()}
-            </div>
+
+                  {/* Rincian Berat & Waktu */}
+                  {(() => {
+                    const hasTotalPieces = Boolean(data.totalPieces && Number(data.totalPieces) > 0);
+                    return (
+                      <div
+                        className={`grid grid-cols-2 ${
+                          hasTotalPieces ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+                        } gap-2.5 pt-2 border-t border-slate-100 text-xs`}
+                      >
+                        <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center gap-2">
+                          <Scale className="w-4 h-4 text-blue-900 shrink-0" />
+                          <div>
+                            <span className="text-[10px] text-slate-400 block font-bold">Berat / Qty</span>
+                            <span className="font-mono font-black text-slate-900">
+                              {data.totalWeightKg ? `${data.totalWeightKg} Kg` : '-'}
+                            </span>
+                          </div>
+                        </div>
+
+                        {hasTotalPieces && (
+                          <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center gap-2">
+                            <Layers className="w-4 h-4 text-blue-900 shrink-0" />
+                            <div>
+                              <span className="text-[10px] text-slate-400 block font-bold">Total Helai</span>
+                              <span className="font-mono font-black text-slate-900">
+                                {data.totalPieces} Pcs
+                              </span>
+                            </div>
+                          </div>
+                        )}
+
+                        <div
+                          className={`p-2.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center gap-2 ${
+                            hasTotalPieces ? 'col-span-2 sm:col-span-1' : ''
+                          }`}
+                        >
+                          <Clock className="w-4 h-4 text-blue-900 shrink-0" />
+                          <div>
+                            <span className="text-[10px] text-slate-400 block font-bold">Estimasi Selesai</span>
+                            <span className="font-bold text-slate-900 text-[11px]">
+                              {data.estimatedReadyAt
+                                ? formatTrackDateTime(data.estimatedReadyAt)
+                                : '-'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              );
+            })()}
 
             {/* Banner Akses Portal Pelanggan (Khusus Pelanggan Deposit / Kuota Kiloan) */}
             {Boolean(data.isDepositCustomer) && (data.outlet?.id || (data as any).outletId) && (
@@ -402,67 +443,9 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
               </div>
             )}
 
-            {/* Delivery Status Card */}
-            {data.deliveryType && data.deliveryType !== 'NONE' && (
-              <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-black text-slate-900 text-xs flex items-center gap-1.5">
-                    <Truck className="w-4 h-4 text-blue-900" />
-                    <span>Layanan Antar-Jemput (Delivery)</span>
-                  </h3>
-                  <span
-                    className={`px-2.5 py-1 rounded-full text-[10px] font-black ${
-                      data.deliveryStatus === 'DELIVERED'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : data.deliveryStatus === 'OUT_FOR_DELIVERY'
-                        ? 'bg-indigo-100 text-indigo-900 animate-pulse'
-                        : 'bg-blue-100 text-blue-900'
-                    }`}
-                  >
-                    {data.deliveryStatus === 'PENDING_PICKUP'
-                      ? 'Menunggu Penjemputan'
-                      : data.deliveryStatus === 'PICKED_UP'
-                      ? 'Sudah Dijemput Kurir'
-                      : data.deliveryStatus === 'READY_TO_DELIVER'
-                      ? 'Siap Diantar'
-                      : data.deliveryStatus === 'OUT_FOR_DELIVERY'
-                      ? '🛵 Kurir Menuju Alamat Anda'
-                      : data.deliveryStatus === 'DELIVERED'
-                      ? '✓ Selesai Diantar'
-                      : 'Dalam Proses'}
-                  </span>
-                </div>
-
-                <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 space-y-2 text-xs">
-                  <div className="flex items-start gap-2">
-                    <MapPin className="w-4 h-4 text-blue-900 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="text-[10px] text-slate-400 font-bold block">Alamat Tujuan</span>
-                      <p className="font-semibold text-slate-800">{data.deliveryAddress || '-'}</p>
-                    </div>
-                  </div>
-
-                  {data.courierName && (
-                    <div className="flex items-center justify-between pt-1 border-t border-slate-200/60 text-[11px]">
-                      <span className="text-slate-500">Kurir Bertugas:</span>
-                      <span className="font-black text-slate-900">{data.courierName}</span>
-                    </div>
-                  )}
-
-                  {data.deliveryFee > 0 && (
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-500">Biaya Delivery:</span>
-                      <span className="font-bold text-blue-900">
-                        Rp {Number(data.deliveryFee).toLocaleString('id-ID')}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
             {/* Ringkasan Stepper Status Cucian (3 Langkah Reguler / 4 Langkah Delivery) */}
             {(() => {
+              const NON_PROD_STAGE_KEYS = new Set(['DROP_OFF', 'RACK_STORAGE', 'HANDOVER', 'REWASH']);
               const stagesList: any[] = Array.isArray(data.stages) ? data.stages : [];
               const stageLogsList: any[] = Array.isArray(data.stageLogs) ? data.stageLogs : [];
               const canonicalCurrent = normalizeStageKey(data.canonicalCurrentStage || data.currentStage);
@@ -473,6 +456,68 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
                 data.status === 'READY_FOR_PICKUP' ||
                 canonicalCurrent === 'RACK_STORAGE';
 
+              // Kumpulkan log tahapan produksi yang benar-benar tercatat (di luar DROP_OFF/RACK_STORAGE/HANDOVER/REWASH)
+              const prodLogByKey = new Map<string, { completedAt?: string | null; machineName?: string | null; notes?: string | null }>();
+              for (const log of stageLogsList) {
+                const logKey = normalizeStageKey(log.canonicalStage || log.stage);
+                if (!logKey || NON_PROD_STAGE_KEYS.has(logKey)) continue;
+                prodLogByKey.set(logKey, {
+                  completedAt: log.completedAt || null,
+                  machineName: log.machineName || null,
+                  notes: log.notes || null,
+                });
+              }
+
+              const hasActiveProductionStage =
+                Boolean(canonicalCurrent) &&
+                !NON_PROD_STAGE_KEYS.has(canonicalCurrent) &&
+                !isPostProduction;
+
+              const processedKeySet = new Set<string>(prodLogByKey.keys());
+              if (hasActiveProductionStage) {
+                processedKeySet.add(canonicalCurrent);
+              }
+
+              type ProcessedStageItem = {
+                key: string;
+                name: string;
+                isCurrent: boolean;
+                completedAt?: string | null;
+                machineName?: string | null;
+              };
+
+              const processedStages: ProcessedStageItem[] = [];
+              const seenKeys = new Set<string>();
+
+              for (const st of stagesList) {
+                const stCanon = normalizeStageKey(st.key);
+                if (!stCanon || NON_PROD_STAGE_KEYS.has(stCanon)) continue;
+                if (!processedKeySet.has(stCanon)) continue;
+                seenKeys.add(stCanon);
+                const logInfo = prodLogByKey.get(stCanon);
+                processedStages.push({
+                  key: st.key,
+                  name: st.name || st.label || stCanon,
+                  isCurrent: !isPostProduction && canonicalCurrent === stCanon,
+                  completedAt: logInfo?.completedAt || null,
+                  machineName: logInfo?.machineName || null,
+                });
+              }
+
+              for (const key of processedKeySet) {
+                if (seenKeys.has(key)) continue;
+                seenKeys.add(key);
+                const logInfo = prodLogByKey.get(key);
+                processedStages.push({
+                  key,
+                  name: key,
+                  isCurrent: !isPostProduction && canonicalCurrent === key,
+                  completedAt: logInfo?.completedAt || null,
+                  machineName: logInfo?.machineName || null,
+                });
+              }
+
+              const hasBeenProcessedByProduction = processedStages.length > 0;
               const activeStageIdx = stagesList.findIndex(
                 (s) => normalizeStageKey(s.key) === canonicalCurrent
               );
@@ -500,23 +545,25 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
                 ? {
                     key: 'PROCESS',
                     title: 'Order Diproses',
-                    subtitle: `Selesai diproses • ${stagesList.length} tahapan`,
+                    subtitle: hasBeenProcessedByProduction
+                      ? `Selesai diproses • ${processedStages.length} tahapan`
+                      : 'Selesai diproses',
                     state: 'done',
-                    hasDetailToggle: stagesList.length > 0,
+                    hasDetailToggle: hasBeenProcessedByProduction,
                   }
-                : isPreProduction
+                : isPreProduction || !hasBeenProcessedByProduction
                 ? {
                     key: 'PROCESS',
                     title: 'Order Diproses',
                     subtitle: 'Menunggu antrean produksi',
                     state: 'pending',
-                    hasDetailToggle: stagesList.length > 0,
+                    hasDetailToggle: false,
                   }
                 : {
                     key: 'PROCESS',
                     title: `Order Diproses : ${activeStageObj?.name || activeStageObj?.label || canonicalCurrent}`,
                     subtitle: [
-                      activeStageIdx >= 0
+                      activeStageIdx >= 0 && stagesList.length > 0
                         ? `Tahap ${activeStageIdx + 1} dari ${stagesList.length}`
                         : 'Sedang diproses',
                       activeMachine ? `Mesin: ${activeMachine}` : '',
@@ -524,7 +571,7 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
                       .filter(Boolean)
                       .join(' • '),
                     state: 'active',
-                    hasDetailToggle: stagesList.length > 0,
+                    hasDetailToggle: hasBeenProcessedByProduction,
                   };
 
               const buildCourierDeliveryStep = (): SummaryStep => {
@@ -800,8 +847,8 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
                             </span>
                           </div>
 
-                          {/* Detail Tahapan SOP Layanan (Default Tertutup / Collapsed) */}
-                          {step.hasDetailToggle && stagesList.length > 0 && (
+                          {/* Detail Tahapan Produksi yang Sudah / Sedang Dikerjakan (Tanpa Tahapan Menunggu) */}
+                          {step.hasDetailToggle && processedStages.length > 0 && (
                             <div className="mt-2.5 pt-2 border-t border-slate-200/70 pl-10">
                               <button
                                 type="button"
@@ -815,22 +862,16 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
                                 )}
                                 <span>
                                   {showStageDetails
-                                    ? `Sembunyikan detail tahapan (${stagesList.length} tahap)`
-                                    : `Lihat detail tahapan (${stagesList.length} tahap)`}
+                                    ? `Sembunyikan detail tahapan (${processedStages.length} tahap)`
+                                    : `Lihat detail tahapan (${processedStages.length} tahap)`}
                                 </span>
                               </button>
 
                               {showStageDetails && (
                                 <div className="mt-2 space-y-1.5 animate-fadeIn">
-                                  {stagesList.map((st: any, stIdx: number) => {
-                                    const stCanon = normalizeStageKey(st.key);
-                                    const isStCurrent = !isPostProduction && canonicalCurrent === stCanon;
-                                    const hasLog = stageLogsList.some(
-                                      (l) => normalizeStageKey(l.canonicalStage || l.stage) === stCanon
-                                    );
-                                    const isPassedByIndex =
-                                      isPostProduction || (activeStageIdx >= 0 && stIdx < activeStageIdx);
-                                    const isStDone = !isStCurrent && (hasLog || isPassedByIndex);
+                                  {processedStages.map((st, stIdx) => {
+                                    const isStCurrent = st.isCurrent;
+                                    const isStDone = !isStCurrent;
 
                                     return (
                                       <div
@@ -838,9 +879,7 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
                                         className={`px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 text-[11px] ${
                                           isStCurrent
                                             ? 'bg-white border-blue-300 text-blue-950 font-bold shadow-2xs'
-                                            : isStDone
-                                            ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
-                                            : 'bg-white/60 border-slate-200/70 text-slate-500'
+                                            : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
                                         }`}
                                       >
                                         <div className="flex items-center gap-2 min-w-0">
@@ -848,21 +887,27 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
                                             className={`w-5 h-5 rounded-lg flex items-center justify-center text-[10px] font-black shrink-0 ${
                                               isStDone
                                                 ? 'bg-emerald-600 text-white'
-                                                : isStCurrent
-                                                ? 'bg-blue-900 text-white'
-                                                : 'bg-slate-200 text-slate-600'
+                                                : 'bg-blue-900 text-white'
                                             }`}
                                           >
                                             {isStDone ? <Check className="w-3 h-3" /> : stIdx + 1}
                                           </span>
-                                          <span className="truncate font-semibold">{st.name}</span>
+                                          <div className="min-w-0">
+                                            <span className="truncate font-semibold block">{st.name}</span>
+                                            {(st.completedAt || st.machineName) && (
+                                              <span className="text-[10px] text-slate-500 block">
+                                                {[
+                                                  st.completedAt ? formatTrackDateTime(st.completedAt) : '',
+                                                  st.machineName ? `Mesin: ${st.machineName}` : '',
+                                                ]
+                                                  .filter(Boolean)
+                                                  .join(' • ')}
+                                              </span>
+                                            )}
+                                          </div>
                                         </div>
                                         <span className="text-[10px] font-bold shrink-0">
-                                          {isStDone
-                                            ? 'Selesai'
-                                            : isStCurrent
-                                            ? 'Sedang Dikerjakan'
-                                            : 'Menunggu'}
+                                          {isStDone ? 'Selesai' : 'Sedang Dikerjakan'}
                                         </span>
                                       </div>
                                     );
@@ -878,6 +923,65 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
                 </div>
               );
             })()}
+
+            {/* Delivery Status Card (jika moda antar-jemput aktif) */}
+            {data.deliveryType && data.deliveryType !== 'NONE' && (
+              <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-black text-slate-900 text-xs flex items-center gap-1.5">
+                    <Truck className="w-4 h-4 text-blue-900" />
+                    <span>Layanan Antar-Jemput (Delivery)</span>
+                  </h3>
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-black ${
+                      data.deliveryStatus === 'DELIVERED'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : data.deliveryStatus === 'OUT_FOR_DELIVERY'
+                        ? 'bg-indigo-100 text-indigo-900 animate-pulse'
+                        : 'bg-blue-100 text-blue-900'
+                    }`}
+                  >
+                    {data.deliveryStatus === 'PENDING_PICKUP'
+                      ? 'Menunggu Penjemputan'
+                      : data.deliveryStatus === 'PICKED_UP'
+                      ? 'Sudah Dijemput Kurir'
+                      : data.deliveryStatus === 'READY_TO_DELIVER'
+                      ? 'Siap Diantar'
+                      : data.deliveryStatus === 'OUT_FOR_DELIVERY'
+                      ? '🛵 Kurir Menuju Alamat Anda'
+                      : data.deliveryStatus === 'DELIVERED'
+                      ? '✓ Selesai Diantar'
+                      : 'Dalam Proses'}
+                  </span>
+                </div>
+
+                <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 space-y-2 text-xs">
+                  <div className="flex items-start gap-2">
+                    <MapPin className="w-4 h-4 text-blue-900 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="text-[10px] text-slate-400 font-bold block">Alamat Tujuan</span>
+                      <p className="font-semibold text-slate-800">{data.deliveryAddress || '-'}</p>
+                    </div>
+                  </div>
+
+                  {data.courierName && (
+                    <div className="flex items-center justify-between pt-1 border-t border-slate-200/60 text-[11px]">
+                      <span className="text-slate-500">Kurir Bertugas:</span>
+                      <span className="font-black text-slate-900">{data.courierName}</span>
+                    </div>
+                  )}
+
+                  {data.deliveryFee > 0 && (
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-500">Biaya Delivery:</span>
+                      <span className="font-bold text-blue-900">
+                        Rp {Number(data.deliveryFee).toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Hasil Sortir Helai Pakaian */}
             {data.isSorted && Array.isArray(data.garmentCounts) && data.garmentCounts.length > 0 && (
@@ -967,7 +1071,50 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
               </div>
             )}
 
-            {/* Feedback, Rating & Google Review Card */}
+            {/* Kebijakan Garansi & Syarat Layanan */}
+            <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-2.5 text-xs">
+              <h3 className="font-extrabold text-slate-900 text-xs flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-blue-900" />
+                <span>Ketentuan Layanan &amp; Klausa Garansi</span>
+              </h3>
+              {data.laundryTerms ? (
+                <div className="text-[11.5px] text-slate-600 leading-relaxed whitespace-pre-line bg-slate-50 p-3 rounded-2xl border border-slate-100">
+                  {data.laundryTerms}
+                </div>
+              ) : (
+                <ol className="list-decimal pl-4 space-y-1 text-[11.5px] text-slate-600 leading-relaxed bg-slate-50 p-3 rounded-2xl border border-slate-100">
+                  <li>Pengambilan cucian wajib membawa struk / bukti WhatsApp resmi.</li>
+                  <li>Komplain maksimal 1x24 jam setelah cucian diambil dengan membawa nota dan pakaian belum dicuci ulang.</li>
+                  <li>Pakaian yang tidak diambil dalam tempo 30 hari di luar tanggung jawab pihak laundry.</li>
+                  <li>Ganti rugi maksimal 5x biaya cuci untuk pakaian rusak/hilang sesuai investigasi tim laundry.</li>
+                </ol>
+              )}
+            </div>
+
+            {data.status === 'COMPLETED' && (
+              <div className="bg-blue-50/70 border border-blue-200 rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-white border border-blue-200 text-blue-900 flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-extrabold text-slate-900">Ada Kendala dengan Hasil Cucian?</h4>
+                    <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                      Garansi cuci ulang & keluhan tersedia maksimal <strong>1x24 jam</strong> setelah cucian diserahkan.
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href={`/complaint/${encodeURIComponent(data.invoiceNumber)}`}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold transition-colors shrink-0"
+                >
+                  <span>Ajukan Keluhan / Garansi</span>
+                  <ChevronRight className="w-4 h-4" />
+                </a>
+              </div>
+            )}
+
+            {/* Feedback, Rating & Google Review Card (Paling Bawah Sebelum Footer) */}
             <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-3.5 text-xs">
               <div className="flex items-center justify-between">
                 <h3 className="font-black text-slate-900 text-xs flex items-center gap-1.5">
@@ -1210,72 +1357,6 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
                 </form>
               )}
             </div>
-
-            {/* Info Pembayaran & Kontak Toko */}
-            <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-3 text-xs">
-              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                <span className="font-bold text-slate-600">Status Pembayaran:</span>
-                <span
-                  className={`font-black px-2.5 py-0.5 rounded-full text-[11px] ${
-                    data.paymentStatus === 'PAID'
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-amber-50 text-amber-800 border border-amber-200'
-                  }`}
-                >
-                  {data.paymentStatus === 'PAID' ? '✓ LUNAS' : 'BELUM LUNAS / BAYAR SAAT AMBIL'}
-                </span>
-              </div>
-
-              {data.outlet?.address && (
-                <div className="flex items-start gap-2 text-slate-600 text-[11px]">
-                  <MapPin className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-                  <span>{data.outlet.address}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Kebijakan Garansi & Syarat Layanan */}
-            <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-2.5 text-xs">
-              <h3 className="font-extrabold text-slate-900 text-xs flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-blue-900" />
-                <span>Ketentuan Layanan &amp; Klausa Garansi</span>
-              </h3>
-              {data.laundryTerms ? (
-                <div className="text-[11.5px] text-slate-600 leading-relaxed whitespace-pre-line bg-slate-50 p-3 rounded-2xl border border-slate-100">
-                  {data.laundryTerms}
-                </div>
-              ) : (
-                <ol className="list-decimal pl-4 space-y-1 text-[11.5px] text-slate-600 leading-relaxed bg-slate-50 p-3 rounded-2xl border border-slate-100">
-                  <li>Pengambilan cucian wajib membawa struk / bukti WhatsApp resmi.</li>
-                  <li>Komplain maksimal 1x24 jam setelah cucian diambil dengan membawa nota dan pakaian belum dicuci ulang.</li>
-                  <li>Pakaian yang tidak diambil dalam tempo 30 hari di luar tanggung jawab pihak laundry.</li>
-                  <li>Ganti rugi maksimal 5x biaya cuci untuk pakaian rusak/hilang sesuai investigasi tim laundry.</li>
-                </ol>
-              )}
-            </div>
-
-            {data.status === 'COMPLETED' && (
-              <div className="bg-blue-50/70 border border-blue-200 rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-white border border-blue-200 text-blue-900 flex items-center justify-center shrink-0">
-                    <ShieldCheck className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-extrabold text-slate-900">Ada Kendala dengan Hasil Cucian?</h4>
-                    <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                      Garansi cuci ulang & keluhan tersedia maksimal <strong>1x24 jam</strong> setelah cucian diserahkan.
-                    </p>
-                  </div>
-                </div>
-                <a
-                  href={`/complaint/${encodeURIComponent(data.invoiceNumber)}`}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold transition-colors shrink-0"
-                >
-                  <span>Ajukan Keluhan / Garansi</span>
-                  <ChevronRight className="w-4 h-4" />
-                </a>
-              </div>
-            )}
           </div>
         )}
       </main>
