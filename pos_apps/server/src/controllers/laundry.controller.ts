@@ -17,6 +17,8 @@ import {
   type ProductionStageDefinition,
   normalizeLaundryStageKey,
   resolveOrderProductionStages,
+  buildActiveMasterStages,
+  resolveOrderProductionStagesFromLookup,
 } from '../utils/laundryStages';
 
 // ==========================================
@@ -1483,62 +1485,90 @@ export const getLaundryOrders = async (req: Request, res: Response) => {
     const limit = Math.min(200, Math.max(1, parseInt(req.query.limit as string) || 100));
     const skip = (page - 1) * limit;
 
-    const details = await prisma.laundryOrderDetail.findMany({
-      where,
-      include: {
-        order: {
-          include: {
-            items: {
-              select: {
-                id: true,
-                productName: true,
-                quantity: true,
-                unitPrice: true,
-                subtotal: true,
-                unit: true,
-                pricingBasis: true,
-                perfumeVariant: true,
-                notes: true,
+    const [details, tenant, tenantServices] = await Promise.all([
+      prisma.laundryOrderDetail.findMany({
+        where,
+        include: {
+          stageLogs: {
+            select: { stage: true },
+          },
+          order: {
+            include: {
+              items: {
+                select: {
+                  id: true,
+                  laundryServiceId: true,
+                  productName: true,
+                  addonsSnapshot: true,
+                  quantity: true,
+                  unitPrice: true,
+                  subtotal: true,
+                  unit: true,
+                  pricingBasis: true,
+                  perfumeVariant: true,
+                  notes: true,
+                },
               },
-            },
-            customer: {
-              select: {
-                id: true,
-                name: true,
-                phone: true,
-                address: true,
-                laundryWallet: {
-                  select: {
-                    balanceAmount: true,
-                    quotaKg: true,
+              customer: {
+                select: {
+                  id: true,
+                  name: true,
+                  phone: true,
+                  address: true,
+                  laundryWallet: {
+                    select: {
+                      balanceAmount: true,
+                      quotaKg: true,
+                    },
                   },
                 },
               },
-            },
-            payments: {
-              where: { status: { in: [PaymentTxStatus.CAPTURED, PaymentTxStatus.PENDING] } },
-              select: { paymentMethod: true },
-            },
-            cashier: { select: { id: true, name: true } },
-            laundryIncidents: {
-              select: {
-                id: true,
-                incidentType: true,
-                status: true,
-                itemDescription: true,
-                estimatedCompensation: true,
-                approvedCompensation: true,
+              payments: {
+                where: { status: { in: [PaymentTxStatus.CAPTURED, PaymentTxStatus.PENDING] } },
+                select: { paymentMethod: true },
+              },
+              cashier: { select: { id: true, name: true } },
+              laundryIncidents: {
+                select: {
+                  id: true,
+                  incidentType: true,
+                  status: true,
+                  itemDescription: true,
+                  estimatedCompensation: true,
+                  approvedCompensation: true,
+                },
               },
             },
           },
         },
-      },
-      orderBy: [{ createdAt: 'desc' }],
-      take: limit,
-      skip,
-    });
+        orderBy: [{ createdAt: 'desc' }],
+        take: limit,
+        skip,
+      }),
+      prisma.tenant.findUnique({
+        where: { id: tenantId },
+        select: { laundryStages: true },
+      }),
+      prisma.laundryService.findMany({
+        where: { tenantId },
+        select: { id: true, name: true, stages: true },
+      }),
+    ]);
+
+    const activeMasterStages = buildActiveMasterStages(tenant?.laundryStages);
+    const serviceById = new Map(tenantServices.map((s) => [s.id, s]));
+    const serviceByLowerName = new Map(tenantServices.map((s) => [s.name.trim().toLowerCase(), s]));
 
     const formattedQueue = details.map((detail) => {
+      const resolvedStages = resolveOrderProductionStagesFromLookup({
+        activeMaster: activeMasterStages,
+        serviceById,
+        serviceByLowerName,
+        orderItems: detail.order.items,
+        stageLogs: detail.stageLogs,
+        currentStage: detail.currentStage,
+      });
+      const resolvedStageKeys = resolvedStages.map((st) => normalizeLaundryStageKey(st.key));
       const incidents = (detail.order as any).laundryIncidents || [];
       const incidentCount = incidents.length;
       const hasOpenIncident = incidents.some(
@@ -1637,6 +1667,12 @@ export const getLaundryOrders = async (req: Request, res: Response) => {
         weightDiffReason: detail.weightDiffReason || null,
         qcStatus: detail.qcStatus || null,
         qcChecklist: detail.qcChecklist || null,
+        resolvedStageKeys,
+        resolvedStages: resolvedStages.map((st) => ({
+          key: normalizeLaundryStageKey(st.key),
+          name: st.name,
+          sequence: st.sequence,
+        })),
         createdAt: detail.createdAt,
       };
     });
@@ -3538,9 +3574,21 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
       if (opUser) effectiveOperatorName = opUser.name;
     }
 
+    const canonNextStage = normalizeLaundryStageKey(nextStage);
+    const isRackStorageTarget = canonNextStage === 'RACK_STORAGE';
+    const isHandoverTarget = canonNextStage === 'HANDOVER';
+    const resolvedMacroStatus =
+      canonNextStage === 'PENGEMASAN'
+        ? 'IRONING_PACKING'
+        : isRackStorageTarget
+        ? 'READY_FOR_PICKUP'
+        : isHandoverTarget
+        ? 'COMPLETED'
+        : stageConfig.macroStatus;
+
     const detailUpdate: any = {
       currentStage: nextStage,
-      status: stageConfig.macroStatus,
+      status: resolvedMacroStatus,
     };
 
     if (parsedPackageCount !== undefined) {
@@ -3562,7 +3610,7 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
         : '';
     const finalLogNotes = [baseLogNotes, pkgSummaryNote].filter(Boolean).join(' ') || null;
 
-    if (nextStage === 'RACK_STORAGE' || stageConfig.macroStatus === 'READY_FOR_PICKUP') {
+    if (isRackStorageTarget || resolvedMacroStatus === 'READY_FOR_PICKUP') {
       detailUpdate.rackCode = rackCode ? rackCode.toUpperCase().trim() : detail.rackCode || 'RAK-A1';
       if (!detail.completedAt) detailUpdate.completedAt = now;
       if (['DELIVERY_ONLY', 'PICKUP_AND_DELIVERY', 'DELIVERY'].includes(detail.deliveryType)) {

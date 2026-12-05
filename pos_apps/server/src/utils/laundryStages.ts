@@ -23,7 +23,7 @@ export const DEFAULT_PRODUCTION_STAGES: ProductionStageDefinition[] = [
   { key: 'SETRIKA', code: '7000', name: 'Setrika Uap (Ironing)', sequence: 8, isActive: true, isDefault: true, macroStatus: 'IRONING_PACKING', icon: 'Flame', description: 'Penyetrikaan uap boiler bertekanan tinggi hingga rapi dan licin' },
   { key: 'EXTRA_SETRIKA', code: '7100', name: 'Extra Setrika / Finishing', sequence: 9, isActive: true, isDefault: true, macroStatus: 'IRONING_PACKING', icon: 'Sparkles', description: 'Finishing khusus jas, gaun, kebaya, lipatan gorden, atau pewangi ekstra' },
   { key: 'LIPAT', code: '7200', name: 'Lipat (Folding)', sequence: 10, isActive: true, isDefault: true, macroStatus: 'IRONING_PACKING', icon: 'Layers', description: 'Pelipatan rapi sesuai standar dimensi kemasan' },
-  { key: 'PENGEMASAN', code: '8000', name: 'Pengemasan & Rak (Packing)', sequence: 11, isActive: true, isDefault: true, macroStatus: 'READY_FOR_PICKUP', icon: 'Package', description: 'Penyemprotan parfum wangi, segel plastik higienis, dan simpan di rak' },
+  { key: 'PENGEMASAN', code: '8000', name: 'Pengemasan & Rak (Packing)', sequence: 11, isActive: true, isDefault: true, macroStatus: 'IRONING_PACKING', icon: 'Package', description: 'Penyemprotan parfum wangi, segel plastik higienis, dan persiapan masuk rak' },
 ];
 
 const STAGE_ALIAS_TO_CANONICAL: Record<string, string> = {
@@ -99,6 +99,100 @@ export interface ResolveOrderProductionStagesParams {
   currentStage?: string | null;
 }
 
+export interface LaundryServiceStageLookupRecord {
+  id: string;
+  name: string;
+  stages: unknown;
+}
+
+export interface ResolveOrderProductionStagesFromLookupParams {
+  activeMaster: ProductionStageDefinition[];
+  serviceById: Map<string, LaundryServiceStageLookupRecord>;
+  serviceByLowerName: Map<string, LaundryServiceStageLookupRecord>;
+  orderItems: Array<{
+    laundryServiceId?: string | null;
+    productName?: string | null;
+    addonsSnapshot?: unknown;
+  }>;
+  stageLogs?: Array<{ stage?: string | null }>;
+  currentStage?: string | null;
+}
+
+export function buildActiveMasterStages(tenantStages?: unknown): ProductionStageDefinition[] {
+  const rawMaster =
+    Array.isArray(tenantStages) && tenantStages.length > 0
+      ? (tenantStages as ProductionStageDefinition[])
+      : DEFAULT_PRODUCTION_STAGES;
+
+  return rawMaster
+    .filter((s) => s && s.isActive !== false)
+    .map((s) => ({ ...s }))
+    .sort((a, b) => Number(a.sequence ?? 0) - Number(b.sequence ?? 0));
+}
+
+export function resolveOrderProductionStagesFromLookup(
+  params: ResolveOrderProductionStagesFromLookupParams
+): ProductionStageDefinition[] {
+  const { activeMaster, serviceById, serviceByLowerName, orderItems, stageLogs = [], currentStage } = params;
+
+  const unionStageKeys = new Set<string>();
+
+  for (const item of orderItems || []) {
+    const svc =
+      (item.laundryServiceId ? serviceById.get(item.laundryServiceId) : undefined) ||
+      (item.productName ? serviceByLowerName.get(item.productName.trim().toLowerCase()) : undefined);
+
+    if (svc) {
+      for (const key of parseStagesJsonArray(svc.stages)) {
+        unionStageKeys.add(key);
+      }
+    }
+
+    for (const addon of parseAddonsSnapshot(item.addonsSnapshot)) {
+      const addonSvc =
+        (addon.id ? serviceById.get(String(addon.id)) : undefined) ||
+        (addon.name ? serviceByLowerName.get(String(addon.name).trim().toLowerCase()) : undefined);
+      if (addonSvc) {
+        for (const key of parseStagesJsonArray(addonSvc.stages)) {
+          unionStageKeys.add(key);
+        }
+      }
+    }
+  }
+
+  if (unionStageKeys.size === 0) {
+    return activeMaster.map((s, idx) => ({
+      ...s,
+      sequence: idx + 1,
+    }));
+  }
+
+  for (const log of stageLogs) {
+    const canonical = normalizeLaundryStageKey(log.stage);
+    if (canonical && !NON_PRODUCTION_WORKFLOW_STAGES.has(canonical)) {
+      unionStageKeys.add(canonical);
+    }
+  }
+
+  const canonicalCurrent = normalizeLaundryStageKey(currentStage);
+  if (canonicalCurrent && !NON_PRODUCTION_WORKFLOW_STAGES.has(canonicalCurrent)) {
+    unionStageKeys.add(canonicalCurrent);
+  }
+
+  const filtered = activeMaster.filter((s) => unionStageKeys.has(normalizeLaundryStageKey(s.key)));
+  if (filtered.length === 0) {
+    return activeMaster.map((s, idx) => ({
+      ...s,
+      sequence: idx + 1,
+    }));
+  }
+
+  return filtered.map((s, idx) => ({
+    ...s,
+    sequence: idx + 1,
+  }));
+}
+
 /**
  * Meresolusi daftar tahapan produksi aktif untuk sebuah nota berdasarkan:
  * - Checklist `LaundryService.stages` layanan & add-on pada nota (union),
@@ -110,18 +204,8 @@ export async function resolveOrderProductionStages(
 ): Promise<ProductionStageDefinition[]> {
   const { prismaClient, tenantId, tenantStages, orderItems, stageLogs = [], currentStage } = params;
 
-  // 1. Ambil master tahapan aktif dari tenant (fallback DEFAULT_PRODUCTION_STAGES)
-  const rawMaster =
-    Array.isArray(tenantStages) && tenantStages.length > 0
-      ? (tenantStages as ProductionStageDefinition[])
-      : DEFAULT_PRODUCTION_STAGES;
+  const activeMaster = buildActiveMasterStages(tenantStages);
 
-  const activeMaster = rawMaster
-    .filter((s) => s && s.isActive !== false)
-    .map((s) => ({ ...s }))
-    .sort((a, b) => Number(a.sequence ?? 0) - Number(b.sequence ?? 0));
-
-  // 2. Kumpulkan referensi layanan utama & add-on dari item nota
   const serviceIds = new Set<string>();
   const serviceNames = new Set<string>();
   const addonIds = new Set<string>();
@@ -168,64 +252,12 @@ export async function resolveOrderProductionStages(
   const serviceById = new Map(matchedServices.map((s) => [s.id, s]));
   const serviceByLowerName = new Map(matchedServices.map((s) => [s.name.trim().toLowerCase(), s]));
 
-  // 3. Kumpulkan union seluruh tahapan dari layanan & add-on pada nota
-  const unionStageKeys = new Set<string>();
-
-  for (const item of orderItems || []) {
-    const svc =
-      (item.laundryServiceId ? serviceById.get(item.laundryServiceId) : undefined) ||
-      (item.productName ? serviceByLowerName.get(item.productName.trim().toLowerCase()) : undefined);
-
-    if (svc) {
-      for (const key of parseStagesJsonArray(svc.stages)) {
-        unionStageKeys.add(key);
-      }
-    }
-
-    for (const addon of parseAddonsSnapshot(item.addonsSnapshot)) {
-      const addonSvc =
-        (addon.id ? serviceById.get(String(addon.id)) : undefined) ||
-        (addon.name ? serviceByLowerName.get(String(addon.name).trim().toLowerCase()) : undefined);
-      if (addonSvc) {
-        for (const key of parseStagesJsonArray(addonSvc.stages)) {
-          unionStageKeys.add(key);
-        }
-      }
-    }
-  }
-
-  // 4. Fallback bila tidak ada layanan/add-on di nota yang mendefinisikan `stages`
-  if (unionStageKeys.size === 0) {
-    return activeMaster.map((s, idx) => ({
-      ...s,
-      sequence: idx + 1,
-    }));
-  }
-
-  // 5. Pertahankan tahap produksi yang sudah tercatat pada stageLogs atau sedang aktif di currentStage
-  for (const log of stageLogs) {
-    const canonical = normalizeLaundryStageKey(log.stage);
-    if (canonical && !NON_PRODUCTION_WORKFLOW_STAGES.has(canonical)) {
-      unionStageKeys.add(canonical);
-    }
-  }
-
-  const canonicalCurrent = normalizeLaundryStageKey(currentStage);
-  if (canonicalCurrent && !NON_PRODUCTION_WORKFLOW_STAGES.has(canonicalCurrent)) {
-    unionStageKeys.add(canonicalCurrent);
-  }
-
-  // 6. Filter master tahapan aktif, jaga urutan sequence, dan re-index 1..N
-  const filtered = activeMaster.filter((s) => unionStageKeys.has(normalizeLaundryStageKey(s.key)));
-  if (filtered.length === 0) {
-    return activeMaster.map((s, idx) => ({
-      ...s,
-      sequence: idx + 1,
-    }));
-  }
-
-  return filtered.map((s, idx) => ({
-    ...s,
-    sequence: idx + 1,
-  }));
+  return resolveOrderProductionStagesFromLookup({
+    activeMaster,
+    serviceById,
+    serviceByLowerName,
+    orderItems,
+    stageLogs,
+    currentStage,
+  });
 }

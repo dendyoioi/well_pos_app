@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import type { Outlet } from '../types/outlet';
 import { api, authStorage } from '../services/api';
-import type { LaundryQueueOrder, ProductionStageDefinition, LaundryMachine } from '../types/laundry';
+import type { LaundryQueueOrder, ProductionStageDefinition, LaundryMachine, LaundryRack } from '../types/laundry';
 import { DEFAULT_PRODUCTION_STAGES } from '../types/laundry';
 import { LaundrySortingModal } from '../components/LaundrySortingModal';
 import { LaundryBarcodeScannerModal } from '../components/laundry/LaundryBarcodeScannerModal';
@@ -38,9 +38,41 @@ import { LaundryIncidentManagementModal } from '../components/laundry/LaundryInc
 import { LaundryBatchBoardModal } from '../components/laundry/LaundryBatchBoardModal';
 import { LaundryTagScannerModal } from '../components/laundry/LaundryTagScannerModal';
 import { LaundryItemTrackingModal } from '../components/laundry/LaundryItemTrackingModal';
+import { LaundryStageTrackerModal } from '../components/laundry/LaundryStageTrackerModal';
+import { LaundryQcAndWeightModal } from '../components/laundry/LaundryQcAndWeightModal';
 import { SmartProductionQueuePanel } from '../components/laundry/SmartProductionQueuePanel';
 import { useDialog } from '../context/DialogContext';
 import { FloatingToast } from '../components/ui';
+
+const PROD_STAGE_ALIAS: Record<string, string> = {
+  TAGGING: 'LABEL',
+  SORTING: 'SORTIR',
+  WASHING: 'CUCI',
+  DRYING: 'KERING',
+  IRONING: 'SETRIKA',
+  FOLDING: 'LIPAT',
+  PACKING: 'PENGEMASAN',
+};
+
+const normalizeProdStage = (raw?: string | null): string => {
+  const upper = String(raw || '').trim().toUpperCase();
+  return PROD_STAGE_ALIAS[upper] || upper;
+};
+
+const CANONICAL_STAGE_FALLBACK_ORDER: Array<{ key: string; name: string }> = [
+  { key: 'LABEL', name: 'Label & Tagging' },
+  { key: 'SORTIR', name: 'Sortir & QC Helai' },
+  { key: 'CLEANING', name: 'Cleaning (Pembersihan Awal)' },
+  { key: 'SPOTTING', name: 'Spotting (Treatment Noda)' },
+  { key: 'DETAILING', name: 'Detailing & Proteksi' },
+  { key: 'CUCI', name: 'Cuci (Washing)' },
+  { key: 'KERING', name: 'Kering (Drying)' },
+  { key: 'SETRIKA', name: 'Setrika Uap (Ironing)' },
+  { key: 'EXTRA_SETRIKA', name: 'Extra Setrika / Finishing' },
+  { key: 'LIPAT', name: 'Lipat (Folding)' },
+  { key: 'PENGEMASAN', name: 'Pengemasan & Rak (Packing)' },
+  { key: 'RACK_STORAGE', name: 'Masuk Rak (Siap Ambil)' },
+];
 
 interface LaundryProductionViewProps {
   activeOutlet: Outlet | null;
@@ -64,6 +96,12 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
   const [selectedMachines, setSelectedMachines] = useState<Record<string, string>>({});
   const [packingPackageCounts, setPackingPackageCounts] = useState<Record<string, number>>({});
   const [packingPackageNotes, setPackingPackageNotes] = useState<Record<string, string>>({});
+  const [packingRackCodes, setPackingRackCodes] = useState<Record<string, string>>({});
+  const [racks, setRacks] = useState<LaundryRack[]>([]);
+  const [stageTrackerModalOpen, setStageTrackerModalOpen] = useState(false);
+  const [selectedOrderForTracker, setSelectedOrderForTracker] = useState<LaundryQueueOrder | null>(null);
+  const [qcModalOpen, setQcModalOpen] = useState(false);
+  const [selectedOrderForQc, setSelectedOrderForQc] = useState<LaundryQueueOrder | null>(null);
   const [feedback, setFeedback] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [selectedOrderForIncident, setSelectedOrderForIncident] = useState<LaundryQueueOrder | null>(null);
@@ -106,10 +144,11 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [ordersRes, stagesRes, machinesRes] = await Promise.all([
+      const [ordersRes, stagesRes, machinesRes, racksRes] = await Promise.all([
         api.getLaundryOrders(activeOutlet?.id),
         api.getLaundryStageSettings ? api.getLaundryStageSettings().catch(() => null) : Promise.resolve(null),
         api.getLaundryMachines(activeOutlet?.id).catch(() => null),
+        api.getLaundryRacks(activeOutlet?.id).catch(() => null),
       ]);
 
       if (ordersRes.status === 'success' && Array.isArray(ordersRes.data)) {
@@ -120,6 +159,9 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
       }
       if (machinesRes && machinesRes.status === 'success' && Array.isArray(machinesRes.data)) {
         setMachines(machinesRes.data);
+      }
+      if (racksRes && racksRes.status === 'success' && Array.isArray(racksRes.data)) {
+        setRacks(racksRes.data);
       }
     } catch (err: any) {
       console.error('Error fetching production data:', err);
@@ -322,30 +364,57 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
     };
   }, [orders]);
 
-  // Fungsi Cepat Maju ke Tahap Berikutnya
+  const getNextWorkshopStage = (order: LaundryQueueOrder): { key: string; name: string } | null => {
+    const canonCurrent = normalizeProdStage(order.currentStage || 'DROP_OFF');
+    if (canonCurrent === 'RACK_STORAGE' || canonCurrent === 'HANDOVER' || order.status === 'READY_FOR_PICKUP' || order.status === 'COMPLETED') {
+      return null;
+    }
+
+    const baseStages: Array<{ key: string; name: string }> =
+      Array.isArray(order.resolvedStages) && order.resolvedStages.length > 0
+        ? order.resolvedStages.map((s) => ({ key: normalizeProdStage(s.key), name: s.name }))
+        : stages
+            .filter((s) => s && s.isActive !== false)
+            .sort((a, b) => Number(a.sequence ?? 0) - Number(b.sequence ?? 0))
+            .map((s) => ({ key: normalizeProdStage(s.key), name: s.name }));
+
+    const sequence = [...baseStages, { key: 'RACK_STORAGE', name: 'Masuk Rak (Siap Ambil)' }];
+
+    if (!canonCurrent || canonCurrent === 'DROP_OFF') {
+      return sequence[0] || { key: 'RACK_STORAGE', name: 'Masuk Rak (Siap Ambil)' };
+    }
+
+    const idx = sequence.findIndex((s) => normalizeProdStage(s.key) === canonCurrent);
+    if (idx >= 0 && idx < sequence.length - 1) {
+      return sequence[idx + 1];
+    }
+
+    const fallbackIdx = CANONICAL_STAGE_FALLBACK_ORDER.findIndex((s) => s.key === canonCurrent);
+    if (fallbackIdx >= 0 && fallbackIdx < CANONICAL_STAGE_FALLBACK_ORDER.length - 1) {
+      return CANONICAL_STAGE_FALLBACK_ORDER[fallbackIdx + 1];
+    }
+
+    return { key: 'RACK_STORAGE', name: 'Masuk Rak (Siap Ambil)' };
+  };
+
+  // Fungsi Cepat Maju ke Tahap SOP Berikutnya
   const handleQuickAdvance = async (order: LaundryQueueOrder) => {
-    const current = (order.currentStage || 'DROP_OFF').toUpperCase();
-    if (current === 'RACK_STORAGE' || order.status === 'READY_FOR_PICKUP' || order.status === 'COMPLETED') {
+    const canonCurrent = normalizeProdStage(order.currentStage || 'DROP_OFF');
+    const nextTarget = getNextWorkshopStage(order);
+    if (!nextTarget) {
       showToast('Cucian sudah siap di rak kasir outlet dan tidak dapat dimajukan lagi dari workshop', 'error');
       return;
     }
 
-    let nextStage = 'WASHING';
-
-    if (current === 'DROP_OFF' || current === 'TAGGING' || current === 'LABEL') nextStage = 'SORTING';
-    else if (current === 'SORTING' || current === 'SORTIR') nextStage = 'WASHING';
-    else if (current === 'WASHING' || current === 'CUCI') nextStage = 'DRYING';
-    else if (current === 'DRYING' || current === 'KERING') nextStage = 'IRONING';
-    else if (current === 'IRONING' || current === 'SETRIKA') nextStage = 'FOLDING';
-    else if (current === 'FOLDING' || current === 'LIPAT') nextStage = 'PACKING';
-    else if (current === 'PACKING' || current === 'PENGEMASAN') nextStage = 'RACK_STORAGE';
-    else return;
+    const nextStage = nextTarget.key;
+    const isTargetRack = normalizeProdStage(nextStage) === 'RACK_STORAGE';
+    const isPackingStage = canonCurrent === 'PENGEMASAN' || isTargetRack;
+    const targetOrderId = order.orderId || order.id;
 
     try {
       setAdvancingId(order.id);
-      const isWashing = current === 'WASHING' || current === 'CUCI';
-      const isDrying = current === 'DRYING' || current === 'KERING';
-      const isPackingStage = current === 'PACKING' || current === 'PENGEMASAN';
+      const isWashing = canonCurrent === 'CUCI';
+      const isDrying = canonCurrent === 'KERING';
       const machine = selectedMachines[order.id] || (isWashing ? 'W-01' : isDrying ? 'D-01' : undefined);
       const pkgCount = isPackingStage
         ? Math.max(1, packingPackageCounts[order.id] ?? order.packageCount ?? 1)
@@ -353,8 +422,11 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
       const pkgNote = isPackingStage
         ? (packingPackageNotes[order.id] ?? order.packageNotes ?? '')
         : undefined;
+      const chosenRack = isTargetRack
+        ? (packingRackCodes[order.id] ?? order.rackCode ?? racks[0]?.code ?? 'RAK-A1')
+        : undefined;
 
-      const res = await api.advanceLaundryStage(order.id, {
+      const res = await api.advanceLaundryStage(targetOrderId, {
         nextStage,
         machineName: machine,
         ...(isPackingStage
@@ -363,12 +435,23 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
               packageNotes: pkgNote && pkgNote.trim() ? pkgNote.trim() : null,
             }
           : {}),
-        notes: machine
-          ? `Pengerjaan di mesin ${machine} selesai -> lanjut ke ${nextStage}`
-          : `Pengerjaan stasiun selesai -> lanjut ke ${nextStage}`,
+        ...(isTargetRack && chosenRack
+          ? {
+              rackCode: chosenRack,
+            }
+          : {}),
+        notes: isTargetRack
+          ? `Pengemasan selesai (${pkgCount || 1} bungkusan) -> masuk Rak ${chosenRack}`
+          : machine
+          ? `Pengerjaan di mesin ${machine} selesai -> lanjut ke ${nextTarget.name}`
+          : `Pengerjaan stasiun selesai -> lanjut ke ${nextTarget.name}`,
       });
       if (res.status === 'success') {
-        showToast(`Nota ${order.invoiceNumber} berhasil dimajukan ke tahap ${nextStage}${machine ? ` (${machine})` : ''}`);
+        showToast(
+          isTargetRack
+            ? `Nota ${order.invoiceNumber} selesai diproses & masuk ke Rak ${chosenRack} (${pkgCount || 1} bungkusan)`
+            : `Nota ${order.invoiceNumber} berhasil dimajukan ke tahap ${nextTarget.name}${machine ? ` (${machine})` : ''}`
+        );
         fetchData();
       } else {
         showToast(res.message || 'Gagal memajukan tahapan', 'error');
@@ -731,16 +814,30 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredOrders.map((order) => {
             const currentStage = (order.currentStage || 'DROP_OFF').toUpperCase();
+            const canonStage = normalizeProdStage(currentStage);
+            const nextTargetStage = getNextWorkshopStage(order);
+            const isNextTargetRack = nextTargetStage
+              ? normalizeProdStage(nextTargetStage.key) === 'RACK_STORAGE'
+              : false;
             const isAtSorting =
-              currentStage === 'DROP_OFF' || currentStage === 'TAGGING' || currentStage === 'LABEL' || currentStage === 'SORTING' || currentStage === 'SORTIR';
-            const isWashing = currentStage === 'WASHING' || currentStage === 'CUCI';
-            const isDrying = currentStage === 'DRYING' || currentStage === 'KERING';
-            const isAtPacking = currentStage === 'PACKING' || currentStage === 'PENGEMASAN';
+              canonStage === 'DROP_OFF' || canonStage === 'LABEL' || canonStage === 'SORTIR';
+            const isWashing = canonStage === 'CUCI';
+            const isDrying = canonStage === 'KERING';
+            const isAtPacking = canonStage === 'PENGEMASAN';
+            const showPackingAndRackBox =
+              isAtPacking || (isNextTargetRack && (!isAtSorting || Boolean(order.isSorted)));
             const cardPkgCount = packingPackageCounts[order.id] ?? order.packageCount ?? 1;
             const cardPkgNotes = packingPackageNotes[order.id] ?? order.packageNotes ?? '';
+            const defaultRackCode = order.rackCode || racks[0]?.code || 'RAK-A1';
+            const cardRackCode = packingRackCodes[order.id] ?? defaultRackCode;
             const isAdvancing = advancingId === order.id;
             const slaStatus = getSlaStatus(order);
             const currentMachineTag = selectedMachines[order.id] || (isWashing ? 'W-01' : isDrying ? 'D-01' : undefined);
+            const resolvedBadgeName =
+              order.resolvedStages?.find((st) => normalizeProdStage(st.key) === canonStage)?.name ||
+              stages.find((st) => normalizeProdStage(st.key) === canonStage || st.id === currentStage)?.name ||
+              order.currentStage ||
+              'Drop-off';
 
             return (
               <div
@@ -778,10 +875,18 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
                         </span>
                       )}
 
-                      {/* Badge Tahapan Aktif */}
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-50 text-blue-900 border border-blue-200">
-                        {stages.find((st) => st.key === currentStage || st.id === currentStage)?.name || order.currentStage || 'Drop-off'}
-                      </span>
+                      {/* Badge Tahapan Aktif (Klik untuk Detail SOP & Check-in Operator) */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedOrderForTracker(order);
+                          setStageTrackerModalOpen(true);
+                        }}
+                        title="Klik untuk melihat Detail SOP, Check-in Operator & Audit Trail"
+                        className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 cursor-pointer transition-colors"
+                      >
+                        {resolvedBadgeName}
+                      </button>
 
                       {(order.packageCount || 1) > 1 && (
                         <span
@@ -883,7 +988,7 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
 
                 {/* Footer Action Buttons with Mobile-Ergonomic Touch Targets (>= 44px) */}
                 <div className="pt-3 border-t border-slate-100 flex flex-col gap-2">
-                  {!isAtSorting && isAtPacking && (
+                  {showPackingAndRackBox && (
                     <div className="w-full bg-amber-50/80 p-2.5 rounded-2xl border border-amber-200 space-y-2">
                       <div className="flex items-center justify-between text-[11px] font-bold text-amber-950">
                         <span className="flex items-center gap-1">
@@ -900,7 +1005,7 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
                             onClick={() =>
                               setPackingPackageCounts((prev) => ({ ...prev, [order.id]: num }))
                             }
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-black border transition-all cursor-pointer ${
+                            className={`px-2.5 py-1 min-h-[30px] rounded-lg text-[11px] font-black border transition-all cursor-pointer ${
                               cardPkgCount === num
                                 ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
                                 : 'bg-white text-slate-700 border-amber-200 hover:bg-amber-100/70'
@@ -931,6 +1036,37 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
                         }
                         className="w-full px-2.5 py-1.5 text-[11px] rounded-xl border border-amber-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-900"
                       />
+                      <div>
+                        <label className="block text-[11px] font-bold text-amber-950 mb-1">
+                          Alokasi Kode Rak Simpan
+                        </label>
+                        <div className="relative">
+                          <select
+                            value={cardRackCode}
+                            onChange={(e) =>
+                              setPackingRackCodes((prev) => ({ ...prev, [order.id]: e.target.value }))
+                            }
+                            aria-label="Alokasi Kode Rak Simpan"
+                            className="w-full px-2.5 py-1.5 pr-10 text-xs rounded-xl border border-amber-300 bg-white font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900 appearance-none cursor-pointer"
+                          >
+                            {racks.length > 0 ? (
+                              <>
+                                {!racks.some((r) => r.code === cardRackCode) && (
+                                  <option value={cardRackCode}>{cardRackCode}</option>
+                                )}
+                                {racks.map((r) => (
+                                  <option key={r.id} value={r.code}>
+                                    {r.code} ({r.name}) — Slot: {r.currentCount || 0}/{r.capacity}
+                                  </option>
+                                ))}
+                              </>
+                            ) : (
+                              <option value={cardRackCode}>{cardRackCode}</option>
+                            )}
+                          </select>
+                          <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
+                        </div>
+                      </div>
                     </div>
                   )}
 
@@ -985,19 +1121,50 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
                     </div>
                   )}
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedOrderForTracker(order);
+                        setStageTrackerModalOpen(true);
+                      }}
+                      className="h-9 min-h-[36px] px-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer transition-colors shrink-0"
+                      title="Lihat alur SOP, input nama operator, dan Audit Trail"
+                    >
+                      <Layers className="w-3.5 h-3.5 text-blue-800 shrink-0" />
+                      <span>Detail SOP</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedOrderForQc(order);
+                        setQcModalOpen(true);
+                      }}
+                      className={`h-9 min-h-[36px] px-2.5 rounded-xl border font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer transition-colors shrink-0 ${
+                        (order as any).qcStatus === 'PASSED'
+                          ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-200'
+                          : 'bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-900 border-slate-200 hover:border-blue-200'
+                      }`}
+                      title="Input QC Checklist & Timbang Berat Final Pasca-Cuci"
+                    >
+                      <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${(order as any).qcStatus === 'PASSED' ? 'text-emerald-600' : 'text-blue-700'}`} />
+                      <span>QC &amp; Berat</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => {
                         setSelectedOrderForIncident(order);
                         setIncidentModalOpen(true);
                       }}
-                      className="h-11 sm:h-10 min-h-[44px] px-2.5 rounded-2xl bg-slate-50 hover:bg-rose-50 text-slate-700 hover:text-rose-800 font-extrabold text-xs flex items-center justify-center gap-1 border border-slate-200 hover:border-rose-200 cursor-pointer active:scale-95 transition-all shrink-0"
+                      className="h-9 min-h-[36px] px-2.5 rounded-xl bg-slate-50 hover:bg-rose-50 text-slate-700 hover:text-rose-800 font-bold text-[11px] flex items-center justify-center gap-1 border border-slate-200 hover:border-rose-200 cursor-pointer transition-colors shrink-0"
                       title="Lapor Pakaian Rusak / Hilang"
                     >
-                      <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
-                      <span className="hidden sm:inline">Insiden</span>
+                      <ShieldAlert className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                      <span>Insiden</span>
                     </button>
+
                     {(order.status === 'READY_FOR_PICKUP' || order.status === 'COMPLETED') && (
                       <button
                         type="button"
@@ -1005,39 +1172,46 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
                           setSelectedOrderForRewash(order);
                           setRewashModalOpen(true);
                         }}
-                        className="h-11 sm:h-10 min-h-[44px] px-3 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-800 font-extrabold text-xs flex items-center justify-center gap-1.5 border border-rose-200 cursor-pointer active:scale-95 transition-all shrink-0"
+                        className="h-9 min-h-[36px] px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 font-bold text-[11px] flex items-center justify-center gap-1 border border-rose-200 cursor-pointer transition-colors shrink-0"
                         title="Klaim Garansi Cuci Ulang (Rp 0)"
                       >
-                        <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
+                        <RotateCcw className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                         <span>Cuci Ulang</span>
                       </button>
                     )}
-                    {isAtSorting ? (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedOrderForSorting(order)}
-                        className="w-full h-11 sm:h-10 min-h-[44px] rounded-2xl bg-blue-900 hover:bg-blue-800 text-white font-extrabold text-xs shadow-md shadow-blue-900/20 active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <Filter className="w-4 h-4" />
-                        <span>Buka Form Sortir &amp; QC</span>
-                      </button>
-                    ) : order.currentStage === 'RACK_STORAGE' || order.status === 'READY_FOR_PICKUP' ? (
-                      <div className="w-full h-11 sm:h-10 min-h-[44px] rounded-2xl bg-slate-100 border border-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 px-3">
-                        <Archive className="w-4 h-4 text-blue-900" />
-                        <span>Siap Diambil di Kasir (Rak: {order.rackCode || 'RAK-A1'})</span>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleQuickAdvance(order)}
-                        disabled={isAdvancing}
-                        className="w-full h-11 sm:h-10 min-h-[44px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md shadow-emerald-600/20 active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      >
-                        <Check className="w-4 h-4" />
-                        <span>{isAdvancing ? 'Memproses...' : 'Selesai & Lanjut Tahap'}</span>
-                      </button>
-                    )}
                   </div>
+
+                  {isAtSorting && !order.isSorted ? (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedOrderForSorting(order)}
+                      className="w-full h-11 sm:h-10 min-h-[44px] rounded-2xl bg-blue-900 hover:bg-blue-800 text-white font-extrabold text-xs shadow-md shadow-blue-900/20 active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Filter className="w-4 h-4 shrink-0" />
+                      <span>Buka Form Sortir &amp; QC</span>
+                    </button>
+                  ) : canonStage === 'RACK_STORAGE' || order.status === 'READY_FOR_PICKUP' ? (
+                    <div className="w-full h-11 sm:h-10 min-h-[44px] rounded-2xl bg-slate-100 border border-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 px-3">
+                      <Archive className="w-4 h-4 text-blue-900 shrink-0" />
+                      <span className="truncate">Siap Diambil di Kasir (Rak: {order.rackCode || 'RAK-A1'})</span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleQuickAdvance(order)}
+                      disabled={isAdvancing}
+                      className="w-full h-11 sm:h-10 min-h-[44px] px-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md shadow-emerald-600/20 active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        {isAdvancing
+                          ? 'Memproses...'
+                          : isAtPacking || isNextTargetRack
+                          ? `Selesai & Masuk Rak (${cardRackCode})`
+                          : `Selesai -> Lanjut ke ${nextTargetStage?.name || 'Tahap Berikutnya'}`}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -1151,6 +1325,38 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
           isOpen={incidentManagementOpen}
           onClose={() => setIncidentManagementOpen(false)}
           outletId={activeOutlet?.id || ''}
+        />
+      )}
+
+      {/* Modal Detail SOP & Check-in Operator (Mode Eksekusi Produksi, Tanpa Handover) */}
+      <LaundryStageTrackerModal
+        isOpen={stageTrackerModalOpen}
+        onClose={() => {
+          setStageTrackerModalOpen(false);
+          setSelectedOrderForTracker(null);
+        }}
+        order={selectedOrderForTracker}
+        readOnly={false}
+        hideHandover={true}
+        onStageUpdated={() => fetchData()}
+      />
+
+      {/* Modal QC Checklist & Berat Final Pasca-Cuci */}
+      {qcModalOpen && selectedOrderForQc && (
+        <LaundryQcAndWeightModal
+          isOpen={qcModalOpen}
+          onClose={() => {
+            setQcModalOpen(false);
+            setSelectedOrderForQc(null);
+          }}
+          orderId={selectedOrderForQc.orderId || selectedOrderForQc.id}
+          invoiceNumber={selectedOrderForQc.invoiceNumber}
+          customerName={selectedOrderForQc.customerName}
+          initialWeightKg={(selectedOrderForQc as any).initialWeightKg ?? selectedOrderForQc.totalWeightKg}
+          finalWeightKg={(selectedOrderForQc as any).finalWeightKg}
+          currentQcChecklist={(selectedOrderForQc as any).qcChecklist}
+          currentQcStatus={(selectedOrderForQc as any).qcStatus}
+          onSaved={() => fetchData()}
         />
       )}
 

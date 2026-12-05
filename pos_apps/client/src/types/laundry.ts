@@ -82,7 +82,7 @@ export const DEFAULT_PRODUCTION_STAGES: ProductionStageDefinition[] = [
   { key: 'SETRIKA', code: '7000', name: 'Setrika Uap (Ironing)', sequence: 8, isActive: true, isDefault: true, macroStatus: 'IRONING_PACKING', icon: 'Flame', description: 'Penyetrikaan uap boiler bertekanan tinggi hingga rapi dan licin' },
   { key: 'EXTRA_SETRIKA', code: '7100', name: 'Extra Setrika / Finishing', sequence: 9, isActive: true, isDefault: true, macroStatus: 'IRONING_PACKING', icon: 'Sparkles', description: 'Finishing khusus jas, gaun, kebaya, lipatan gorden, atau pewangi ekstra' },
   { key: 'LIPAT', code: '7200', name: 'Lipat (Folding)', sequence: 10, isActive: true, isDefault: true, macroStatus: 'IRONING_PACKING', icon: 'Layers', description: 'Pelipatan rapi sesuai standar dimensi kemasan' },
-  { key: 'PENGEMASAN', code: '8000', name: 'Pengemasan & Rak (Packing)', sequence: 11, isActive: true, isDefault: true, macroStatus: 'READY_FOR_PICKUP', icon: 'Package', description: 'Penyemprotan parfum wangi, segel plastik higienis, dan simpan di rak' },
+  { key: 'PENGEMASAN', code: '8000', name: 'Pengemasan & Rak (Packing)', sequence: 11, isActive: true, isDefault: true, macroStatus: 'IRONING_PACKING', icon: 'Package', description: 'Penyemprotan parfum wangi, segel plastik higienis, dan persiapan masuk rak' },
 ];
 
 export interface LaundryService {
@@ -157,6 +157,8 @@ export interface LaundryQueueOrder {
   rackCode?: string | null;
   perfumeVariant: string;
   currentStage?: LaundryProductionStageKey;
+  resolvedStageKeys?: string[];
+  resolvedStages?: Array<{ key: string; name: string; sequence: number }>;
   transferStatus?: LaundryTransferStatus;
   workshopOutletId?: string | null;
   customerNotes?: string | null;

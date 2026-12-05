@@ -12,7 +12,6 @@ import {
   Coins,
   Send,
   Truck,
-  Scale,
   Clock,
   QrCode,
   AlertOctagon,
@@ -28,22 +27,20 @@ import {
   AlertTriangle,
   Wallet,
   MoreHorizontal,
-  Package,
+  Eye,
+  Sparkles,
 } from 'lucide-react';
 import type { Outlet } from '../types/outlet';
 import { api, authStorage } from '../services/api';
 import { useDialog } from '../context/DialogContext';
-import type { LaundryQueueOrder, LaundryRack } from '../types/laundry';
+import type { LaundryQueueOrder } from '../types/laundry';
 import { LAUNDRY_11_STAGES } from '../types/laundry';
 import { LaundryReceiptModal } from '../components/laundry/LaundryReceiptModal';
 import { LaundryStageTrackerModal } from '../components/laundry/LaundryStageTrackerModal';
-import { LaundrySortingModal } from '../components/LaundrySortingModal';
 import { LaundryBarcodeScannerModal } from '../components/laundry/LaundryBarcodeScannerModal';
 import { LaundryRewashModal } from '../components/laundry/LaundryRewashModal';
 import { LaundryIncidentModal } from '../components/laundry/LaundryIncidentModal';
-import { LaundryQcAndWeightModal } from '../components/laundry/LaundryQcAndWeightModal';
 import { LaundryLostAndFoundDrawer } from '../components/laundry/LaundryLostAndFoundDrawer';
-import { LaundryTagScannerModal } from '../components/laundry/LaundryTagScannerModal';
 import { LaundryItemTrackingModal } from '../components/laundry/LaundryItemTrackingModal';
 import { NotificationAutomationModal } from '../components/laundry/NotificationAutomationModal';
 import { WhatsAppSendPreviewModal, FloatingToast } from '../components/ui';
@@ -73,20 +70,11 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
   const [actionMenuOrder, setActionMenuOrder] = useState<LaundryQueueOrder | null>(null);
   const [slaFilter, setSlaFilter] = useState<'ALL' | 'DUE_TODAY' | 'OVERDUE'>('ALL');
   const [scannerOpen, setScannerOpen] = useState(false);
-  const [racks, setRacks] = useState<LaundryRack[]>([]);
   const [mobileActiveStage, setMobileActiveStage] = useState<string>('RECEIVED');
 
   // State Modal Struk Thermal
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [selectedOrderForReceipt, setSelectedOrderForReceipt] = useState<LaundryQueueOrder | null>(null);
-
-  // State Modal Penempatan Rak
-  const [rackAssignModalOpen, setRackAssignModalOpen] = useState(false);
-  const [targetOrderForRack, setTargetOrderForRack] = useState<LaundryQueueOrder | null>(null);
-  const [chosenRackCode, setChosenRackCode] = useState('');
-  const [rackPackageCount, setRackPackageCount] = useState<number>(1);
-  const [rackPackageNotes, setRackPackageNotes] = useState<string>('');
-  const [assigningRack, setAssigningRack] = useState(false);
 
   // State Modal Penyerahan Cucian (Handover & Pelunasan)
   const [handoverModalOpen, setHandoverModalOpen] = useState(false);
@@ -106,13 +94,9 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
     invoiceNumber: string;
   } | null>(null);
 
-  // State Modal Tracking 11 Tahapan Produksi & QC
+  // State Modal Tracking Tahapan Produksi & QC (Mode Read-Only)
   const [stageTrackerModalOpen, setStageTrackerModalOpen] = useState(false);
   const [selectedOrderForTracker, setSelectedOrderForTracker] = useState<LaundryQueueOrder | null>(null);
-
-  // State Modal Sortir & QC Rincian Helai
-  const [sortingModalOpen, setSortingModalOpen] = useState(false);
-  const [selectedOrderForSorting, setSelectedOrderForSorting] = useState<LaundryQueueOrder | null>(null);
 
   // State Modal Klaim Garansi Cuci Ulang (Rewash Rp 0)
   const [rewashModalOpen, setRewashModalOpen] = useState(false);
@@ -194,15 +178,10 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
     }
   };
 
-  // State Modal QC Checklist & Berat Final (Core Phase 1)
-  const [qcModalOpen, setQcModalOpen] = useState(false);
-  const [selectedOrderForQc, setSelectedOrderForQc] = useState<LaundryQueueOrder | null>(null);
-
   // State Drawer Lost & Found (Core Phase 1)
   const [lostAndFoundOpen, setLostAndFoundOpen] = useState(false);
 
-  // State Core Phase 2 (Item Tracking & Scan)
-  const [tagScannerOpen, setTagScannerOpen] = useState(false);
+  // State Core Phase 2 (Item Tracking)
   const [itemTrackingModalOpen, setItemTrackingModalOpen] = useState(false);
   const [selectedOrderForTracking, setSelectedOrderForTracking] = useState<{
     id: string;
@@ -224,20 +203,8 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
     }
   };
 
-  const fetchRacks = async () => {
-    try {
-      const rackRes = await api.getLaundryRacks(activeOutlet?.id);
-      if (rackRes.status === 'success' && Array.isArray(rackRes.data)) {
-        setRacks(rackRes.data);
-      }
-    } catch {
-      // Abaikan
-    }
-  };
-
   useEffect(() => {
     fetchOrders();
-    fetchRacks();
 
     const handleOrderCreated = () => {
       fetchOrders();
@@ -248,69 +215,11 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
     };
   }, [activeOutlet?.id]);
 
-  const handleAdvanceStatus = async (order: LaundryQueueOrder) => {
-    const nextStatusMap: Record<string, string> = {
-      RECEIVED: 'WASHING_DRYING',
-      WASHING_DRYING: 'IRONING_PACKING',
-      IRONING_PACKING: 'READY_FOR_PICKUP',
-      READY_FOR_PICKUP: 'COMPLETED',
-      COMPLETED: 'COMPLETED',
-    };
-
-    const nextStatus = nextStatusMap[order.status];
-    if (!nextStatus || nextStatus === order.status) return;
-
-    // Jika beralih ke READY_FOR_PICKUP, minta alokasi rak
-    if (nextStatus === 'READY_FOR_PICKUP') {
-      setTargetOrderForRack(order);
-      setChosenRackCode(order.rackCode || racks[0]?.code || 'RAK-A1');
-      setRackPackageCount(Math.max(1, Number(order.packageCount || 1)));
-      setRackPackageNotes(order.packageNotes || '');
-      setRackAssignModalOpen(true);
-      return;
-    }
-
-    // Jika beralih ke COMPLETED (penyerahan ke pelanggan)
-    if (nextStatus === 'COMPLETED') {
-      setTargetOrderForHandover(order);
-      setPickedUpByName(order.customerName);
-      setHandoverPackageConfirmed(false);
-      setHandoverModalOpen(true);
-      return;
-    }
-
-    try {
-      await api.updateLaundryOrderStatus(order.orderId, {
-        status: nextStatus,
-      });
-      fetchOrders();
-    } catch {
-      dialog.toast('Gagal memperbarui status pengerjaan cucian', 'error');
-    }
-  };
-
-  const handleConfirmRackAssignment = async () => {
-    if (!targetOrderForRack) return;
-    try {
-      setAssigningRack(true);
-      await api.updateLaundryOrderStatus(targetOrderForRack.orderId, {
-        status: 'READY_FOR_PICKUP',
-        rackCode: chosenRackCode.trim() || undefined,
-        packageCount: Math.max(1, Number(rackPackageCount || 1)),
-        packageNotes: rackPackageNotes.trim() || null,
-      });
-      setRackAssignModalOpen(false);
-      setTargetOrderForRack(null);
-      fetchOrders();
-      setWaToast({
-        message: 'Status Siap Ambil & nomor rak tersimpan! Klik "Kirim WA Siap Ambil" untuk memberi tahu pelanggan.',
-        type: 'success',
-      });
-    } catch {
-      dialog.toast('Gagal menetapkan nomor rak simpan', 'error');
-    } finally {
-      setAssigningRack(false);
-    }
+  const handleOpenHandover = (order: LaundryQueueOrder) => {
+    setTargetOrderForHandover(order);
+    setPickedUpByName(order.customerName);
+    setHandoverPackageConfirmed(false);
+    setHandoverModalOpen(true);
   };
 
   const handleConfirmHandover = async () => {
@@ -435,7 +344,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
             </span>
           </div>
           <p className="text-xs text-slate-500 max-w-2xl leading-relaxed">
-            Pantau pergerakan cucian mulai dari penimbangan drop-off kasir, proses mesin cuci, meja setrika, hingga penempatan nomor rak pengambilan.
+            Papan pantau front-desk &amp; kasir: pantau progres pengerjaan workshop secara real-time (read-only), cetak struk/tag, hubungi pelanggan, serta selesaikan serah terima &amp; pelunasan saat siap ambil.
           </p>
         </div>
 
@@ -491,17 +400,6 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
             <span>Scan Nota</span>
           </button>
 
-          {/* Core Phase 2: Scan Tag Pakaian */}
-          <button
-            type="button"
-            onClick={() => setTagScannerOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 font-extrabold text-xs rounded-xl shadow-xs transition-colors shrink-0 cursor-pointer active:scale-95 whitespace-nowrap"
-            title="Pindai QR/Barcode Label Tag per Potong Pakaian via Kamera / Scanner USB"
-          >
-            <Tag className="w-4 h-4 text-sky-700" />
-            <span>Scan Tag Pakaian</span>
-          </button>
-
           <button
             type="button"
             onClick={() => setLostAndFoundOpen(true)}
@@ -537,11 +435,10 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
         <button
           type="button"
           onClick={() => setSlaFilter('ALL')}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-            slaFilter === 'ALL'
-              ? 'bg-slate-900 text-white shadow-xs'
-              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-          }`}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${slaFilter === 'ALL'
+            ? 'bg-slate-900 text-white shadow-xs'
+            : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+            }`}
         >
           <span>Semua Status</span>
           <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-black/10">
@@ -552,18 +449,16 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
         <button
           type="button"
           onClick={() => setSlaFilter('DUE_TODAY')}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-            slaFilter === 'DUE_TODAY'
-              ? 'bg-amber-500 text-white shadow-xs'
-              : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200'
-          }`}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${slaFilter === 'DUE_TODAY'
+            ? 'bg-amber-500 text-white shadow-xs'
+            : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200'
+            }`}
         >
           <Clock className="w-3 h-3" />
           <span>Jatuh Tempo Hari Ini</span>
           <span
-            className={`text-[10px] font-mono font-black px-1.5 py-0.2 rounded-full ${
-              slaFilter === 'DUE_TODAY' ? 'bg-black/20 text-white' : 'bg-amber-200 text-amber-900'
-            }`}
+            className={`text-[10px] font-mono font-black px-1.5 py-0.2 rounded-full ${slaFilter === 'DUE_TODAY' ? 'bg-black/20 text-white' : 'bg-amber-200 text-amber-900'
+              }`}
           >
             {slaStats.dueTodayCount}
           </span>
@@ -572,18 +467,16 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
         <button
           type="button"
           onClick={() => setSlaFilter('OVERDUE')}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-            slaFilter === 'OVERDUE'
-              ? 'bg-rose-600 text-white shadow-xs'
-              : 'bg-rose-50 text-rose-800 hover:bg-rose-100 border border-rose-200'
-          }`}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${slaFilter === 'OVERDUE'
+            ? 'bg-rose-600 text-white shadow-xs'
+            : 'bg-rose-50 text-rose-800 hover:bg-rose-100 border border-rose-200'
+            }`}
         >
           <AlertOctagon className="w-3 h-3" />
           <span>Terlambat (Overdue SLA)</span>
           <span
-            className={`text-[10px] font-mono font-black px-1.5 py-0.2 rounded-full ${
-              slaFilter === 'OVERDUE' ? 'bg-black/20 text-white' : 'bg-rose-200 text-rose-900'
-            }`}
+            className={`text-[10px] font-mono font-black px-1.5 py-0.2 rounded-full ${slaFilter === 'OVERDUE' ? 'bg-black/20 text-white' : 'bg-rose-200 text-rose-900'
+              }`}
           >
             {slaStats.overdueCount}
           </span>
@@ -600,17 +493,15 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
               key={col.key}
               type="button"
               onClick={() => setMobileActiveStage(col.key)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-                isActive
-                  ? 'bg-blue-900 text-white shadow-xs'
-                  : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
-              }`}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 ${isActive
+                ? 'bg-blue-900 text-white shadow-xs'
+                : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                }`}
             >
               <span>{col.label.replace(/^\d+\.\s*/, '')}</span>
               <span
-                className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full ${
-                  isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-                }`}
+                className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full ${isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+                  }`}
               >
                 {count}
               </span>
@@ -670,8 +561,8 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                 ? 'flex'
                 : 'hidden md:flex'
               : mobileActiveStage === col.key
-              ? 'flex'
-              : 'hidden md:flex';
+                ? 'flex'
+                : 'hidden md:flex';
 
             return (
               <div
@@ -701,13 +592,12 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                       return (
                         <div
                           key={item.id}
-                          className={`bg-white rounded-2xl border p-3.5 shadow-xs space-y-2 hover:border-blue-300 transition-all text-xs ${
-                            slaStatus === 'OVERDUE'
-                              ? 'border-rose-300 ring-1 ring-rose-200'
-                              : slaStatus === 'DUE_TODAY'
+                          className={`bg-white rounded-2xl border p-3.5 shadow-xs space-y-2 hover:border-blue-300 transition-all text-xs ${slaStatus === 'OVERDUE'
+                            ? 'border-rose-300 ring-1 ring-rose-200'
+                            : slaStatus === 'DUE_TODAY'
                               ? 'border-amber-300'
                               : 'border-slate-200'
-                          }`}
+                            }`}
                         >
                           <div className="flex items-start justify-between gap-1">
                             <div className="flex items-center gap-1.5 flex-wrap">
@@ -756,13 +646,12 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                               ) : null}
 
                               <span
-                                className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded border ${
-                                  isPaid
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                    : isPartial
+                                className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded border ${isPaid
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : isPartial
                                     ? 'bg-amber-50 text-amber-900 border-amber-200'
                                     : 'bg-rose-50 text-rose-800 border-rose-200'
-                                }`}
+                                  }`}
                               >
                                 {isPaid ? 'LUNAS' : isPartial ? 'DP' : 'BELUM BAYAR'}
                               </span>
@@ -800,7 +689,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                             </span>
                           </div>
 
-                          {/* Indikator Ringkas Tahapan & Status */}
+                          {/* Indikator Ringkas Tahapan & Status (Read-Only) */}
                           <button
                             type="button"
                             onClick={() => {
@@ -808,15 +697,18 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                               setStageTrackerModalOpen(true);
                             }}
                             className="w-full text-left px-2 py-1 rounded-lg bg-blue-50/80 hover:bg-blue-100/80 border border-blue-200/80 text-blue-950 text-[10px] font-bold flex items-center justify-between transition-colors cursor-pointer"
-                            title="Klik untuk membuka alur 11 tahapan & check-in operator"
+                            title="Klik untuk melihat progres tahapan & audit trail (Read-Only)"
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
                               <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
                               <span className="truncate">
-                                {LAUNDRY_11_STAGES.find((s) => s.key === item.currentStage)?.label || item.currentStage || '1. Drop-off'}
+                                {item.resolvedStages?.find((s) => s.key === item.currentStage)?.name ||
+                                  LAUNDRY_11_STAGES.find((s) => s.key === item.currentStage)?.label ||
+                                  item.currentStage ||
+                                  '1. Drop-off'}
                               </span>
                             </div>
-                            <span className="text-[9px] text-blue-700 font-extrabold uppercase shrink-0">Tahapan</span>
+                            <span className="text-[9px] text-blue-700 font-extrabold uppercase shrink-0">Detail</span>
                           </button>
 
                           {(item.isSorted ||
@@ -824,87 +716,93 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                             (item as any).qcStatus ||
                             (item as any).finalWeightKg != null ||
                             (item.transferStatus && item.transferStatus !== 'AT_OUTLET')) && (
-                            <div className="flex items-center gap-1 flex-wrap">
-                              {item.isSorted && (
-                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                  ✓ Sortir ({item.garmentCounts ? Object.values(item.garmentCounts).reduce((a: any, b: any) => Number(a) + Number(b), 0) : item.totalPieces} Pcs)
-                                </span>
-                              )}
-                              {item.rackCode && (
-                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200 inline-flex items-center gap-1">
-                                  <Archive className="w-2.5 h-2.5 text-emerald-700" />
-                                  <span>Rak {item.rackCode}</span>
-                                </span>
-                              )}
-                              {(item.packageCount || 1) > 1 && (
-                                <span
-                                  title={item.packageNotes || ''}
-                                  className="px-1.5 py-0.5 rounded text-[9.5px] font-black bg-amber-100 text-amber-900 border border-amber-300 inline-flex items-center gap-1"
-                                >
-                                  <span>📦 {item.packageCount} Bungkusan</span>
-                                </span>
-                              )}
-                              {(item as any).qcStatus === 'PASSED' && (
-                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                  ✓ QC Lolos
-                                </span>
-                              )}
-                              {(item as any).qcStatus === 'REWASH_REQUIRED' && (
-                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                                  Perlu Rewash
-                                </span>
-                              )}
-                              {(item as any).finalWeightKg != null && (
-                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                                  Akhir: {(item as any).finalWeightKg} kg
-                                </span>
-                              )}
-                              {item.transferStatus && item.transferStatus !== 'AT_OUTLET' && (
-                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-purple-50 text-purple-900 border border-purple-200 inline-flex items-center gap-1">
-                                  <Truck className="w-2.5 h-2.5 text-purple-700" />
-                                  <span>
-                                    {item.transferStatus === 'IN_TRANSIT_TO_WORKSHOP'
-                                      ? 'OTW Workshop'
-                                      : item.transferStatus === 'AT_WORKSHOP'
-                                      ? 'Di Workshop'
-                                      : item.transferStatus === 'IN_TRANSIT_TO_OUTLET'
-                                      ? 'OTW Balik'
-                                      : item.transferStatus}
+                              <div className="flex items-center gap-1 flex-wrap">
+                                {item.isSorted && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                    ✓ Sortir ({item.garmentCounts ? Object.values(item.garmentCounts).reduce((a: any, b: any) => Number(a) + Number(b), 0) : item.totalPieces} Pcs)
                                   </span>
-                                </span>
-                              )}
-                            </div>
-                          )}
+                                )}
+                                {item.rackCode && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200 inline-flex items-center gap-1">
+                                    <Archive className="w-2.5 h-2.5 text-emerald-700" />
+                                    <span>Rak {item.rackCode}</span>
+                                  </span>
+                                )}
+                                {(item.packageCount || 1) > 1 && (
+                                  <span
+                                    title={item.packageNotes || ''}
+                                    className="px-1.5 py-0.5 rounded text-[9.5px] font-black bg-amber-100 text-amber-900 border border-amber-300 inline-flex items-center gap-1"
+                                  >
+                                    <span>📦 {item.packageCount} Bungkusan</span>
+                                  </span>
+                                )}
+                                {(item as any).qcStatus === 'PASSED' && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    ✓ QC Lolos
+                                  </span>
+                                )}
+                                {(item as any).qcStatus === 'REWASH_REQUIRED' && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                    Perlu Rewash
+                                  </span>
+                                )}
+                                {(item as any).finalWeightKg != null && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                    Akhir: {(item as any).finalWeightKg} kg
+                                  </span>
+                                )}
+                                {item.transferStatus && item.transferStatus !== 'AT_OUTLET' && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-purple-50 text-purple-900 border border-purple-200 inline-flex items-center gap-1">
+                                    <Truck className="w-2.5 h-2.5 text-purple-700" />
+                                    <span>
+                                      {item.transferStatus === 'IN_TRANSIT_TO_WORKSHOP'
+                                        ? 'OTW Workshop'
+                                        : item.transferStatus === 'AT_WORKSHOP'
+                                          ? 'Di Workshop'
+                                          : item.transferStatus === 'IN_TRANSIT_TO_OUTLET'
+                                            ? 'OTW Balik'
+                                            : item.transferStatus}
+                                    </span>
+                                  </span>
+                                )}
+                              </div>
+                            )}
 
                           <div className="pt-1 flex items-center justify-between text-[10px] text-slate-400">
                             <span>Aroma: {item.perfumeVariant}</span>
                             <span className="font-bold text-slate-700">Rp {item.grandTotal.toLocaleString('id-ID')}</span>
                           </div>
 
-                          {/* Baris Aksi Ringkas: 1 Tombol Utama + 1 Tombol Unik "Aksi" */}
+                          {/* Baris Aksi Ringkas: Handover Kasir (jika siap ambil) / Lihat Progres (Read-Only) + Aksi */}
                           <div className="flex items-center gap-2 pt-1.5">
-                            {item.status !== 'COMPLETED' && (
+                            {item.status === 'READY_FOR_PICKUP' ? (
                               <button
                                 type="button"
-                                onClick={() => handleAdvanceStatus(item)}
+                                onClick={() => handleOpenHandover(item)}
                                 className="flex-1 min-h-[42px] sm:min-h-[34px] py-1.5 px-2.5 bg-blue-900 hover:bg-blue-800 text-white font-extrabold rounded-xl text-xs sm:text-[11px] flex items-center justify-center gap-1 transition-all cursor-pointer active:scale-95"
                               >
-                                <span className="truncate">
-                                  {item.status === 'IRONING_PACKING'
-                                    ? 'Masukkan ke Rak'
-                                    : item.status === 'READY_FOR_PICKUP'
-                                    ? 'Serahkan'
-                                    : 'Lanjut Tahap'}
-                                </span>
+                                <span className="truncate">Serahkan</span>
                                 <ChevronRight className="w-3.5 h-3.5 shrink-0" />
                               </button>
-                            )}
+                            ) : item.status !== 'COMPLETED' ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedOrderForTracker(item);
+                                  setStageTrackerModalOpen(true);
+                                }}
+                                className="flex-1 min-h-[42px] sm:min-h-[34px] py-1.5 px-2.5 bg-blue-50 hover:bg-blue-100 text-blue-950 border border-blue-200 font-extrabold rounded-xl text-xs sm:text-[11px] flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-95"
+                                title="Lihat progres tahapan produksi & audit trail (Read-Only)"
+                              >
+                                <Eye className="w-3.5 h-3.5 text-blue-800 shrink-0" />
+                                <span className="truncate">Lihat Progres</span>
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               onClick={() => setActionMenuOrder(item)}
-                              className={`${
-                                item.status === 'COMPLETED' ? 'w-full' : 'shrink-0'
-                              } min-h-[42px] sm:min-h-[34px] px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl font-bold text-xs sm:text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-95`}
+                              className={`${item.status === 'COMPLETED' ? 'w-full' : 'shrink-0'
+                                } min-h-[42px] sm:min-h-[34px] px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl font-bold text-xs sm:text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-95`}
                               title="Buka menu aksi lanjutan untuk nota ini"
                             >
                               <MoreHorizontal className="w-4 h-4 text-slate-600 shrink-0" />
@@ -965,9 +863,9 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
               </button>
             </div>
 
-            {/* Daftar Aksi Sekunder */}
+            {/* Daftar Aksi Sekunder Front-Desk & Kasir */}
             <div className="flex-1 overflow-y-auto overscroll-contain p-3.5 sm:p-4 space-y-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
-              {/* 1. Tracking 11 Tahapan & Operator */}
+              {/* 1. Lihat Detail Tahapan & Audit Trail (Read-Only) */}
               <button
                 type="button"
                 onClick={() => {
@@ -979,55 +877,31 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                 className="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-blue-50/70 hover:bg-blue-100/80 border border-blue-200 text-blue-950 text-xs font-bold flex items-center justify-between transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-2.5">
-                  <Layers className="w-4 h-4 text-blue-800 shrink-0" />
-                  <span>Tracking 11 Tahapan &amp; Operator</span>
+                  <Eye className="w-4 h-4 text-blue-800 shrink-0" />
+                  <span>Lihat Detail Tahapan &amp; Audit Trail</span>
                 </span>
                 <ChevronRight className="w-4 h-4 text-blue-600 shrink-0" />
               </button>
 
-              {/* 2. Sortir & QC Helai */}
-              <button
-                type="button"
-                onClick={() => {
-                  const target = actionMenuOrder;
-                  setActionMenuOrder(null);
-                  setSelectedOrderForSorting(target);
-                  setSortingModalOpen(true);
-                }}
-                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-200 text-slate-800 text-xs font-bold flex items-center justify-between transition-colors cursor-pointer"
-              >
-                <span className="flex items-center gap-2.5">
-                  <Scale className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>Sortir &amp; QC Helai</span>
-                </span>
-                {actionMenuOrder.isSorted ? (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                    Selesai
+              {/* 2. Pintasan ke Stasiun Produksi (Workshop) */}
+              {actionMenuOrder.status !== 'READY_FOR_PICKUP' && actionMenuOrder.status !== 'COMPLETED' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActionMenuOrder(null);
+                    window.dispatchEvent(new CustomEvent('wellpos:navigate_tab', { detail: 'laundry_production' }));
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 text-slate-800 text-xs font-bold flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Sparkles className="w-4 h-4 text-indigo-700 shrink-0" />
+                    <span>Buka di Stasiun Produksi</span>
                   </span>
-                ) : (
                   <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                )}
-              </button>
+                </button>
+              )}
 
-              {/* 3. QC Checklist & Berat Final */}
-              <button
-                type="button"
-                onClick={() => {
-                  const target = actionMenuOrder;
-                  setActionMenuOrder(null);
-                  setSelectedOrderForQc(target);
-                  setQcModalOpen(true);
-                }}
-                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-200 text-slate-800 text-xs font-bold flex items-center justify-between transition-colors cursor-pointer"
-              >
-                <span className="flex items-center gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-blue-700 shrink-0" />
-                  <span>QC Checklist &amp; Berat Final</span>
-                </span>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-              </button>
-
-              {/* 4. Item & Tag Pakaian */}
+              {/* 3. Item & Tag Pakaian */}
               <button
                 type="button"
                 onClick={() => {
@@ -1160,108 +1034,6 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
         />
       )}
 
-      {/* Modal Alokasi Rak Simpan saat cucian Siap Ambil */}
-      {rackAssignModalOpen && targetOrderForRack && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-xs p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl p-5 space-y-4">
-            <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
-              <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold">
-                <Archive className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="font-bold text-slate-900 text-sm">Alokasikan ke Rak Penyimpanan</h3>
-                <p className="text-xs text-slate-500">Nota {targetOrderForRack.invoiceNumber} — {targetOrderForRack.customerName}</p>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Pilih Kode Rak / Hanger
-              </label>
-              <div className="relative">
-                <select
-                  value={chosenRackCode}
-                  onChange={(e) => setChosenRackCode(e.target.value)}
-                  className="w-full px-3 py-2 pr-10 text-sm rounded-xl border border-slate-200 bg-white font-mono font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-900 appearance-none"
-                >
-                  {racks.map((r) => (
-                    <option key={r.id} value={r.code}>
-                      {r.code} ({r.name}) — Slot: {r.currentCount || 0}/{r.capacity}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
-              </div>
-            </div>
-
-            <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-2xl space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
-                  <Package className="w-3.5 h-3.5 text-amber-700" />
-                  <span>Jumlah Pengemasan / Bungkusan</span>
-                </label>
-                <span className="text-[10px] font-bold text-amber-800">{rackPackageCount} koli</span>
-              </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {[1, 2, 3, 4].map((num) => (
-                  <button
-                    key={num}
-                    type="button"
-                    onClick={() => setRackPackageCount(num)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-black border transition-all cursor-pointer ${
-                      rackPackageCount === num
-                        ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
-                        : 'bg-white text-slate-700 border-amber-200 hover:bg-amber-100/70'
-                    }`}
-                  >
-                    {num}
-                  </button>
-                ))}
-                <input
-                  type="number"
-                  min={1}
-                  max={99}
-                  value={rackPackageCount}
-                  onChange={(e) => setRackPackageCount(Math.max(1, Math.min(99, parseInt(e.target.value, 10) || 1)))}
-                  className="w-18 px-2.5 py-1.5 text-xs rounded-lg border border-amber-300 bg-white font-mono font-bold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
-                  aria-label="Jumlah Pengemasan Custom"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-amber-900 mb-1">
-                  Catatan Rincian Kemasan (Opsional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="Contoh: 2 plastik kiloan + 1 hanger jas"
-                  value={rackPackageNotes}
-                  onChange={(e) => setRackPackageNotes(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs rounded-xl border border-amber-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-900"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setRackAssignModalOpen(false)}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={assigningRack}
-                onClick={handleConfirmRackAssignment}
-                className="px-5 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-xs disabled:opacity-50"
-              >
-                {assigningRack ? 'Menyimpan...' : 'Simpan & Siap Ambil'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Modal Penyerahan Cucian ke Pelanggan (Handover & Pelunasan) */}
       {handoverModalOpen && targetOrderForHandover && (() => {
         const remaining = Math.max(0, targetOrderForHandover.grandTotal - (targetOrderForHandover.paidAmount || 0));
@@ -1390,22 +1162,16 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
         );
       })()}
 
-      {/* Modal 11 Tahapan Produksi & QC Riil */}
+      {/* Modal Pantau Tahapan Produksi & Audit Trail (Read-Only) */}
       <LaundryStageTrackerModal
         isOpen={stageTrackerModalOpen}
         onClose={() => setStageTrackerModalOpen(false)}
         order={selectedOrderForTracker}
-        onStageUpdated={() => {
-          fetchOrders();
+        readOnly={true}
+        onGoToProduction={() => {
+          window.dispatchEvent(new CustomEvent('wellpos:navigate_tab', { detail: 'laundry_production' }));
         }}
-      />
-
-      {/* Modal Sortir & QC Rincian Helai + Cetak Slip */}
-      <LaundrySortingModal
-        isOpen={sortingModalOpen}
-        onClose={() => setSortingModalOpen(false)}
-        order={selectedOrderForSorting}
-        onSaved={() => {
+        onStageUpdated={() => {
           fetchOrders();
         }}
       />
@@ -1438,7 +1204,6 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
           order={selectedOrderForRewash}
           onSuccess={() => {
             fetchOrders();
-            fetchRacks();
             setWaToast({
               message: `Garansi cuci ulang (Rewash Rp 0) untuk Nota ${selectedOrderForRewash.invoiceNumber} berhasil diaktifkan!`,
               type: 'success',
@@ -1467,25 +1232,6 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
         />
       )}
 
-      {/* Modal QC Checklist Pasca-Cuci & Berat Final (Core Phase 1) */}
-      {qcModalOpen && selectedOrderForQc && (
-        <LaundryQcAndWeightModal
-          isOpen={qcModalOpen}
-          onClose={() => {
-            setQcModalOpen(false);
-            setSelectedOrderForQc(null);
-          }}
-          orderId={selectedOrderForQc.orderId}
-          invoiceNumber={selectedOrderForQc.invoiceNumber}
-          customerName={selectedOrderForQc.customerName}
-          initialWeightKg={(selectedOrderForQc as any).initialWeightKg ?? selectedOrderForQc.totalWeightKg}
-          finalWeightKg={(selectedOrderForQc as any).finalWeightKg}
-          currentQcChecklist={(selectedOrderForQc as any).qcChecklist}
-          currentQcStatus={(selectedOrderForQc as any).qcStatus}
-          onSaved={() => fetchOrders()}
-        />
-      )}
-
       {/* Drawer Lost & Found (Core Phase 1) */}
       {activeOutlet && (
         <LaundryLostAndFoundDrawer
@@ -1493,15 +1239,6 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
           onClose={() => setLostAndFoundOpen(false)}
           activeOutletId={activeOutlet.id}
           activeOutletName={activeOutlet.name}
-        />
-      )}
-
-      {/* Modal Quick Tag Scanner (Core Phase 2) */}
-      {tagScannerOpen && (
-        <LaundryTagScannerModal
-          isOpen={tagScannerOpen}
-          onClose={() => setTagScannerOpen(false)}
-          onStageChanged={() => fetchOrders()}
         />
       )}
 
@@ -1597,8 +1334,8 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                       {voidModalOrder.paymentStatus === 'PAID'
                         ? 'LUNAS'
                         : voidModalOrder.paymentStatus === 'PARTIALLY_PAID'
-                        ? 'DP'
-                        : 'BELUM BAYAR'}
+                          ? 'DP'
+                          : 'BELUM BAYAR'}
                     </span>
                   </div>
                 </div>
@@ -1624,11 +1361,10 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                           key={r}
                           type="button"
                           onClick={() => setVoidReasonOption(r)}
-                          className={`px-3 py-2 rounded-xl border text-left text-xs font-semibold flex items-center justify-between transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-rose-50 border-rose-300 text-rose-900'
-                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                          }`}
+                          className={`px-3 py-2 rounded-xl border text-left text-xs font-semibold flex items-center justify-between transition-colors cursor-pointer ${active
+                            ? 'bg-rose-50 border-rose-300 text-rose-900'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                            }`}
                         >
                           <span>{r}</span>
                           {active && <CheckCircle2 className="w-4 h-4 text-rose-600 shrink-0" />}

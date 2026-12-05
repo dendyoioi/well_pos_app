@@ -20,6 +20,8 @@ import {
   AlertTriangle,
   ShieldAlert,
   Wrench,
+  Eye,
+  ArrowRight,
 } from 'lucide-react';
 import type {
   LaundryQueueOrder,
@@ -51,6 +53,9 @@ interface LaundryStageTrackerModalProps {
   onClose: () => void;
   order: LaundryQueueOrder | null;
   onStageUpdated: () => void;
+  readOnly?: boolean;
+  hideHandover?: boolean;
+  onGoToProduction?: () => void;
 }
 
 export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> = ({
@@ -58,6 +63,9 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
   onClose,
   order,
   onStageUpdated,
+  readOnly = false,
+  hideHandover = false,
+  onGoToProduction,
 }) => {
   const [logs, setLogs] = useState<LaundryStageLog[]>([]);
   const [resolvedStages, setResolvedStages] = useState<ProductionStageDefinition[] | null>(null);
@@ -80,7 +88,7 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
     try {
       setLoadingLogs(true);
       setErrorMsg(null);
-      const res = await api.getLaundryStageLogs(order.orderId);
+      const res = await api.getLaundryStageLogs(order.orderId || order.id);
       if (res.status === 'success' && res.data) {
         if (Array.isArray(res.data.logs)) {
           setLogs(res.data.logs);
@@ -229,7 +237,7 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
         }
       }
 
-      const res = await api.advanceLaundryStage(order.orderId, payload);
+      const res = await api.advanceLaundryStage(order.orderId || order.id, payload);
       if (res.status === 'success') {
         setOperatorName('');
         setStageNotes('');
@@ -288,12 +296,12 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-xs p-0 sm:p-4 animate-fadeIn">
       <div className="w-full sm:max-w-3xl bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[94dvh] sm:max-h-[92vh] flex flex-col overflow-hidden">
         {/* Header Modal */}
-        <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-900 flex items-center justify-center font-bold">
+        <div className="p-3.5 sm:p-5 border-b border-slate-100 flex items-start sm:items-center justify-between gap-3 shrink-0">
+          <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-50 text-blue-900 flex items-center justify-center font-bold shrink-0">
               <Layers className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="font-bold text-slate-900 text-sm">Alur Tahapan Produksi &amp; Quality Control</h3>
                 <span className="font-mono text-xs font-bold text-blue-900 px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200">
@@ -301,27 +309,29 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                 </span>
                 {effectivePackageCount > 1 && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-black">
-                    <Package className="w-3 h-3" />
+                    <Package className="w-3 h-3 shrink-0" />
                     <span>{effectivePackageCount} Bungkusan</span>
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-500 mt-0.5 break-words">
                 {order.customerName} • {order.serviceName} ({order.totalWeightKg ? `${order.totalWeightKg} Kg` : `${order.totalPieces} Pcs`}) • Aroma: {order.perfumeVariant}
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 text-sm font-bold p-1 cursor-pointer"
+            aria-label="Tutup modal"
+            className="text-slate-400 hover:text-slate-600 text-sm font-bold w-8 h-8 rounded-lg flex items-center justify-center shrink-0 hover:bg-slate-100 transition-colors cursor-pointer"
           >
             ✕
           </button>
         </div>
 
         {/* Konten Scrollable */}
-        <div className="p-4 sm:p-6 overflow-y-auto overscroll-contain flex-1 space-y-6">
+        <div className="p-3.5 sm:p-6 overflow-y-auto overflow-x-hidden overscroll-contain flex-1 space-y-4 sm:space-y-6">
           {errorMsg && (
             <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-800 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -330,17 +340,17 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
           )}
 
           {/* Stepper Visual Tahapan Produksi Dinamis */}
-          <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-black uppercase tracking-wider text-slate-600">
+          <div className="bg-slate-50 p-3.5 sm:p-4 rounded-2xl border border-slate-200/80">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <span className="text-xs font-black uppercase tracking-wider text-slate-600 min-w-0">
                 Tracking Tahapan SOP Layanan ({dynamicStepperStages.length} Tahap)
               </span>
-              <span className="text-[11px] font-bold text-blue-900">
+              <span className="shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full bg-blue-100/80 text-blue-900 text-[11px] font-bold">
                 Tahap {currentStageIndex + 1} dari {dynamicStepperStages.length}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 sm:gap-2.5">
               {dynamicStepperStages.map((stg, idx) => {
                 const stgCanon = normalizeTrackerStage(stg.key);
                 const logForStage = logs.find((l) => normalizeTrackerStage(l.stage) === stgCanon);
@@ -350,7 +360,7 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                 return (
                   <div
                     key={stg.key}
-                    className={`p-2.5 rounded-xl border transition-all text-xs flex flex-col justify-between ${
+                    className={`min-w-0 overflow-hidden p-2.5 rounded-xl border transition-all text-xs flex flex-col justify-between ${
                       isCurrent
                         ? 'border-blue-900 bg-blue-900 text-white shadow-xs'
                         : isPassed
@@ -358,20 +368,20 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                         : 'border-slate-200 bg-white text-slate-400'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1 mb-1">
-                      <div className="flex items-center gap-1.5 font-bold">
-                        <span className={isCurrent ? 'text-white' : isPassed ? 'text-emerald-700' : 'text-slate-400'}>
+                    <div className="flex items-center justify-between gap-1.5 mb-1 min-w-0">
+                      <div className="min-w-0 flex-1 flex items-center gap-1.5 font-bold">
+                        <span className={`shrink-0 ${isCurrent ? 'text-white' : isPassed ? 'text-emerald-700' : 'text-slate-400'}`}>
                           {getStageIcon(stg.key)}
                         </span>
-                        <span className="truncate">{stg.shortLabel}</span>
+                        <span className="block truncate" title={stg.shortLabel}>{stg.shortLabel}</span>
                       </div>
                       {isPassed && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
                       {isCurrent && <Clock className="w-3.5 h-3.5 text-sky-300 animate-spin shrink-0" />}
                     </div>
 
-                    <div className="text-[10px] leading-tight">
+                    <div className="min-w-0 text-[10px] leading-tight">
                       {logForStage ? (
-                        <div className={isCurrent ? 'text-blue-100' : 'text-slate-500'}>
+                        <div className={`min-w-0 ${isCurrent ? 'text-blue-100' : 'text-slate-500'}`}>
                           <div className="font-semibold truncate">{logForStage.operatorName || 'Staf'}</div>
                           {logForStage.durationMinutes !== null && logForStage.durationMinutes !== undefined && logForStage.durationMinutes > 0 && (
                             <div className="text-[9px] opacity-80">{logForStage.durationMinutes} menit</div>
@@ -387,19 +397,52 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
             </div>
           </div>
 
-          {/* Form Check-in Tahap Berikutnya untuk Operator */}
-          {!isCompleted && nextStage && (
-            <form onSubmit={handleAdvanceSubmit} className="bg-blue-50/60 p-4 sm:p-5 rounded-2xl border border-blue-200/80 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-blue-900 text-white flex items-center justify-center font-bold text-xs">
+          {/* Mode Pantau (Read-Only) atau Form Check-in Tahap Berikutnya untuk Operator */}
+          {readOnly ? (
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <div className="w-7 h-7 rounded-lg bg-blue-100 text-blue-900 flex items-center justify-center shrink-0">
+                  <Eye className="w-4 h-4" />
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed font-medium">
+                  <strong className="text-slate-900">Mode Pantau (Read-Only):</strong> Eksekusi perpindahan tahap produksi dilakukan di menu <strong className="text-blue-900">Stasiun Produksi (Workshop)</strong>.
+                </p>
+              </div>
+              {onGoToProduction && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onGoToProduction();
+                  }}
+                  className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                >
+                  <span>Buka Stasiun Produksi</span>
+                  <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                </button>
+              )}
+            </div>
+          ) : !isCompleted && nextStage && hideHandover && nextCanonKey === 'HANDOVER' ? (
+            <div className="bg-blue-50/70 border border-blue-200 rounded-2xl p-3.5 sm:p-4 flex items-start gap-2.5">
+              <div className="w-7 h-7 rounded-lg bg-blue-900 text-white flex items-center justify-center shrink-0">
+                <Archive className="w-4 h-4" />
+              </div>
+              <p className="text-xs text-blue-950 leading-relaxed font-medium">
+                Cucian sudah di rak. Penyerahan &amp; pelunasan dilakukan oleh Kasir di menu <strong>Antrean &amp; Status</strong>.
+              </p>
+            </div>
+          ) : !isCompleted && nextStage ? (
+            <form onSubmit={handleAdvanceSubmit} className="bg-blue-50/60 p-3.5 sm:p-5 rounded-2xl border border-blue-200/80 space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  <div className="w-7 h-7 rounded-lg bg-blue-900 text-white flex items-center justify-center font-bold text-xs shrink-0">
                     {nextStage.sequence}
                   </div>
-                  <div>
-                    <h4 className="font-black text-blue-950 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <h4 className="font-black text-blue-950 text-xs leading-snug">
                       Check-in Selesai: {nextStage.label}
                     </h4>
-                    <p className="text-[11px] text-blue-900/80">{nextStage.description}</p>
+                    <p className="text-[11px] text-blue-900/80 mt-0.5 leading-snug">{nextStage.description}</p>
                   </div>
                 </div>
               </div>
@@ -459,7 +502,7 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                           key={num}
                           type="button"
                           onClick={() => setPackageCount(num)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-black border transition-all cursor-pointer ${
+                          className={`px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-black border transition-all cursor-pointer ${
                             packageCount === num
                               ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
                               : 'bg-white text-slate-700 border-amber-200 hover:bg-amber-100/70'
@@ -474,7 +517,7 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                         max={99}
                         value={packageCount}
                         onChange={(e) => setPackageCount(Math.max(1, Math.min(99, parseInt(e.target.value, 10) || 1)))}
-                        className="w-20 px-2.5 py-1.5 text-xs rounded-lg border border-amber-300 bg-white font-mono font-bold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
+                        className="w-20 min-h-[34px] px-2.5 py-1.5 text-xs rounded-lg border border-amber-300 bg-white font-mono font-bold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
                         aria-label="Jumlah Pengemasan Custom"
                       />
                     </div>
@@ -521,7 +564,7 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                               type="button"
                               disabled={isMaintenance}
                               onClick={() => setMachineName(m.code)}
-                              className={`px-3 py-1 text-xs font-black rounded-lg border transition-all cursor-pointer ${
+                              className={`px-3 py-1.5 min-h-[34px] text-xs font-black rounded-lg border transition-all cursor-pointer ${
                                 machineName === m.code
                                   ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
                                   : isMaintenance
@@ -642,9 +685,9 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                 <button
                   type="submit"
                   disabled={advancing || (requiresHandoverPkgCheck && !handoverPkgConfirmed)}
-                  className="px-5 py-2.5 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-xs font-bold shadow-xs disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-2 cursor-pointer"
+                  className="w-full sm:w-auto justify-center px-5 py-2.5 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-xs font-bold shadow-xs disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-2 cursor-pointer"
                 >
-                  <Send className="w-3.5 h-3.5" />
+                  <Send className="w-3.5 h-3.5 shrink-0" />
                   <span>
                     {advancing
                       ? 'Menyimpan Log...'
@@ -653,16 +696,18 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                 </button>
               </div>
             </form>
-          )}
+          ) : null}
 
-          {/* Tabel Log Audit Trail Riil 11 Tahapan */}
+          {/* Tabel Log Audit Trail Riil (Responsif: Tabel Desktop + Kartu Vertikal Mobile) */}
           <div>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5 text-blue-900" />
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <span className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5 min-w-0">
+                <FileText className="w-3.5 h-3.5 text-blue-900 shrink-0" />
                 <span>Audit Trail Riwayat Pengerjaan Operator</span>
               </span>
-              <span className="text-[10px] text-slate-400">{logs.length} Log Tercatat</span>
+              <span className="text-[10px] font-semibold text-slate-500 shrink-0 whitespace-nowrap">
+                {logs.length} Log Tercatat
+              </span>
             </div>
 
             {loadingLogs ? (
@@ -672,51 +717,105 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                 Belum ada log pengerjaan yang tercatat.
               </div>
             ) : (
-              <div className="border border-slate-200 rounded-xl overflow-hidden">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-slate-50 text-[10.5px] font-bold text-slate-600 border-b border-slate-100">
-                    <tr>
-                      <th className="py-2.5 px-3">Tahapan</th>
-                      <th className="py-2.5 px-3">Operator Staf</th>
-                      <th className="py-2.5 px-3">Waktu Selesai</th>
-                      <th className="py-2.5 px-3">Durasi</th>
-                      <th className="py-2.5 px-3">Catatan</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-[11px] text-slate-700">
-                    {logs.map((lg) => {
-                      const lgCanon = normalizeTrackerStage(lg.stage);
-                      const dynStg = dynamicStepperStages.find((s) => normalizeTrackerStage(s.key) === lgCanon);
-                      const fallbackStg = LAUNDRY_11_STAGES.find((s) => normalizeTrackerStage(s.key) === lgCanon);
-                      const stgLabel = dynStg?.label || fallbackStg?.label || lg.stage;
-                      return (
-                        <tr key={lg.id} className="hover:bg-slate-50/50">
-                          <td className="py-2 px-3 font-bold text-slate-900">
-                            <div>{stgLabel}</div>
-                            {lg.machineName && (
-                              <span className="inline-block px-1.5 py-0.5 rounded bg-blue-100 text-blue-900 text-[9.5px] font-mono font-bold mt-0.5">
-                                Mesin: {lg.machineName}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2 px-3 font-semibold text-blue-950">
-                            {lg.operatorName || 'Staf Kasir'}
-                          </td>
-                          <td className="py-2 px-3 text-slate-500">
-                            {lg.completedAt ? new Date(lg.completedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '-'}
-                          </td>
-                          <td className="py-2 px-3 font-medium text-slate-600">
-                            {lg.durationMinutes ? `${lg.durationMinutes} menit` : '-'}
-                          </td>
-                          <td className="py-2 px-3 text-slate-500 italic">
-                            {lg.notes || '-'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <>
+                {/* Tampilan Desktop */}
+                <div className="hidden sm:block border border-slate-200 rounded-xl overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead className="bg-slate-50 text-[10.5px] font-bold text-slate-600 border-b border-slate-100">
+                      <tr>
+                        <th className="py-2.5 px-3">Tahapan</th>
+                        <th className="py-2.5 px-3">Operator Staf</th>
+                        <th className="py-2.5 px-3">Waktu Selesai</th>
+                        <th className="py-2.5 px-3">Durasi</th>
+                        <th className="py-2.5 px-3">Catatan</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-[11px] text-slate-700">
+                      {logs.map((lg) => {
+                        const lgCanon = normalizeTrackerStage(lg.stage);
+                        const dynStg = dynamicStepperStages.find((s) => normalizeTrackerStage(s.key) === lgCanon);
+                        const fallbackStg = LAUNDRY_11_STAGES.find((s) => normalizeTrackerStage(s.key) === lgCanon);
+                        const stgLabel = dynStg?.label || fallbackStg?.label || lg.stage;
+                        return (
+                          <tr key={lg.id} className="hover:bg-slate-50/50">
+                            <td className="py-2 px-3 font-bold text-slate-900">
+                              <div>{stgLabel}</div>
+                              {lg.machineName && (
+                                <span className="inline-block px-1.5 py-0.5 rounded bg-blue-100 text-blue-900 text-[9.5px] font-mono font-bold mt-0.5">
+                                  Mesin: {lg.machineName}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 font-semibold text-blue-950">
+                              {lg.operatorName || 'Staf Kasir'}
+                            </td>
+                            <td className="py-2 px-3 text-slate-500 whitespace-nowrap">
+                              {lg.completedAt ? new Date(lg.completedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '-'}
+                            </td>
+                            <td className="py-2 px-3 font-medium text-slate-600 whitespace-nowrap">
+                              {lg.durationMinutes ? `${lg.durationMinutes} menit` : '-'}
+                            </td>
+                            <td className="py-2 px-3 text-slate-500 italic break-words max-w-[240px]">
+                              {lg.notes || '-'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Tampilan Mobile */}
+                <div className="sm:hidden space-y-2.5">
+                  {logs.map((lg) => {
+                    const lgCanon = normalizeTrackerStage(lg.stage);
+                    const dynStg = dynamicStepperStages.find((s) => normalizeTrackerStage(s.key) === lgCanon);
+                    const fallbackStg = LAUNDRY_11_STAGES.find((s) => normalizeTrackerStage(s.key) === lgCanon);
+                    const stgLabel = dynStg?.label || fallbackStg?.label || lg.stage;
+                    const completedTime = lg.completedAt
+                      ? new Date(lg.completedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                      : null;
+
+                    return (
+                      <div key={lg.id} className="p-3 rounded-xl border border-slate-200 bg-white space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="font-bold text-slate-900 text-xs leading-snug min-w-0 flex-1">
+                            {stgLabel}
+                          </span>
+                          {(completedTime || lg.durationMinutes) && (
+                            <span className="shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                              {[
+                                completedTime,
+                                lg.durationMinutes ? `${lg.durationMinutes} mnt` : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' • ')}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 flex-wrap text-[11px]">
+                          <span className="font-semibold text-blue-950 flex items-center gap-1 min-w-0">
+                            <User className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="truncate">{lg.operatorName || 'Staf Kasir'}</span>
+                          </span>
+                          {lg.machineName && (
+                            <span className="inline-block px-1.5 py-0.5 rounded bg-blue-100 text-blue-900 text-[9.5px] font-mono font-bold shrink-0">
+                              Mesin: {lg.machineName}
+                            </span>
+                          )}
+                        </div>
+
+                        {lg.notes && (
+                          <p className="text-[11px] text-slate-600 italic leading-relaxed break-words bg-slate-50 px-2.5 py-1.5 rounded-lg">
+                            {lg.notes}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -726,7 +825,7 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-xl cursor-pointer"
+            className="w-full sm:w-auto px-5 py-2.5 sm:py-2 bg-white sm:bg-transparent border border-slate-200 sm:border-0 text-xs font-bold text-slate-700 hover:bg-slate-200 rounded-xl cursor-pointer transition-colors"
           >
             Tutup
           </button>
