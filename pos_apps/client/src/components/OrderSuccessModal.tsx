@@ -355,7 +355,7 @@ export const OrderSuccessModal: React.FC<OrderSuccessModalProps> = ({
       }}
       className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn receipt-print-wrapper overflow-hidden"
     >
-      <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col h-[88dvh] sm:h-[92dvh] max-h-[88dvh] sm:max-h-[92dvh] receipt-printable">
+      <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh] receipt-printable">
         {modalView === 'RECEIPT' && (
           <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
             {/* Action Hub Header */}
@@ -491,38 +491,38 @@ export const OrderSuccessModal: React.FC<OrderSuccessModalProps> = ({
                 <button
                   type="button"
                   onClick={handlePrint}
-                  className="py-2 px-1.5 rounded-xl border border-slate-200 hover:border-blue-300 bg-white hover:bg-blue-50/50 text-slate-800 text-[11px] font-bold transition-all flex flex-col items-center justify-center gap-0.5 shadow-xs cursor-pointer"
+                  className="min-w-0 py-2 px-1 rounded-xl border border-slate-200 hover:border-blue-300 bg-white hover:bg-blue-50/50 text-slate-800 text-[10px] sm:text-[11px] font-bold transition-all flex flex-col items-center justify-center gap-0.5 shadow-xs cursor-pointer"
                   title="Cetak via dialog browser"
                 >
-                  <Printer className="w-3.5 h-3.5 text-blue-900" />
-                  <span>Browser</span>
+                  <Printer className="w-3.5 h-3.5 text-blue-900 shrink-0" />
+                  <span className="truncate max-w-full">Browser</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleDownloadPdf}
-                  className="py-2 px-1.5 rounded-xl border border-slate-200 hover:border-blue-300 bg-white hover:bg-blue-50/50 text-slate-800 text-[11px] font-bold transition-all flex flex-col items-center justify-center gap-0.5 shadow-xs cursor-pointer"
+                  className="min-w-0 py-2 px-1 rounded-xl border border-slate-200 hover:border-blue-300 bg-white hover:bg-blue-50/50 text-slate-800 text-[10px] sm:text-[11px] font-bold transition-all flex flex-col items-center justify-center gap-0.5 shadow-xs cursor-pointer"
                 >
-                  <Download className="w-3.5 h-3.5 text-blue-900" />
-                  <span>PDF</span>
+                  <Download className="w-3.5 h-3.5 text-blue-900 shrink-0" />
+                  <span className="truncate max-w-full">PDF</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setModalView('WHATSAPP')}
-                  className="py-2 px-1.5 rounded-xl border border-emerald-200 hover:border-emerald-400 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-[11px] font-bold transition-all flex flex-col items-center justify-center gap-0.5 shadow-xs cursor-pointer"
+                  className="min-w-0 py-2 px-1 rounded-xl border border-emerald-200 hover:border-emerald-400 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-[10px] sm:text-[11px] font-bold transition-all flex flex-col items-center justify-center gap-0.5 shadow-xs cursor-pointer"
                 >
-                  <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>WhatsApp</span>
+                  <MessageCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span className="truncate max-w-full">WhatsApp</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setModalView('EMAIL')}
-                  className="py-2 px-1.5 rounded-xl border border-slate-200 hover:border-blue-300 bg-white hover:bg-blue-50/50 text-slate-800 text-[11px] font-bold transition-all flex flex-col items-center justify-center gap-0.5 shadow-xs cursor-pointer"
+                  className="min-w-0 py-2 px-1 rounded-xl border border-slate-200 hover:border-blue-300 bg-white hover:bg-blue-50/50 text-slate-800 text-[10px] sm:text-[11px] font-bold transition-all flex flex-col items-center justify-center gap-0.5 shadow-xs cursor-pointer"
                 >
-                  <Mail className="w-3.5 h-3.5 text-blue-900" />
-                  <span>Email</span>
+                  <Mail className="w-3.5 h-3.5 text-blue-900 shrink-0" />
+                  <span className="truncate max-w-full">Email</span>
                 </button>
               </div>
 
@@ -531,18 +531,18 @@ export const OrderSuccessModal: React.FC<OrderSuccessModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="py-2.5 px-3 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                  className="py-2.5 px-3 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-3.5 h-3.5 shrink-0" />
                   <span>Tutup</span>
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="flex-1 py-2.5 px-3 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 shadow-md shadow-blue-900/20 active:scale-[0.99] cursor-pointer"
+                  className="flex-1 min-w-0 py-2.5 px-3 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 shadow-md shadow-blue-900/20 active:scale-[0.99] cursor-pointer"
                 >
-                  <PlusCircle className="w-4 h-4" />
-                  <span>Transaksi Baru</span>
+                  <PlusCircle className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Transaksi Baru</span>
                 </button>
               </div>
             </div>

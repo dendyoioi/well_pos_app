@@ -2141,7 +2141,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
   );
 
   return (
-    <div className={`flex flex-col ${isHandheld ? 'h-[100dvh] md:h-[calc(100vh-6.5rem)]' : 'h-[calc(100vh-6.5rem)]'} overflow-hidden bg-slate-100 font-sans`}>
+    <div className={`flex flex-col ${isHandheld ? 'h-[100dvh] md:h-[calc(100dvh-8.25rem)]' : 'h-[calc(100dvh-8.25rem)]'} overflow-hidden bg-slate-100 font-sans`}>
       {isHandheld ? (
         <PosMobileView
           activeOutlet={activeOutlet}
@@ -2225,6 +2225,21 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           onSyncOfflineQueue={handleSyncOfflineQueue}
           onOpenOfflineQueue={() => setOfflineQueueModalOpen(true)}
           lastCatalogSyncAt={lastCatalogSyncAt}
+          activeOpenTab={activeOpenTab}
+          onClearOpenTab={() => {
+            setActivePulledOrder(null);
+            setActiveOpenTab(null);
+            setCart([]);
+            setCustomerName('');
+            setCustomerPhone('');
+            setTableNumber('');
+            setScanMessage(null);
+          }}
+          activePulledOrder={activePulledOrder}
+          onCancelPulledOrder={handleCancelPulledOrder}
+          onSplitBill={handleSplitBill}
+          onPrintKitchenTicket={handleOpenKitchenTicket}
+          onOpenAttendance={() => setStaffAttendanceModalOpen(true)}
         />
       ) : (
         <>
@@ -2259,18 +2274,18 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           {/* Banner Status Offline / Antrean Offline PWA (Desktop/Tablet) */}
           {(!isOnline || pendingOfflineCount > 0) && (
             <div
-              className={`px-4 py-2.5 border-b flex items-center justify-between flex-wrap sm:flex-nowrap gap-2 sm:gap-3 text-xs shrink-0 transition-colors min-w-0 ${!isOnline
+              className={`px-3 sm:px-4 py-2.5 border-b flex items-center justify-between flex-wrap lg:flex-nowrap gap-2 sm:gap-3 text-xs shrink-0 transition-colors min-w-0 ${!isOnline
                 ? 'bg-rose-50 border-rose-200 text-rose-950'
                 : 'bg-amber-50 border-amber-200 text-amber-950'
                 }`}
             >
-              <div className="flex items-center gap-2 min-w-0 flex-1">
+              <div className="flex items-start sm:items-center gap-2 min-w-0 flex-1">
                 {!isOnline ? (
-                  <WifiOff className="w-4 h-4 text-rose-600 shrink-0 animate-pulse" />
+                  <WifiOff className="w-4 h-4 text-rose-600 shrink-0 animate-pulse mt-0.5 sm:mt-0" />
                 ) : (
-                  <CloudUpload className="w-4 h-4 text-amber-600 shrink-0" />
+                  <CloudUpload className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
                 )}
-                <div className="truncate min-w-0">
+                <div className="min-w-0 break-words leading-snug">
                   <span className="font-extrabold">
                     {!isOnline ? 'Koneksi Terputus (Mode Kasir Offline Aktif)' : 'Penyelarasan Data Lokal PWA'}
                   </span>
@@ -2280,13 +2295,13 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
                       : `${pendingOfflineCount} transaksi offline tersimpan di perangkat ini.`}
                   </span>
                   {!isOnline && lastCatalogSyncAt && (
-                    <span className="ml-2 font-semibold text-rose-800">
+                    <span className="ml-2 font-semibold text-rose-800 whitespace-nowrap">
                       • Data katalog: {formatCacheTime(lastCatalogSyncAt)}
                     </span>
                   )}
                 </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center flex-wrap gap-2 shrink-0">
                 {pendingOfflineCount > 0 && (
                   <button
                     type="button"
@@ -2315,10 +2330,10 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
 
           {/* Banner Mode Pesanan Susulan */}
           {appendOrderData && (
-            <div className="bg-amber-50 border-b border-amber-200 px-4 py-2.5 flex items-center justify-between gap-2 text-amber-900 text-xs shrink-0">
-              <div className="flex items-center gap-2">
+            <div className="bg-amber-50 border-b border-amber-200 px-3 sm:px-4 py-2.5 flex items-center justify-between flex-wrap sm:flex-nowrap gap-2 text-amber-900 text-xs shrink-0 min-w-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
                 <UtensilsCrossed className="w-4 h-4 text-amber-700 shrink-0" />
-                <div>
+                <div className="min-w-0 break-words leading-snug">
                   <span className="font-extrabold">Mode Menu Tambahan / Susulan:</span> Menambahkan menu ke Faktur{' '}
                   <span className="font-mono font-black text-amber-950">#{appendOrderData.invoiceNumber}</span>
                   {appendOrderData.tableNumber && (
@@ -2332,7 +2347,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
                   onClearAppendOrder?.();
                   resetTransactionState();
                 }}
-                className="px-2.5 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
+                className="px-2.5 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-[11px] font-bold transition-colors cursor-pointer shrink-0"
               >
                 Batalkan Susulan
               </button>
@@ -2340,9 +2355,9 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           )}
 
           {/* 2. Main Workspace: Split Catalog Grid & Order Cart */}
-          <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
+          <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
             {/* Left Column: Category Pills, Search & Product Catalog */}
-            <div className="flex-1 flex flex-col p-3 sm:p-4 overflow-hidden gap-3">
+            <div className="flex-1 min-w-0 min-h-0 flex flex-col p-3 sm:p-4 overflow-hidden gap-3">
               <CategoryFilterPills
                 categories={categories}
                 selectedCategory={selectedCategory}

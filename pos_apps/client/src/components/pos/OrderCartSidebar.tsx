@@ -275,13 +275,13 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
       )}
       {/* Placeholder agar layout menu kiri tidak bergeser/tergencet saat mode Perlebar aktif */}
       {isExpandedView && (
-        <div className="hidden lg:block lg:w-[400px] xl:w-[430px] shrink-0" aria-hidden="true" />
+        <div className="hidden md:block md:w-[320px] lg:w-[380px] xl:w-[430px] shrink-0" aria-hidden="true" />
       )}
       <div
         className={`bg-white border-l border-slate-200/80 flex flex-col shrink-0 transition-all duration-200 ${
           isExpandedView
             ? 'fixed inset-y-0 right-0 z-40 w-full sm:w-[540px] lg:w-[620px] xl:w-[680px] shadow-2xl h-[100dvh]'
-            : 'w-full lg:w-[400px] xl:w-[430px] h-full shadow-xs relative'
+            : 'w-full md:w-[320px] lg:w-[380px] xl:w-[430px] h-full min-h-0 shadow-xs relative'
         }`}
       >
       {/* Header Keranjang */}
@@ -292,7 +292,7 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
             Pesanan Kasir ({totalItemsCount})
           </h3>
           {orderChannel === 'TAKEAWAY' && (
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 border border-orange-200 shrink-0">
+            <span className="hidden lg:inline-flex text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 border border-orange-200 shrink-0">
               Bawa Pulang
             </span>
           )}
@@ -1174,10 +1174,10 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
       <div className="px-3.5 py-2.5 bg-slate-50 border-t border-slate-200 shrink-0 space-y-2">
         {/* Diskon, Voucher & Kemasan Trigger Bar */}
         <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <div className="flex-1 flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1 text-xs">
-              <PercentCircle className="w-3.5 h-3.5 text-slate-400" />
-              <span className="text-[11px] text-slate-500 font-medium">Diskon:</span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex-1 min-w-0 flex items-center gap-1 bg-white border border-slate-200 rounded-xl px-2 py-1 text-xs">
+              <PercentCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="text-[11px] text-slate-500 font-medium shrink-0">Diskon:</span>
               <input
                 type="number"
                 min="0"
@@ -1185,24 +1185,24 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
                 value={globalDiscount || ''}
                 onChange={(e) => onChangeGlobalDiscount(Number(e.target.value) || 0)}
                 placeholder="0"
-                className="w-10 text-right font-black text-slate-900 outline-none text-xs"
+                className="w-8 min-w-0 text-right font-black text-slate-900 outline-none text-xs"
               />
-              <span className="text-xs font-bold text-slate-500">%</span>
+              <span className="text-xs font-bold text-slate-500 shrink-0">%</span>
             </div>
 
             {onOpenPromotionModal && (
               <button
                 type="button"
                 onClick={onOpenPromotionModal}
-                className={`px-2.5 py-1.5 border rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                className={`px-2 py-1.5 border rounded-xl text-xs font-bold flex items-center gap-1 transition-colors shrink-0 ${
                   appliedPromotion
                     ? 'bg-blue-50 border-blue-300 text-blue-900 shadow-2xs'
                     : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-700'
                 }`}
                 title="Pilih Voucher Promosi & Kupon"
               >
-                <Ticket className="w-3.5 h-3.5 text-blue-900" />
-                <span className="text-[11px]">{appliedPromotion ? appliedPromotion.code : 'Voucher'}</span>
+                <Ticket className="w-3.5 h-3.5 text-blue-900 shrink-0" />
+                <span className="text-[11px] truncate max-w-[64px]">{appliedPromotion ? appliedPromotion.code : 'Voucher'}</span>
               </button>
             )}
 
@@ -1210,13 +1210,13 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
               <button
                 type="button"
                 onClick={onOpenOnDemandPicker}
-                className="px-2.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1 transition-colors"
+                className="px-2 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1 transition-colors shrink-0"
                 title="Pilih Kantong Plastik / Kemasan Tambahan"
               >
-                <Package className="w-3.5 h-3.5 text-blue-900" />
+                <Package className="w-3.5 h-3.5 text-blue-900 shrink-0" />
                 <span className="text-[11px]">Kemasan</span>
                 {onDemandFeesTotal > 0 && (
-                  <span className="w-2 h-2 rounded-full bg-blue-900" />
+                  <span className="w-2 h-2 rounded-full bg-blue-900 shrink-0" />
                 )}
               </button>
             )}

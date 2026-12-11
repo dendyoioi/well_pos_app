@@ -216,7 +216,7 @@ export const ProductCatalogGrid: React.FC<ProductCatalogGridProps> = ({
   // Grid View (Default) - Proportional Grid Layout
   return (
     <div className="flex-1 overflow-y-auto pr-1">
-      <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5 sm:gap-3.5">
+      <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5 sm:gap-3.5">
         {products.map((product) => {
           const price = product.price || product.basePrice || 0;
           const itemPromo = activeItemDiscounts?.find((d) => d.productId === product.id && !d.variantId);

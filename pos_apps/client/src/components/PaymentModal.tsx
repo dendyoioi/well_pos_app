@@ -178,7 +178,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           </button>
         </div>
 
-        <div className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1 overscroll-contain">
+        <div className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1 min-h-0 overscroll-contain">
           {/* Total Tagihan Banner */}
           <div className="p-4 rounded-2xl bg-blue-50/80 border border-blue-200/80 text-center">
             <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
@@ -233,18 +233,18 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           </div>
 
           {/* Tab Metode Pembayaran (Tunai, QRIS, Split, Kasbon) */}
-          <div className={`grid ${isCreditAllowed ? 'grid-cols-4' : 'grid-cols-3'} p-1 bg-slate-100 border border-slate-200 rounded-2xl gap-1`}>
+          <div className={`grid ${isCreditAllowed ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'} p-1 bg-slate-100 border border-slate-200 rounded-2xl gap-1`}>
             <button
               type="button"
               onClick={() => setMethod('CASH')}
-              className={`py-2 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 ${
+              className={`min-w-0 py-2 px-2 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 ${
                 method === 'CASH'
                   ? 'bg-blue-900 text-white shadow-sm'
                   : 'text-slate-600 hover:text-blue-950'
               }`}
             >
-              <Banknote className="w-4 h-4" />
-              <span>Tunai</span>
+              <Banknote className="w-4 h-4 shrink-0" />
+              <span className="truncate">Tunai</span>
             </button>
             <button
               type="button"
@@ -252,14 +252,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 setMethod('QRIS');
                 setAmountPaid(grandTotal);
               }}
-              className={`py-2 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 ${
+              className={`min-w-0 py-2 px-2 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 ${
                 method === 'QRIS'
                   ? 'bg-blue-900 text-white shadow-sm'
                   : 'text-slate-600 hover:text-blue-950'
               }`}
             >
-              <QrCode className="w-4 h-4" />
-              <span>QRIS</span>
+              <QrCode className="w-4 h-4 shrink-0" />
+              <span className="truncate">QRIS</span>
             </button>
             <button
               type="button"
@@ -269,7 +269,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 setSplitCashPortion(half);
                 setSplitCashTendered(half);
               }}
-              className={`py-2 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 ${
+              className={`min-w-0 py-2 px-2 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 ${
                 method === 'SPLIT'
                   ? 'bg-blue-900 text-white shadow-sm'
                   : isFree
@@ -277,11 +277,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   : 'text-slate-600 hover:text-blue-950'
               }`}
             >
-              <Split className="w-4 h-4" />
-              <span>Split</span>
+              <Split className="w-4 h-4 shrink-0" />
+              <span className="truncate">Split</span>
               {isFree && (
-                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-200/80 text-amber-900 text-[10px] font-black">
-                  <Lock className="w-2.5 h-2.5" />
+                <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-full bg-amber-200/80 text-amber-900 text-[9px] font-black shrink-0">
+                  <Lock className="w-2.5 h-2.5 shrink-0" />
                   <span>PRO</span>
                 </span>
               )}
@@ -294,14 +294,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   setMethod('DEBT');
                   setAmountPaid(grandTotal);
                 }}
-                className={`py-2 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 ${
+                className={`min-w-0 py-2 px-2 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 ${
                   method === 'DEBT'
                     ? 'bg-amber-600 text-white shadow-sm'
                     : 'text-slate-600 hover:text-amber-800'
                 }`}
               >
-                <Calendar className="w-4 h-4" />
-                <span>Kasbon</span>
+                <Calendar className="w-4 h-4 shrink-0" />
+                <span className="truncate">Kasbon</span>
               </button>
             )}
           </div>
@@ -314,13 +314,13 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 <label className="block text-xs font-bold text-slate-600 mb-2">
                   Uang Cepat / Pecahan:
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
                   {cashSuggestions.map((item, idx) => (
                     <button
                       key={idx}
                       type="button"
                       onClick={() => setAmountPaid(item.value)}
-                      className={`h-10 py-2 px-2 rounded-xl text-xs font-mono font-bold border transition-all active:scale-95 cursor-pointer ${
+                      className={`min-w-0 h-10 py-2 px-1.5 sm:px-2 rounded-xl text-[11px] sm:text-xs font-mono font-bold border transition-all active:scale-95 cursor-pointer truncate ${
                         amountPaid === item.value
                           ? 'bg-blue-900 text-white border-blue-900 shadow-sm'
                           : 'bg-slate-50 hover:bg-blue-50/80 text-slate-800 border-slate-200'
@@ -729,9 +729,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="h-12 px-4 sm:px-5 rounded-xl border border-slate-300 text-slate-700 text-xs sm:text-sm font-bold hover:bg-slate-100 transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+            className="h-12 px-3.5 sm:px-5 rounded-xl border border-slate-300 text-slate-700 text-xs sm:text-sm font-bold hover:bg-slate-100 transition-colors flex items-center justify-center shrink-0 cursor-pointer whitespace-nowrap"
           >
-            Batal (Esc)
+            <span>Batal<span className="hidden sm:inline"> (Esc)</span></span>
           </button>
 
           <button
@@ -745,25 +745,25 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               (method === 'DEBT' && !selectedCustomer)
             }
             onClick={handlePay}
-            className={`h-12 flex-1 px-4 sm:px-5 rounded-xl active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none text-white text-xs sm:text-sm font-extrabold shadow-md transition-all flex items-center justify-center gap-2 tracking-wide cursor-pointer ${
+            className={`h-12 flex-1 min-w-0 px-3 sm:px-5 rounded-xl active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none text-white text-xs sm:text-sm font-extrabold shadow-md transition-all flex items-center justify-center gap-1.5 sm:gap-2 tracking-wide cursor-pointer ${
               method === 'DEBT'
                 ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-600/20'
                 : 'bg-blue-900 hover:bg-blue-800 shadow-blue-900/20'
             }`}
           >
             {loading ? (
-              'Memproses Transaksi...'
+              <span className="truncate">Memproses Transaksi...</span>
             ) : method === 'SPLIT' && isFree ? (
-              <span>Pilih Tunai / QRIS untuk Lanjut</span>
+              <span className="truncate">Pilih Tunai / QRIS</span>
             ) : method === 'DEBT' ? (
               <>
-                <span>Catat Kasbon Pelanggan</span>
-                <ArrowRight className="w-4 h-4" />
+                <span className="truncate">Catat Kasbon Pelanggan</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
               </>
             ) : (
               <>
-                <span>Selesaikan & Cetak (Enter)</span>
-                <ArrowRight className="w-4 h-4" />
+                <span className="truncate">Selesaikan &amp; Cetak<span className="hidden sm:inline"> (Enter)</span></span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
               </>
             )}
           </button>

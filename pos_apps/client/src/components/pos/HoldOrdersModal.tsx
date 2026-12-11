@@ -26,7 +26,7 @@ export const HoldOrdersModal: React.FC<HoldOrdersModalProps> = ({
       subtitle="Pilih pesanan pelanggan yang tertunda untuk melanjutkan proses pembayaran kasir."
       size="xl"
     >
-      <div className="space-y-3.5 max-h-[60vh] overflow-y-auto pr-1">
+      <div className="space-y-3.5 max-h-[65dvh] sm:max-h-[60vh] overflow-y-auto overscroll-contain pr-1">
         {heldOrders.length === 0 ? (
           <div className="text-center py-10 text-slate-400">
             <Bookmark className="w-10 h-10 mx-auto mb-2 text-slate-300" />
@@ -79,7 +79,7 @@ export const HoldOrdersModal: React.FC<HoldOrdersModalProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end border-t sm:border-t-0 pt-2 sm:pt-0">
+                <div className="flex items-center flex-wrap gap-2 shrink-0 w-full sm:w-auto justify-end border-t sm:border-t-0 pt-2 sm:pt-0">
                   <button
                     type="button"
                     onClick={() => onDeleteHeldOrder(order.id)}
