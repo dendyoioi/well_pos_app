@@ -240,7 +240,7 @@ export const CashExpenseModal: React.FC<CashExpenseModalProps> = ({
                     key={cat}
                     type="button"
                     onClick={() => setCategory(cat)}
-                    className={`h-10 px-3 text-xs font-bold rounded-xl border flex items-center transition-all cursor-pointer ${
+                    className={`min-h-[40px] py-2 px-3 text-left leading-snug text-xs font-bold rounded-xl border flex items-center transition-all cursor-pointer ${
                       category === cat
                         ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
                         : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -302,14 +302,14 @@ export const CashExpenseModal: React.FC<CashExpenseModalProps> = ({
 
           {/* Riwayat Mutasi Kas Pada Shift Ini */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-              <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-slate-500" />
+            <div className="flex items-center justify-between flex-wrap gap-2 border-b border-slate-200 pb-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Clock className="w-4 h-4 text-slate-500 shrink-0" />
                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider">
                   Riwayat Pengeluaran Shift Ini
                 </h3>
               </div>
-              <div className="flex items-center gap-3 text-xs">
+              <div className="flex items-center flex-wrap gap-3 text-xs">
                 <span className="text-slate-500">
                   Total Keluar:{' '}
                   <strong className="text-rose-600 font-extrabold font-mono">
@@ -339,7 +339,7 @@ export const CashExpenseModal: React.FC<CashExpenseModalProps> = ({
               <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 overflow-hidden bg-white shadow-xs">
                 {movements.map((m) => (
                   <div key={m.id} className="p-3.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50/80 transition-colors">
-                    <div className="flex items-start gap-3">
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
                       <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
                         m.type === 'CASH_OUT' ? 'bg-rose-50 text-rose-600 border border-rose-100' : 'bg-emerald-50 text-emerald-600 border border-emerald-100'
                       }`}>
@@ -349,14 +349,14 @@ export const CashExpenseModal: React.FC<CashExpenseModalProps> = ({
                           <ArrowUpCircle className="w-4 h-4" />
                         )}
                       </div>
-                      <div>
-                        <div className="font-bold text-slate-900 flex items-center gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 flex items-center gap-2 flex-wrap">
                           <span>{m.category}</span>
                           <span className="text-[10px] font-normal text-slate-400">
                             {new Date(m.createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
                           </span>
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
+                        <div className="text-[11px] text-slate-500 mt-0.5 break-words">
                           {m.notes}
                         </div>
                         {m.user && (
@@ -366,8 +366,8 @@ export const CashExpenseModal: React.FC<CashExpenseModalProps> = ({
                         )}
                       </div>
                     </div>
-                    <div className="text-right shrink-0">
-                      <div className={`font-mono font-extrabold text-xs sm:text-sm ${
+                    <div className="text-right shrink-0 whitespace-nowrap">
+                      <div className={`font-mono font-extrabold text-xs sm:text-sm whitespace-nowrap ${
                         m.type === 'CASH_OUT' ? 'text-rose-600' : 'text-emerald-600'
                       }`}>
                         {m.type === 'CASH_OUT' ? '-' : '+'} Rp {Number(m.amount).toLocaleString('id-ID')}

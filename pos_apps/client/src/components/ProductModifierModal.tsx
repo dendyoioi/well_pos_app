@@ -185,15 +185,15 @@ export const ProductModifierModal: React.FC<ProductModifierModalProps> = ({
                         key={opt.id}
                         type="button"
                         onClick={() => handleSelectOption(group, opt.id)}
-                        className={`p-3 rounded-xl border text-left flex items-center justify-between transition-all active:scale-[0.98] ${
+                        className={`p-3 rounded-xl border text-left flex items-center justify-between gap-2.5 transition-all active:scale-[0.98] ${
                           isPicked
                             ? 'bg-blue-900/5 border-blue-900 text-blue-950 font-bold ring-1 ring-blue-900/30'
                             : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
                         }`}
                       >
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           <div
-                            className={`w-4 h-4 rounded-${
+                            className={`w-4 h-4 shrink-0 rounded-${
                               group.type === 'SINGLE' ? 'full' : 'md'
                             } border flex items-center justify-center transition-colors ${
                               isPicked
@@ -203,10 +203,10 @@ export const ProductModifierModal: React.FC<ProductModifierModalProps> = ({
                           >
                             {isPicked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                           </div>
-                          <span className="text-xs">{opt.name}</span>
+                          <span className="text-xs leading-snug break-words">{opt.name}</span>
                         </div>
                         {opt.priceDelta > 0 && (
-                          <span className="text-[11px] font-bold font-mono text-emerald-600">
+                          <span className="text-[11px] font-bold font-mono text-emerald-600 whitespace-nowrap shrink-0">
                             +Rp {opt.priceDelta.toLocaleString('id-ID')}
                           </span>
                         )}
@@ -234,28 +234,28 @@ export const ProductModifierModal: React.FC<ProductModifierModalProps> = ({
         </div>
 
         {/* Footer Modal: Ringkasan Harga & Tombol Tambah */}
-        <div className="p-3.5 sm:p-4 border-t border-slate-200 bg-white flex items-center justify-between gap-3 sm:gap-4 shrink-0 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
-          <div>
-            <div className="text-[11px] text-slate-500 font-medium">Total Harga Unit</div>
-            <div className="text-base sm:text-lg font-black font-mono text-blue-950">
+        <div className="p-3.5 sm:p-4 border-t border-slate-200 bg-white flex items-center justify-between gap-2.5 sm:gap-4 shrink-0 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
+          <div className="min-w-0">
+            <div className="text-[11px] text-slate-500 font-medium truncate">Total Harga Unit</div>
+            <div className="text-base sm:text-lg font-black font-mono text-blue-950 whitespace-nowrap">
               Rp {finalPrice.toLocaleString('id-ID')}
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="h-11 px-4 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors flex items-center justify-center cursor-pointer"
+              className="h-11 px-3 sm:px-4 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors flex items-center justify-center cursor-pointer shrink-0 whitespace-nowrap"
             >
               Batal
             </button>
             <button
               type="button"
               onClick={handleConfirm}
-              className="h-11 px-5 rounded-xl bg-blue-900 hover:bg-blue-800 active:scale-95 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-900/20 transition-all flex items-center gap-1.5 cursor-pointer"
+              className="h-11 px-3.5 sm:px-5 rounded-xl bg-blue-900 hover:bg-blue-800 active:scale-95 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-900/20 transition-all flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
             >
-              <ShoppingCart className="w-4 h-4" />
+              <ShoppingCart className="w-4 h-4 shrink-0" />
               <span>Masuk Keranjang</span>
             </button>
           </div>

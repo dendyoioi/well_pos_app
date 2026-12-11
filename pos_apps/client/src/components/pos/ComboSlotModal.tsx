@@ -246,11 +246,11 @@ export const ComboSlotModal: React.FC<ComboSlotModalProps> = ({
 
                         <div className="shrink-0 text-right ml-2 font-mono">
                           {extraPrice > 0 ? (
-                            <span className="text-[11px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                            <span className="text-[11px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 whitespace-nowrap inline-block">
                               +Rp {extraPrice.toLocaleString('id-ID')}
                             </span>
                           ) : (
-                            <span className="text-[10px] text-slate-400 font-semibold">Gratis</span>
+                            <span className="text-[10px] text-slate-400 font-semibold whitespace-nowrap">Gratis</span>
                           )}
                         </div>
                       </button>
@@ -277,37 +277,37 @@ export const ComboSlotModal: React.FC<ComboSlotModalProps> = ({
         </div>
 
         {/* Sticky Action Footer (Safe-Area Inset) */}
-        <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-3">
+        <div className="p-3.5 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-2.5 sm:gap-3">
           <div className="min-w-0">
-            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block truncate">
               Total Harga Paket
             </span>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-lg font-black text-blue-950 font-mono">
+            <div className="flex items-baseline gap-1.5 flex-wrap">
+              <span className="text-base sm:text-lg font-black text-blue-950 font-mono whitespace-nowrap">
                 Rp {finalPrice.toLocaleString('id-ID')}
               </span>
               {totalDelta > 0 && (
-                <span className="text-[11px] font-bold text-amber-700 font-mono">
+                <span className="text-[11px] font-bold text-amber-700 font-mono whitespace-nowrap">
                   (+Rp {totalDelta.toLocaleString('id-ID')})
                 </span>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+              className="px-3 sm:px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
             >
               Batal
             </button>
             <button
               type="button"
               onClick={handleConfirm}
-              className="px-5 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-950 text-white text-xs font-black shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+              className="px-3.5 sm:px-5 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-950 text-white text-xs font-black shadow-md hover:shadow-lg transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer active:scale-95 shrink-0 whitespace-nowrap"
             >
-              <ShoppingCart className="w-4 h-4" />
+              <ShoppingCart className="w-4 h-4 shrink-0" />
               <span>Tambah ke Keranjang</span>
             </button>
           </div>

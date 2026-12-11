@@ -111,8 +111,8 @@ export const VoucherSelectionModal: React.FC<VoucherSelectionModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4 animate-in fade-in duration-150">
+      <div className="w-full max-w-lg bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh]">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -177,14 +177,14 @@ export const VoucherSelectionModal: React.FC<VoucherSelectionModalProps> = ({
 
         {/* Voucher Sedang Aktif */}
         {appliedPromotion && (
-          <div className="p-3 bg-blue-50/70 border-b border-blue-200 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-blue-900" />
-              <div>
-                <p className="text-xs font-black text-blue-950">
+          <div className="p-3 bg-blue-50/70 border-b border-blue-200 flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <Sparkles className="w-4 h-4 text-blue-900 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-black text-blue-950 truncate">
                   {appliedPromotion.code} — {appliedPromotion.name}
                 </p>
-                <p className="text-[10px] text-blue-700">
+                <p className="text-[10px] text-blue-700 truncate">
                   {appliedPromotion.discountType === 'PERCENTAGE'
                     ? `Diskon ${appliedPromotion.discountValue}%`
                     : `Potongan Langsung Rp ${Number(appliedPromotion.discountValue).toLocaleString('id-ID')}`}
@@ -194,7 +194,7 @@ export const VoucherSelectionModal: React.FC<VoucherSelectionModalProps> = ({
             <button
               type="button"
               onClick={onRemovePromotion}
-              className="px-2.5 py-1 text-[11px] font-bold text-rose-600 hover:text-rose-800 bg-white border border-rose-200 hover:bg-rose-50 rounded-lg transition-colors"
+              className="px-2.5 py-1 text-[11px] font-bold text-rose-600 hover:text-rose-800 bg-white border border-rose-200 hover:bg-rose-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
               Lepas Kupon
             </button>
@@ -296,12 +296,12 @@ export const VoucherSelectionModal: React.FC<VoucherSelectionModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs">
-          <span className="text-[11px] text-slate-400">Promo dipotong otomatis dari subtotal pesanan</span>
+        <div className="p-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2.5 text-xs shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <span className="text-[11px] text-slate-400 min-w-0">Promo dipotong otomatis dari subtotal pesanan</span>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold rounded-xl transition-colors shadow-2xs"
+            className="px-4 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold rounded-xl transition-colors shadow-2xs whitespace-nowrap shrink-0"
           >
             Selesai
           </button>

@@ -110,7 +110,7 @@ export const StartShiftModal: React.FC<StartShiftModalProps> = ({
                     key={amt}
                     type="button"
                     onClick={() => setStartingCash(amt)}
-                    className={`h-10 px-2.5 py-1.5 rounded-xl text-xs font-mono font-bold border transition-all active:scale-95 cursor-pointer ${
+                    className={`h-10 px-2.5 py-1.5 rounded-xl text-xs font-mono font-bold border transition-all active:scale-95 cursor-pointer whitespace-nowrap ${
                       startingCash === amt
                         ? 'bg-blue-900 text-white border-blue-900 shadow-sm'
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 hover:border-slate-300'
@@ -142,16 +142,16 @@ export const StartShiftModal: React.FC<StartShiftModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="h-10 px-4 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+              className="h-10 px-4 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               Batal
             </button>
             <button
               type="submit"
               disabled={loading}
-              className="h-10 px-5 bg-blue-900 hover:bg-blue-950 text-white rounded-xl text-xs font-black shadow-md shadow-blue-900/20 transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer active:scale-95"
+              className="h-10 px-5 bg-blue-900 hover:bg-blue-950 text-white rounded-xl text-xs font-black shadow-md shadow-blue-900/20 transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
             >
-              <Check className="w-4 h-4 stroke-[2.5]" />
+              <Check className="w-4 h-4 stroke-[2.5] shrink-0" />
               <span>{loading ? 'Membuka...' : 'Mulai Sesi Shift'}</span>
             </button>
           </div>

@@ -565,16 +565,16 @@ export const StaffAttendanceModal: React.FC<StaffAttendanceModalProps> = ({
                     return (
                       <div
                         key={att.id}
-                        className="p-3.5 bg-white border border-slate-200 rounded-2xl flex items-center justify-between text-xs hover:border-slate-300 transition-colors"
+                        className="p-3.5 bg-white border border-slate-200 rounded-2xl flex items-center justify-between gap-2 text-xs hover:border-slate-300 transition-colors"
                       >
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-black text-slate-900">{att.user?.name || 'Staf'}</span>
-                            <span className="text-[10px] uppercase font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-600">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-black text-slate-900 truncate">{att.user?.name || 'Staf'}</span>
+                            <span className="text-[10px] uppercase font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 shrink-0">
                               {att.user?.role}
                             </span>
                             <span
-                              className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
+                              className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full shrink-0 ${
                                 att.status === 'LATE'
                                   ? 'bg-amber-100 text-amber-800'
                                   : att.status === 'EARLY_LEAVE'
@@ -594,13 +594,13 @@ export const StaffAttendanceModal: React.FC<StaffAttendanceModalProps> = ({
                             <span className="font-bold text-slate-800">{outTime}</span>
                           </div>
                           {att.notes && (
-                            <div className="text-[11px] text-slate-600 italic mt-1 bg-slate-50 px-2 py-0.5 rounded border border-slate-100 inline-block">
+                            <div className="text-[11px] text-slate-600 italic mt-1 bg-slate-50 px-2 py-0.5 rounded border border-slate-100 inline-block break-words max-w-full">
                               "{att.notes}"
                             </div>
                           )}
                         </div>
 
-                        <div className="text-right">
+                        <div className="text-right shrink-0 whitespace-nowrap">
                           <span className="text-[10px] text-slate-400 block font-medium">Durasi Kerja</span>
                           <span className="font-bold text-slate-800 text-xs font-mono">
                             {att.durationMinutes ? `${durationHrs}j ${durationMins}m` : 'Aktif'}
@@ -616,25 +616,25 @@ export const StaffAttendanceModal: React.FC<StaffAttendanceModalProps> = ({
         </div>
 
         {/* Sticky Action Footer (Pola Kanonikal PWA & iPhone Safe-Area) */}
-        <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-3">
+        <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-2.5">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2.5 text-xs font-bold text-slate-600 hover:text-slate-800 hover:bg-slate-200/60 rounded-xl transition-colors"
+            className="px-4 py-2.5 text-xs font-bold text-slate-600 hover:text-slate-800 hover:bg-slate-200/60 rounded-xl transition-colors whitespace-nowrap shrink-0"
           >
             Tutup
           </button>
 
           {activeTab === 'ACTION' && selectedStaff && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               {isClockedIn ? (
                 <button
                   type="button"
                   disabled={submitting}
                   onClick={handleClockOut}
-                  className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white text-xs font-black rounded-xl shadow-sm transition-all flex items-center gap-2 disabled:opacity-50"
+                  className="px-4 sm:px-5 py-2.5 bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white text-xs font-black rounded-xl shadow-sm transition-all flex items-center gap-2 disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
-                  <LogOut className="w-4 h-4" />
+                  <LogOut className="w-4 h-4 shrink-0" />
                   <span>{submitting ? 'Memproses...' : 'Absen Pulang (Selesai Bekerja)'}</span>
                 </button>
               ) : (
@@ -642,9 +642,9 @@ export const StaffAttendanceModal: React.FC<StaffAttendanceModalProps> = ({
                   type="button"
                   disabled={submitting}
                   onClick={handleClockIn}
-                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs font-black rounded-xl shadow-sm transition-all flex items-center gap-2 disabled:opacity-50"
+                  className="px-4 sm:px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs font-black rounded-xl shadow-sm transition-all flex items-center gap-2 disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
-                  <LogIn className="w-4 h-4" />
+                  <LogIn className="w-4 h-4 shrink-0" />
                   <span>{submitting ? 'Memproses...' : 'Catat Absen Masuk'}</span>
                 </button>
               )}

@@ -396,16 +396,16 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
             )}
 
             {/* Sticky Actions Footer Step 2 */}
-            <div className="p-4 sm:px-6 bg-white border-t border-slate-200 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 no-print shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] w-full">
-              <div className="flex items-center gap-2 flex-1 sm:flex-initial">
+            <div className="p-4 sm:px-5 bg-white border-t border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 no-print shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] w-full">
+              <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0">
                 <button
                   type="button"
                   onClick={handleBrowserPrint}
                   disabled={!zReportData}
-                  className="px-3 py-2.5 border border-slate-200 hover:border-blue-300 bg-white hover:bg-blue-50/50 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="h-10 px-3 border border-slate-200 hover:border-blue-300 bg-white hover:bg-blue-50/50 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
                   title="Cetak via dialog browser standar"
                 >
-                  <Printer className="w-3.5 h-3.5 text-slate-500" />
+                  <Printer className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                   <span>Browser</span>
                 </button>
 
@@ -413,7 +413,7 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
                   type="button"
                   onClick={handleDirectPrint}
                   disabled={!zReportData || printerHub.isPrinting}
-                  className={`px-4 sm:px-5 py-2.5 rounded-xl text-xs font-black shadow-md transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer active:scale-[0.99] ${
+                  className={`h-10 flex-1 sm:flex-initial min-w-0 px-3.5 sm:px-4 rounded-xl text-xs font-black shadow-md transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer active:scale-[0.99] ${
                     printerHub.isConnected
                       ? 'bg-blue-900 hover:bg-blue-950 text-white shadow-blue-900/20'
                       : 'bg-slate-900 hover:bg-slate-800 text-white shadow-slate-900/20'
@@ -421,26 +421,25 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
                 >
                   {printerHub.isPrinting ? (
                     <>
-                      <Loader2 className="w-4 h-4 animate-spin text-blue-200" />
-                      <span>Mencetak Z-Report...</span>
+                      <Loader2 className="w-4 h-4 animate-spin text-blue-200 shrink-0" />
+                      <span className="truncate">Mencetak Z-Report...</span>
                     </>
                   ) : printerHub.isConnected ? (
                     <>
-                      <Zap className="w-4 h-4 text-amber-400" />
-                      <span>
-                        ⚡ Cetak Langsung {printerHub.connectionType === 'usb' ? 'USB' : 'Bluetooth'} (
-                        {printerHub.deviceName || paperWidth})
+                      <Zap className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span className="truncate">
+                        Cetak {printerHub.connectionType === 'usb' ? 'USB' : 'BT'} ({printerHub.deviceName || paperWidth})
                       </span>
                     </>
                   ) : printerHub.deviceName ? (
                     <>
-                      <Zap className="w-4 h-4 text-amber-400" />
-                      <span>⚡ Sambungkan &amp; Cetak ({printerHub.deviceName})</span>
+                      <Zap className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span className="truncate">Sambungkan &amp; Cetak</span>
                     </>
                   ) : (
                     <>
-                      <Printer className="w-4 h-4 text-blue-300" />
-                      <span>⚡ Hubungkan &amp; Cetak ({paperWidth})</span>
+                      <Printer className="w-4 h-4 text-blue-300 shrink-0" />
+                      <span className="truncate">Hubungkan &amp; Cetak ({paperWidth})</span>
                     </>
                   )}
                 </button>
@@ -449,12 +448,12 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
               <button
                 type="button"
                 onClick={handleFinish}
-                className="h-10 px-5 bg-blue-900 hover:bg-blue-950 text-white rounded-xl text-xs font-black shadow-md shadow-blue-900/20 transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                className="h-10 w-full sm:w-auto px-4 bg-blue-900 hover:bg-blue-950 text-white rounded-xl text-xs font-black shadow-md shadow-blue-900/20 transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
                 title="Selesaikan penutupan shift dan kunci terminal untuk pergantian kasir berikutnya"
               >
-                <Lock className="w-3.5 h-3.5 text-blue-200" />
+                <Lock className="w-3.5 h-3.5 text-blue-200 shrink-0" />
                 <span>Selesai &amp; Kunci Kasir</span>
-                <ArrowRight className="w-4 h-4" />
+                <ArrowRight className="w-4 h-4 shrink-0" />
               </button>
             </div>
           </div>

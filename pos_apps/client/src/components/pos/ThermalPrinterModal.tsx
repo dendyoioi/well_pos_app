@@ -726,14 +726,14 @@ export const ThermalPrinterModal: React.FC<ThermalPrinterModalProps> = ({
         </div>
 
         {/* Modal Sticky Footer */}
-        <div className="p-3 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-between">
-          <div className="text-[11px] font-medium text-slate-500">
+        <div className="p-3 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-3">
+          <div className="text-[11px] font-medium text-slate-500 min-w-0 truncate">
             Struk: <span className="font-bold text-slate-800">{hub.isConnected ? hub.deviceName : 'System Print'}</span> | Label: <span className="font-bold text-slate-800">{hub.isLabelConnected ? hub.labelPrinter.deviceName : 'Non-aktif'}</span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="py-2.5 px-6 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-xs font-extrabold transition-colors cursor-pointer shadow-xs active:scale-[0.99]"
+            className="py-2.5 px-6 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-xs font-extrabold transition-colors cursor-pointer shadow-xs active:scale-[0.99] shrink-0 whitespace-nowrap"
           >
             Selesai
           </button>
