@@ -46,7 +46,7 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
   onShiftClosed,
   currentShift,
 }) => {
-  const [actualCash, setActualCash] = useState<number>(0);
+  const [actualCash, setActualCash] = useState<number | null>(null);
   const [notes, setNotes] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -113,7 +113,7 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
       ? effectiveShift.stats.expectedCash
       : startingCash + cashSales + totalCashIn + totalDebtCashIn - totalCashOut;
 
-  const difference = actualCash - expectedCash;
+  const difference = actualCash !== null ? actualCash - expectedCash : 0;
   const shiftOrders = effectiveShift?.orders || [];
   const shiftDebtPayments = effectiveShift?.debtPayments || [];
 
@@ -129,19 +129,23 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setActualCash(expectedCash);
+      setActualCash(null);
       setNotes('');
       setErrorMsg(null);
       setZReportData(null);
       setShowDenomCalculator(false);
       setDenominations({ ...INITIAL_DENOMINATIONS });
     }
-  }, [isOpen, expectedCash]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const handleSubmitClose = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (actualCash === null) {
+      setErrorMsg('Wajib memasukkan nominal hitungan fisik uang tunai di laci sebelum menutup shift.');
+      return;
+    }
     if (actualCash < 0) {
       setErrorMsg('Nominal uang fisik tidak boleh negatif');
       return;
@@ -319,6 +323,7 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
                   loading ||
                   !isOnline ||
                   pendingOfflineCount > 0 ||
+                  actualCash === null ||
                   (!isLaundry && unpaidOrdersInShift.length > 0)
                 }
                 className="h-10 px-4 sm:px-5 bg-blue-900 hover:bg-blue-950 text-white rounded-xl text-xs font-black shadow-md shadow-blue-900/20 transition-all flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
@@ -327,6 +332,8 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
                     ? 'Tutup shift membutuhkan koneksi internet aktif'
                     : pendingOfflineCount > 0
                     ? `Sinkronkan ${pendingOfflineCount} transaksi offline terlebih dahulu`
+                    : actualCash === null
+                    ? 'Masukkan nominal hitungan fisik uang tunai di laci terlebih dahulu'
                     : !isLaundry && unpaidOrdersInShift.length > 0
                     ? 'Selesaikan tagihan belum bayar terlebih dahulu'
                     : 'Kunci & Tutup Shift'

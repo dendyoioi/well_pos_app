@@ -16,8 +16,8 @@ interface ShiftReconciliationSummaryProps {
   totalCashIn: number;
   totalCashOut: number;
   expectedCash: number;
-  actualCash: number;
-  setActualCash: (val: number) => void;
+  actualCash: number | null;
+  setActualCash: (val: number | null) => void;
   difference: number;
   shiftOrders: any[];
   shiftDebtPayments: any[];
@@ -197,45 +197,60 @@ export const ShiftReconciliationSummary: React.FC<ShiftReconciliationSummaryProp
       <div>
         <CurrencyInput
           label="Hitungan Fisik Uang Tunai di Laci (Actual Cash)"
-          value={actualCash}
+          required
+          value={actualCash === null ? '' : actualCash}
           onChange={(val) => setActualCash(val)}
-          inputClassName="py-3 text-lg font-mono font-black text-right tracking-tight bg-slate-50 border-2 border-slate-200 focus:bg-white rounded-2xl"
+          inputClassName={`py-3 text-lg font-mono font-black text-right tracking-tight border-2 focus:bg-white rounded-2xl ${
+            actualCash === null
+              ? 'bg-amber-50/60 border-amber-400 focus:border-blue-900'
+              : 'bg-slate-50 border-slate-200 focus:border-blue-900'
+          }`}
           prefixClassName="text-sm font-extrabold"
-          placeholder="0"
+          placeholder="Ketik jumlah uang fisik..."
         />
         <p className="text-[11px] text-slate-500 mt-1">
-          Keluarkan semua uang di laci kasir dan hitung secara manual.
+          Wajib diisi manual: keluarkan seluruh uang tunai di laci kasir lalu masukkan total hitungannya (atau pakai Kalkulator Pecahan di atas).
         </p>
       </div>
 
       {/* Realtime Difference Badge */}
-      <div
-        className={`p-3.5 rounded-2xl border flex items-center justify-between transition-all ${
-          difference === 0
-            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-            : difference > 0
-            ? 'bg-blue-50 border-blue-200 text-blue-800'
-            : 'bg-rose-50 border-rose-200 text-rose-800'
-        }`}
-      >
-        <div className="flex items-center gap-2 text-xs font-bold">
-          {difference === 0 ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-          ) : (
-            <AlertTriangle className="w-4 h-4 text-amber-600" />
-          )}
-          <span>
-            {difference === 0
-              ? 'Status Kas: COCOK (PAS)'
+      {actualCash === null ? (
+        <div className="p-3.5 rounded-2xl border border-amber-200 bg-amber-50 text-amber-900 flex items-center justify-between gap-2 transition-all">
+          <div className="flex items-center gap-2 text-xs font-bold">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>Menunggu input uang fisik di laci untuk menghitung selisih</span>
+          </div>
+          <span className="text-xs font-mono font-black text-amber-700 shrink-0">Wajib Diisi</span>
+        </div>
+      ) : (
+        <div
+          className={`p-3.5 rounded-2xl border flex items-center justify-between transition-all ${
+            difference === 0
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
               : difference > 0
-              ? 'Status Kas: LEBIH (SURPLUS)'
-              : 'Status Kas: KURANG (DEFISIT)'}
+              ? 'bg-blue-50 border-blue-200 text-blue-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <div className="flex items-center gap-2 text-xs font-bold">
+            {difference === 0 ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-amber-600" />
+            )}
+            <span>
+              {difference === 0
+                ? 'Status Kas: COCOK (PAS)'
+                : difference > 0
+                ? 'Status Kas: LEBIH (SURPLUS)'
+                : 'Status Kas: KURANG (DEFISIT)'}
+            </span>
+          </div>
+          <span className="text-sm font-mono font-black">
+            {difference > 0 ? '+' : ''}Rp {difference.toLocaleString('id-ID')}
           </span>
         </div>
-        <span className="text-sm font-mono font-black">
-          {difference > 0 ? '+' : ''}Rp {difference.toLocaleString('id-ID')}
-        </span>
-      </div>
+      )}
 
       {/* Peringatan Tagihan Belum Lunas */}
       {unpaidOrdersInShift.length > 0 && (

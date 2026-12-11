@@ -89,7 +89,6 @@ class ThermalPrinterHubService {
   private btReconnectTimer: any = null;
   private btReconnectAttempts: number = 0;
   private lastUserInteractionTime: number = 0;
-  private cachedBtChar: any = null;
 
   // Core state
   private state: PrinterHubState = {
@@ -296,7 +295,6 @@ class ThermalPrinterHubService {
     device.addEventListener('gattserverdisconnected', () => {
       console.warn('[PrinterHub] GATT server disconnected for device:', devName);
       this.btCharacteristic = null;
-      this.cachedBtChar = null;
       this.state.status = 'disconnected';
       this.stopBtHeartbeat();
       this.notify();
@@ -536,7 +534,6 @@ class ThermalPrinterHubService {
         this.btReconnectTimer = null;
       }
       this.btReconnectAttempts = 0;
-      this.cachedBtChar = null;
       if (this.state.connectionType === 'bluetooth' && this.btDevice?.gatt?.connected) {
         this.btDevice.gatt.disconnect();
       } else if (this.state.connectionType === 'usb' && this.usbDevice?.opened) {
@@ -855,6 +852,23 @@ class ThermalPrinterHubService {
    */
   async testPrintLabel(paperSize?: '40x30mm' | '50x30mm'): Promise<void> {
     const size = paperSize || (this.state.labelPrinter.paperSize === '50x30mm' ? '50x30mm' : '40x30mm');
+    if (this.state.labelPrinter.protocol === 'escpos') {
+      const dummyCup: CupItemDetail = {
+        cupNumber: 1,
+        totalCupsInOrder: 1,
+        productName: 'Kopi Susu Aren (Test)',
+        variantName: 'Regular (Less Ice)',
+        modifiers: ['Less Sugar 50%', 'Oatmilk (+Rp 5.000)'],
+        notes: 'Uji Coba Printer Cup',
+        customerName: 'Budi',
+        orderChannel: 'TAKEAWAY',
+        queueNumber: 12,
+        timeStr: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+      };
+      const rawData = buildCupLabelsEscPos([dummyCup], { paperSize: size });
+      await this.printLabelRaw(rawData);
+      return;
+    }
     const rawData = buildTestCupLabelTspl(size);
     await this.printLabelRaw(rawData);
   }
@@ -864,13 +878,8 @@ class ThermalPrinterHubService {
   // =========================================================================
 
   private async findWritableCharacteristic(server: any): Promise<any> {
-    // 0. Cache hit jika characteristic masih valid
-    if (this.cachedBtChar && (this.cachedBtChar.properties?.write || this.cachedBtChar.properties?.writeWithoutResponse)) {
-      try {
-        return this.cachedBtChar;
-      } catch {}
-    }
-
+    // Penting: Jangan gunakan cache karakteristik global karena Dual-Printer
+    // (Printer Struk & Printer Label Cup) memiliki GATT server/perangkat Bluetooth berbeda!
     // 1. Scan known services
     for (const serviceUuid of KNOWN_BT_SERVICES) {
       try {
@@ -878,7 +887,6 @@ class ThermalPrinterHubService {
         const chars = await service.getCharacteristics();
         for (const c of chars) {
           if (c.properties.write || c.properties.writeWithoutResponse) {
-            this.cachedBtChar = c;
             return c;
           }
         }
@@ -895,7 +903,6 @@ class ThermalPrinterHubService {
           const chars = await s.getCharacteristics();
           for (const c of chars) {
             if (c.properties.write || c.properties.writeWithoutResponse) {
-              this.cachedBtChar = c;
               return c;
             }
           }

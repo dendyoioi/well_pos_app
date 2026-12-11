@@ -521,26 +521,73 @@ export const ThermalPrinterModal: React.FC<ThermalPrinterModalProps> = ({
                 </div>
               )}
 
-              {/* Info Kompatibilitas Dual-Printer */}
+              {/* Pemilih Protokol Printer Label (TSPL vs ESC/POS) */}
+              <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-extrabold text-slate-900">
+                    Mode Bahasa Printer Stiker (Protokol)
+                  </label>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 uppercase">
+                    {hub.labelPrinter.protocol === 'tspl' ? 'TSPL (Stiker)' : 'ESC/POS'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => hub.setLabelProtocol('tspl')}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      hub.labelPrinter.protocol === 'tspl'
+                        ? 'border-amber-600 bg-amber-50 text-amber-950 font-extrabold shadow-xs ring-1 ring-amber-500/30'
+                        : 'border-slate-200 text-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span>TSPL (Disarankan)</span>
+                      {hub.labelPrinter.protocol === 'tspl' && <Check className="w-3.5 h-3.5 text-amber-700" />}
+                    </div>
+                    <span className="text-[10px] text-slate-500 font-normal block mt-0.5">
+                      Printer khusus stiker label (Xprinter, Panda, HPRT, Iware)
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => hub.setLabelProtocol('escpos')}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      hub.labelPrinter.protocol === 'escpos'
+                        ? 'border-blue-900 bg-blue-50 text-blue-950 font-extrabold shadow-xs ring-1 ring-blue-900/20'
+                        : 'border-slate-200 text-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span>ESC/POS (Mode Struk)</span>
+                      {hub.labelPrinter.protocol === 'escpos' && <Check className="w-3.5 h-3.5 text-blue-900" />}
+                    </div>
+                    <span className="text-[10px] text-slate-500 font-normal block mt-0.5">
+                      Pilih ini jika keluar tulisan &quot;SIZE 40 mm / GAP&quot;
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Info Kompatibilitas Dual-Printer & Panduan Setting */}
               <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2 text-[11px] text-slate-600">
                 <div className="font-extrabold text-slate-800 flex items-center gap-1.5">
                   <Zap className="w-3.5 h-3.5 text-amber-600" />
-                  <span>Arsitektur Dual-Printer Kasir Well POS:</span>
+                  <span>Panduan Setting Printer Stiker Cup (Dual-Printer):</span>
                 </div>
-                <p>
-                  1 tablet/laptop kasir dapat menghubungkan <strong>2 printer secara bersamaan</strong>:
-                </p>
-                <ul className="list-disc pl-4 space-y-1">
-                  <li><strong>Printer A:</strong> Struk belanja kasir thermal 58mm/80mm (ESC/POS)</li>
+                <ol className="list-decimal pl-4 space-y-1">
                   <li>
-                    <strong>Printer B:</strong>{' '}
-                    {isLaundryMode
-                      ? 'Tag produksi & label keranjang cucian (TSPL gap sensor)'
-                      : 'Stiker label tempel cup minuman (TSPL gap sensor)'}
+                    <strong>Tab 1 (Printer Struk):</strong> Hubungkan printer nota 58mm/80mm (misal <code>RPP02N</code>).
                   </li>
-                </ul>
-                <p className="text-slate-400 text-[10px]">
-                  * Pastikan fitur {isLaundryMode ? 'tag produksi' : 'stiker cup'} telah diaktifkan di menu <strong>Format Struk</strong> Backoffice.
+                  <li>
+                    <strong>Tab 2 (Printer Stiker Cup):</strong> Hubungkan printer stiker terpisah (misal <code>LABEL</code> / Xprinter / Panda). Pastikan perangkat Bluetooth yang dipilih <strong>berbeda</strong> dengan printer struk.
+                  </li>
+                  <li>
+                    <strong>Tab 3 (Otomasi &amp; Ukuran):</strong> Pilih ukuran kertas stiker (standar <code>40×30 mm</code>) dan pastikan fitur stiker cup aktif di menu Backoffice &rarr; <strong>Pengaturan &rarr; Format Struk</strong>.
+                  </li>
+                </ol>
+                <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2 text-[10px] font-medium">
+                  <strong>Tips Troubleshooting:</strong> Jika kertas stiker mencetak kode teks mentah seperti <code>SIZE 40 mm, 30 mm / GAP 2 mm</code>, ubah protokol di atas ke <strong>ESC/POS</strong> atau pastikan printer label Anda sudah dalam <strong>Label Mode (TSPL)</strong>.
                 </p>
               </div>
             </div>
