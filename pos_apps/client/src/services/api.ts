@@ -563,6 +563,40 @@ export const api = {
     return res.json();
   },
 
+  updateProductVariants: async (
+    productId: string,
+    variants: Array<{
+      id?: string;
+      name: string;
+      sku: string;
+      barcode?: string | null;
+      price: number;
+      inventoryQuantityMultiplier: number;
+    }>
+  ): Promise<{ status: string; message?: string; data?: { variants: any[] } }> => {
+    const res = await fetch(`/api/products/${productId}/variants`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeader(),
+      },
+      body: JSON.stringify({ variants }),
+    });
+    return res.json();
+  },
+
+  lookupProductByBarcode: async (
+    code: string,
+    outletId?: string
+  ): Promise<{ status: string; message?: string; data?: { product: Product; matchedVariant: any } }> => {
+    const params = new URLSearchParams({ code: code.trim() });
+    if (outletId) params.set('outletId', outletId);
+    const res = await fetch(`/api/products/lookup-barcode?${params.toString()}`, {
+      headers: authHeader(),
+    });
+    return res.json();
+  },
+
   bulkProductAction: async (data: {
     action: 'DELETE' | 'SET_STATUS' | 'CHANGE_CATEGORY';
     productIds: string[];
@@ -954,6 +988,27 @@ export const api = {
     return res.json();
   },
 
+  returnOrderItems: async (
+    orderId: string,
+    payload: {
+      items: Array<{ orderItemId: string; quantity: number; restockItem: boolean }>;
+      reason: 'CUSTOMER_RETURN' | 'DAMAGED_GOODS' | 'WRONG_ITEM' | 'DISSATISFIED_SERVICE' | 'BILLING_ERROR';
+      refundMethod?: 'CASH' | 'TRANSFER' | 'QRIS';
+      notes?: string;
+      supervisorPin?: string;
+    }
+  ): Promise<{ status: string; message: string; data?: any }> => {
+    const res = await fetch(`/api/orders/${orderId}/return`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeader(),
+      },
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
   voidLaundryOrder: async (
     orderId: string,
     payload: { pin: string; reason: string; notes?: string }
@@ -1232,6 +1287,35 @@ export const api = {
     if (params?.outletId) query.append('outletId', params.outletId);
 
     const res = await fetch(`/api/reports/dead-stock?${query.toString()}`, {
+      headers: authHeader(),
+    });
+    return res.json();
+  },
+
+  getRetailStockValuation: async (params?: { outletId?: string }): Promise<{
+    status: string;
+    data?: {
+      totalSkus: number;
+      totalUnits: number;
+      totalCostValuation: number;
+      totalRetailValuation: number;
+      potentialGrossProfit: number;
+      potentialMarginPercent: number;
+      lowStockCount: number;
+      outOfStockCount: number;
+      byCategory: Array<{
+        categoryName: string;
+        skuCount: number;
+        totalUnits: number;
+        costValue: number;
+        retailValue: number;
+      }>;
+    };
+    message?: string;
+  }> => {
+    const query = new URLSearchParams();
+    if (params?.outletId) query.append('outletId', params.outletId);
+    const res = await fetch(`/api/reports/stock-valuation?${query.toString()}`, {
       headers: authHeader(),
     });
     return res.json();

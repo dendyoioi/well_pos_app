@@ -53,6 +53,8 @@ import {
   generateIdempotencyKey,
   type OfflineOrderEntry,
 } from '../utils/offlineQueue';
+import { resolveBusinessVertical } from '../utils/businessType';
+import type { BusinessItem } from '../types/business';
 import { setOfflineCache, getOfflineCache, formatCacheTime } from '../utils/offlineDataCache';
 import { getEffectiveItemPricing, getCartItemSubtotal } from '../utils/pricing';
 
@@ -68,6 +70,7 @@ interface PosTerminalViewProps {
   onNavigateTab?: (tab: string) => void;
   onLogout?: () => void;
   allowedTabs?: string[];
+  activeBusiness?: BusinessItem | null;
 }
 
 export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
@@ -82,9 +85,13 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
   onNavigateTab,
   onLogout,
   allowedTabs,
+  activeBusiness,
 }) => {
   const { isFree } = usePlan();
   const dialog = useDialog();
+  const isRetailMode = resolveBusinessVertical(activeOutlet, currentUser, activeBusiness) === 'RETAIL';
+  const offlineOrderKind: 'POS' | 'RETAIL' = isRetailMode ? 'RETAIL' : 'POS';
+  const catalogCachePrefix = isRetailMode ? 'retail_catalog' : 'fnb_catalog';
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [upgradeMessage, setUpgradeMessage] = useState(
     'Fitur Split Bill & Tahan Antrean tersedia di Paket Pro. Upgrade sekarang untuk mengaktifkan!'
@@ -163,8 +170,17 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
   // View Mode: 'grid' vs 'compact'
   const [viewMode, setViewMode] = useState<'grid' | 'compact'>('grid');
 
-  // Order Channel
-  const [orderChannel, setOrderChannel] = useState<OrderChannel>('DINE_IN');
+  // Order Channel (Retail default ke 'RETAIL', F&B default ke 'DINE_IN')
+  const [orderChannel, setOrderChannel] = useState<OrderChannel>(() =>
+    resolveBusinessVertical(activeOutlet, currentUser, activeBusiness) === 'RETAIL' ? 'RETAIL' : 'DINE_IN'
+  );
+
+  useEffect(() => {
+    if (isRetailMode && orderChannel !== 'RETAIL' && orderChannel !== 'DELIVERY') {
+      setOrderChannel('RETAIL');
+      setTableNumber('');
+    }
+  }, [isRetailMode, orderChannel]);
 
   // Cart State
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -692,7 +708,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
 
   const refreshOfflineQueueCount = useCallback(async () => {
     try {
-      const stats = await getOfflineQueueCount(activeOutlet?.id, 'POS');
+      const stats = await getOfflineQueueCount(activeOutlet?.id, offlineOrderKind);
       setPendingOfflineCount(stats.pending);
     } catch {
       // Ignored
@@ -722,7 +738,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
   // Initial Data Fetch
   const loadProducts = async (targetOutletId?: string) => {
     const outletIdToUse = targetOutletId || activeOutlet?.id;
-    const catalogKey = `fnb_catalog:${outletIdToUse || 'default'}`;
+    const catalogKey = `${catalogCachePrefix}:${outletIdToUse || 'default'}`;
 
     const restoreCatalogFromCache = async () => {
       const cached = await getOfflineCache<{
@@ -944,7 +960,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
       if (isSyncingQueue || !navigator.onLine) return;
       setIsSyncingQueue(true);
       try {
-        const pendingOrders = await getPendingOfflineOrders(activeOutlet?.id, 'POS', {
+        const pendingOrders = await getPendingOfflineOrders(activeOutlet?.id, offlineOrderKind, {
           includeExhausted,
         });
       if (pendingOrders.length === 0) {
@@ -1058,7 +1074,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
     const syncInterval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       if (navigator.onLine) {
-        getOfflineQueueCount(activeOutlet?.id, 'POS').then((stats) => {
+        getOfflineQueueCount(activeOutlet?.id, offlineOrderKind).then((stats) => {
           setPendingOfflineCount(stats.pending);
           if (stats.autoRetryable > 0 && !isSyncingQueue) {
             syncOfflineQueueCore(false);
@@ -1074,15 +1090,90 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
     };
   }, [activeOutlet?.id, syncOfflineQueueCore, isSyncingQueue, refreshOfflineQueueCount]);
 
+  // Indeks memori O(1) untuk lookup barcode / SKU instan (1.000-5.000+ SKU & multi-satuan, online & offline)
+  const barcodeLookupMap = useMemo(() => {
+    const map = new Map<string, { product: Product; variant?: NonNullable<Product['variants']>[number]; isExtraUnit: boolean }>();
+    for (const p of products) {
+      if (Array.isArray(p.variants) && p.variants.length > 0) {
+        p.variants.forEach((v, idx) => {
+          const isExtraUnit = p.variants!.length > 1 && idx > 0;
+          if (v.barcode) map.set(v.barcode.trim().toLowerCase(), { product: p, variant: v, isExtraUnit });
+          if (v.sku) map.set(v.sku.trim().toLowerCase(), { product: p, variant: v, isExtraUnit });
+        });
+      }
+      if (p.barcode && !map.has(p.barcode.trim().toLowerCase())) {
+        map.set(p.barcode.trim().toLowerCase(), { product: p, isExtraUnit: false });
+      }
+      if (p.sku && !map.has(p.sku.trim().toLowerCase())) {
+        map.set(p.sku.trim().toLowerCase(), { product: p, isExtraUnit: false });
+      }
+    }
+    return map;
+  }, [products]);
+
   const handleScanBarcode = (code: string): { success: boolean; productName?: string } => {
     const cleanCode = code.trim().toLowerCase();
+
+    // 1. Lookup O(1) instan pada indeks barcode & SKU (termasuk varian multi-satuan Karton / Pack)
+    const fastHit = barcodeLookupMap.get(cleanCode);
+    if (fastHit) {
+      const { product: p, variant: matchedVar, isExtraUnit } = fastHit;
+      if (isExtraUnit && matchedVar) {
+        if (!currentShift) {
+          setScanMessage('⚠️ Shift kasir belum dibuka! Buka shift kasir terlebih dahulu untuk mulai transaksi.');
+          setStartShiftModalOpen(true);
+          return { success: false };
+        }
+        const mult = Number(matchedVar.inventoryQuantityMultiplier || 1);
+        const cartKey = `${p.id}::${matchedVar.id}`;
+        setCart((prev) => {
+          const existing = prev.find((it) => it.cartItemId === cartKey);
+          if (existing) {
+            return prev.map((it) =>
+              it.cartItemId === cartKey ? { ...it, quantity: it.quantity + 1 } : it
+            );
+          }
+          return [
+            ...prev,
+            {
+              cartItemId: cartKey,
+              product: {
+                ...p,
+                name: `${p.name} (${matchedVar.name})`,
+                price: Number(matchedVar.price),
+                basePrice: Number(matchedVar.price),
+              },
+              selectedVariant: {
+                id: matchedVar.id,
+                name: matchedVar.name,
+                sku: matchedVar.sku,
+                barcode: matchedVar.barcode,
+                price: Number(matchedVar.price),
+                inventoryQuantityMultiplier: mult,
+              },
+              quantity: 1,
+              discountAmount: calculateItemPromoDiscount(p, matchedVar.id, Number(matchedVar.price)),
+            },
+          ];
+        });
+        playBeep(true);
+        setScanMessage(`✅ Scan: ${p.name} (${matchedVar.name} • ${mult} ${p.unit || 'Pcs'})`);
+        setTimeout(() => setScanMessage(null), 2500);
+        return { success: true, productName: `${p.name} (${matchedVar.name})` };
+      }
+      handleProductSelect(p);
+      playBeep(true);
+      setScanMessage(`✅ Scan: ${p.name}`);
+      setTimeout(() => setScanMessage(null), 2500);
+      return { success: true, productName: p.name };
+    }
+
+    // 2. Fallback pencarian modifier
     const found = products.find(
       (p) =>
-        (p.barcode && p.barcode.toLowerCase() === cleanCode) ||
-        (p.sku && p.sku.toLowerCase() === cleanCode) ||
-        (p.modifiers && p.modifiers.some((m) =>
+        p.modifiers && p.modifiers.some((m) =>
           m.options?.some((opt) => opt.name.toLowerCase() === cleanCode)
-        ))
+        )
     );
     if (found) {
       handleProductSelect(found);
@@ -1824,15 +1915,16 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
       const checkoutPayload = {
         items: cart.map((i) => ({
           productId: i.product.id,
-          variantId: i.product.variants?.[0]?.id || undefined,
+          variantId: i.selectedVariant?.id || i.product.variants?.[0]?.id || undefined,
           quantity: i.quantity,
           discountAmount: i.discountAmount,
           notes: i.itemNote || undefined,
           modifierItemIds: i.selectedModifiers?.map((m) => m.option?.id).filter(Boolean),
           selectedBundleItemIds: (i as any).selectedBundleItemIds || undefined,
         })),
-        channel: targetChannel,
-        tableNumber: tableNumber ? tableNumber.trim() : undefined,
+        channel: isRetailMode ? (orderChannel === 'DELIVERY' ? 'DELIVERY' : 'RETAIL') : targetChannel,
+        orderType: isRetailMode ? ('RETAIL' as const) : undefined,
+        tableNumber: isRetailMode ? undefined : (tableNumber ? tableNumber.trim() : undefined),
         onlineOrderId: onlineOrderId ? onlineOrderId.trim() : undefined,
         notes: susulanNote,
         customerId: selectedCustomer?.id || undefined,
@@ -1946,7 +2038,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
 
         await saveOfflineOrder({
           offlineId: offlineRefId,
-          orderKind: 'POS',
+          orderKind: offlineOrderKind,
           clientRequestId: clientUuid,
           createdAt: now.toISOString(),
           outletId: activeOutlet?.id,
@@ -1990,7 +2082,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           };
         });
         setProducts(updatedProducts);
-        setOfflineCache(`fnb_catalog:${activeOutlet?.id || 'default'}`, {
+        setOfflineCache(`${catalogCachePrefix}:${activeOutlet?.id || 'default'}`, {
           products: updatedProducts,
           categories,
           activeItemDiscounts,
@@ -2269,6 +2361,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
             onOpenAttendance={() => setStaffAttendanceModalOpen(true)}
             currentUser={currentUser}
             onLogout={onLogout}
+            isRetailMode={isRetailMode}
           />
 
           {/* Banner Status Offline / Antrean Offline PWA (Desktop/Tablet) */}
@@ -2365,6 +2458,14 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
                 searchQuery={searchBarcode}
                 onSearchChange={(q) => setSearchBarcode(q)}
                 onSearchSubmit={() => {
+                  const trimmed = searchBarcode.trim();
+                  if (trimmed && barcodeLookupMap.has(trimmed.toLowerCase())) {
+                    const res = handleScanBarcode(trimmed);
+                    if (res.success) {
+                      setSearchBarcode('');
+                      return;
+                    }
+                  }
                   if (filteredProducts.length === 1) {
                     handleProductSelect(filteredProducts[0]);
                     setSearchBarcode('');
@@ -2503,7 +2604,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
         isOpen={offlineQueueModalOpen}
         onClose={() => setOfflineQueueModalOpen(false)}
         outletId={activeOutlet?.id}
-        orderKind="POS"
+        orderKind={offlineOrderKind}
         isOnline={isOnline}
         isSyncing={isSyncingQueue}
         canDeleteEntry={['OWNER', 'ADMIN', 'SUPERVISOR'].includes(currentUserRole || activeUser?.role || '')}

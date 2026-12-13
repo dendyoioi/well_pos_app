@@ -39,6 +39,7 @@ import { api } from '../services/api';
 interface ProductsViewProps {
   userRole?: string;
   outletId?: string;
+  isRetailMode?: boolean;
   onProductCountChange?: (count: number) => void;
   onNavigateToCategories?: () => void;
 }
@@ -46,6 +47,7 @@ interface ProductsViewProps {
 export const ProductsView: React.FC<ProductsViewProps> = ({
   userRole = 'ADMIN',
   outletId,
+  isRetailMode = false,
   onProductCountChange,
   onNavigateToCategories,
 }) => {
@@ -1779,6 +1781,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
         productToEdit={productToEdit}
         categories={categories}
         outletId={outletId}
+        isRetailMode={isRetailMode}
       />
 
       {/* Modal Dialog: Hubungkan Menu dari Master Katalog */}

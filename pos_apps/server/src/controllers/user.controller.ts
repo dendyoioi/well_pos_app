@@ -12,6 +12,7 @@ import {
   SYSTEM_PERMISSIONS,
   SYSTEM_LAUNDRY_PERMISSIONS,
 } from '../services/role.service';
+import { resolveOutletVertical } from '../utils/businessVertical';
 
 export const checkTenantIsLaundry = async (tenantId: string): Promise<boolean> => {
   try {
@@ -54,7 +55,8 @@ function mapToSystemRole(roleInput?: string): Role {
   if (upper.includes('KITCHEN') || upper.includes('BARISTA') || upper.includes('COOK') || upper.includes('PRODUCTION') || upper.includes('PRODUKSI') || upper.includes('OPERATOR')) return Role.KITCHEN;
   if (upper.includes('WAITER') || upper.includes('PELAYAN') || upper.includes('COURIER') || upper.includes('KURIR') || upper.includes('DRIVER')) return Role.WAITER;
   if (upper.includes('GUDANG') || upper.includes('WAREHOUSE')) return Role.WAREHOUSE;
-  if (upper.includes('ADMIN') || upper.includes('OWNER')) return Role.ADMIN;
+  if (upper.includes('OWNER')) return Role.OWNER;
+  if (upper.includes('ADMIN')) return Role.ADMIN;
   return Role.CASHIER;
 }
 
@@ -234,6 +236,29 @@ export const createUser = async (req: Request, res: Response) => {
       assignedOutletId = defaultOutlet?.id || null;
     }
 
+    // Guardrail Vertikal Retail: Tolak role KITCHEN / WAITER pada outlet Retail
+    if (systemRole === Role.KITCHEN || systemRole === Role.WAITER) {
+      const [assignedOutlet, tenantRecord] = await Promise.all([
+        assignedOutletId
+          ? prisma.outlet.findFirst({
+              where: { id: assignedOutletId, tenantId },
+              select: { name: true, industries: true, business: { select: { vertical: true } } },
+            })
+          : Promise.resolve(null),
+        prisma.tenant.findUnique({
+          where: { id: tenantId },
+          select: { name: true, businessVertical: true, businessType: true },
+        }),
+      ]);
+      const outletVertical = resolveOutletVertical(assignedOutlet, tenantRecord);
+      if (outletVertical === 'RETAIL') {
+        return res.status(400).json({
+          status: 'error',
+          message: 'Peran Dapur/Barista (KITCHEN) dan Pelayan (WAITER) tidak tersedia untuk bisnis Retail. Gunakan Kasir, Staf Gudang, Supervisor, atau Admin.',
+        });
+      }
+    }
+
     const result = await prisma.$transaction(async (tx) => {
       return await userDualWriteService.createUser(
         {
@@ -396,6 +421,34 @@ export const updateUser = async (req: Request, res: Response) => {
     }
 
     const effectiveRole = targetRole || currentRole || currentCredentialRecord?.role || Role.CASHIER;
+
+    // Guardrail Vertikal Retail: Tolak pembaruan role ke KITCHEN / WAITER pada outlet Retail
+    if (effectiveRole === Role.KITCHEN || effectiveRole === Role.WAITER) {
+      const targetOutletId = outletId !== undefined ? outletId : undefined;
+      const existingUserOutlet = targetOutletId === undefined
+        ? await prisma.user.findUnique({ where: { id }, select: { outletId: true } })
+        : null;
+      const resolvedOutletId = targetOutletId ?? existingUserOutlet?.outletId ?? null;
+      const [targetOutlet, tenantRecord] = await Promise.all([
+        resolvedOutletId
+          ? prisma.outlet.findFirst({
+              where: { id: resolvedOutletId, tenantId },
+              select: { name: true, industries: true, business: { select: { vertical: true } } },
+            })
+          : Promise.resolve(null),
+        prisma.tenant.findUnique({
+          where: { id: tenantId },
+          select: { name: true, businessVertical: true, businessType: true },
+        }),
+      ]);
+      const outletVertical = resolveOutletVertical(targetOutlet, tenantRecord);
+      if (outletVertical === 'RETAIL') {
+        return res.status(400).json({
+          status: 'error',
+          message: 'Peran Dapur/Barista (KITCHEN) dan Pelayan (WAITER) tidak tersedia untuk bisnis Retail. Gunakan Kasir, Staf Gudang, Supervisor, atau Admin.',
+        });
+      }
+    }
     const isVoidPinPrivilegedRole = ([Role.OWNER, Role.ADMIN, Role.SUPERVISOR] as Role[]).includes(effectiveRole);
     const trimmedVoidPinInput = typeof voidPin === 'string' && voidPin.trim() !== '' ? voidPin.trim() : null;
 
@@ -697,8 +750,38 @@ export const getRoles = async (req: Request, res: Response) => {
       return res.status(400).json({ status: 'error', message: 'Tenant ID tidak ditemukan' });
     }
 
-    const isLaundry = await checkTenantIsLaundry(tenantId);
-    const allRoles = roleService.getTenantRoles(tenantId, isLaundry);
+    const queryOutletId = typeof req.query.outletId === 'string' ? req.query.outletId : undefined;
+    const queryVertical = typeof req.query.vertical === 'string' ? req.query.vertical.toUpperCase() : undefined;
+
+    let resolvedVertical: 'FNB' | 'RETAIL' | 'LAUNDRY' | null =
+      queryVertical === 'FNB' || queryVertical === 'RETAIL' || queryVertical === 'LAUNDRY'
+        ? queryVertical
+        : null;
+
+    if (!resolvedVertical && queryOutletId) {
+      const [targetOutlet, tenantRecord] = await Promise.all([
+        prisma.outlet.findFirst({
+          where: { id: queryOutletId, tenantId },
+          select: { name: true, industries: true, business: { select: { vertical: true } } },
+        }),
+        prisma.tenant.findUnique({
+          where: { id: tenantId },
+          select: { name: true, businessVertical: true, businessType: true },
+        }),
+      ]);
+      if (targetOutlet) {
+        resolvedVertical = resolveOutletVertical(targetOutlet, tenantRecord);
+      }
+    }
+
+    const isLaundry = resolvedVertical ? resolvedVertical === 'LAUNDRY' : await checkTenantIsLaundry(tenantId);
+    const isRetail = resolvedVertical === 'RETAIL';
+    const rawRoles = roleService.getTenantRoles(tenantId, isLaundry);
+    const allRoles = isRetail
+      ? rawRoles.filter(
+          (r) => !['role-barista', 'role-production', 'role-waiter', 'role-courier'].includes(r.id)
+        )
+      : rawRoles;
 
     // Hitung staff count per role (akurat: peran kustom menghitung customRoleId)
     const users = await prisma.user.findMany({

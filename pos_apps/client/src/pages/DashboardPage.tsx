@@ -50,7 +50,7 @@ import { PwaInstallButton } from '../components/PwaInstallBanner';
 import { ThermalPrinterModal } from '../components/pos/ThermalPrinterModal';
 import { QuotaAlertBanner } from '../components/saas/QuotaAlertBanner';
 import { api } from '../services/api';
-import { checkIsLaundry } from '../utils/businessType';
+import { resolveBusinessVertical } from '../utils/businessType';
 import { setOfflineCache, getOfflineCache } from '../utils/offlineDataCache';
 import type { QrLiveOrder } from '../types/qr_menu';
 
@@ -431,8 +431,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       setAppendOrderData(null);
       setSelectedQrOrderForPos(null);
 
-      // Reset tab spesifik vertikal jika berpindah antara F&B dan Laundry
-      const targetIsLaundry = checkIsLaundry(selected, user);
+      // Reset tab spesifik vertikal jika berpindah antar F&B, Retail, dan Laundry
+      const targetVertical = resolveBusinessVertical(selected, user, activeBusiness);
+      const targetIsLaundry = targetVertical === 'LAUNDRY';
+      const targetIsRetail = targetVertical === 'RETAIL';
       const laundryOnlyTabs: TabKey[] = [
         'laundry_services',
         'laundry_queue',
@@ -453,7 +455,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
       if (!targetIsLaundry && laundryOnlyTabs.includes(activeTab)) {
         setActiveTab('overview');
-      } else if (targetIsLaundry && fnbOnlyTabs.includes(activeTab)) {
+      } else if ((targetIsLaundry || targetIsRetail) && fnbOnlyTabs.includes(activeTab)) {
         setActiveTab('overview');
       }
 
@@ -465,7 +467,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           'purchase_orders',
           'transfers',
           'suppliers',
-          'recipes',
+          ...(targetIsRetail ? [] : (['recipes'] as TabKey[])),
           'products',
           'staff_users',
           'staff_roles',
@@ -562,27 +564,46 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
   const badge = getRoleBadge(user.role);
 
-  // Deteksi Vertikal Mode Laundry
-  const isLaundryMode = React.useMemo(() => {
-    if (activeBusiness) {
-      return activeBusiness.vertical === 'LAUNDRY';
-    }
-    return checkIsLaundry(activeOutlet, user);
-  }, [activeBusiness, activeOutlet, user]);
+  // Deteksi 3-Vertikal Bisnis Kanonikal ('FNB' | 'RETAIL' | 'LAUNDRY')
+  const businessVertical = React.useMemo(
+    () => resolveBusinessVertical(activeOutlet, user, activeBusiness),
+    [activeBusiness, activeOutlet, user]
+  );
+  const isLaundryMode = businessVertical === 'LAUNDRY';
+  const isRetailMode = businessVertical === 'RETAIL';
 
   const allowedTabs = React.useMemo<TabKey[]>(() => {
     const baseTabs = ROLE_TABS[user.role] || ['pos'];
-    if (!isLaundryMode) return baseTabs;
-
+    const laundryOnlyTabs: TabKey[] = [
+      'laundry_queue',
+      'laundry_production',
+      'laundry_services',
+      'laundry_racks',
+      'laundry_transfers',
+      'laundry_commissions',
+    ];
     const fnbOnlyTabs: TabKey[] = [
-      'products',
-      'categories',
       'modifiers',
       'recipes',
       'qr_tables',
       'qr_settings',
       'qr_orders',
       'qr_guest_menu',
+      'settings_channels',
+    ];
+
+    if (isRetailMode) {
+      return baseTabs.filter((tab) => !fnbOnlyTabs.includes(tab) && !laundryOnlyTabs.includes(tab));
+    }
+
+    if (!isLaundryMode) {
+      return baseTabs.filter((tab) => !laundryOnlyTabs.includes(tab));
+    }
+
+    const laundryExcludedTabs: TabKey[] = [
+      'products',
+      'categories',
+      ...fnbOnlyTabs,
     ];
 
     if (user.role === 'KITCHEN') {
@@ -595,7 +616,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       return ['pos', 'overview', 'laundry_queue', 'laundry_production', 'laundry_racks', 'laundry_services', 'orders', 'customers', 'shifts', 'payment_items', 'laundry_transfers'];
     }
 
-    const filtered = baseTabs.filter((tab) => !fnbOnlyTabs.includes(tab));
+    const filtered = baseTabs.filter((tab) => !laundryExcludedTabs.includes(tab));
     const laundryTabs: TabKey[] = [
       'laundry_queue',
       'laundry_production',
@@ -607,7 +628,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       if (!filtered.includes(lt)) filtered.push(lt);
     });
     return filtered;
-  }, [user.role, isLaundryMode]);
+  }, [user.role, isLaundryMode, isRetailMode]);
 
   // Reset tab ke default saat berpindah workspace bisnis
   useEffect(() => {
@@ -629,7 +650,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         'purchase_orders',
         'transfers',
         'suppliers',
-        'recipes',
+        ...(isRetailMode ? [] : (['recipes'] as TabKey[])),
         'products',
         'staff_users',
         'staff_roles',
@@ -722,6 +743,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 onNavigateTab={(tab) => setActiveTab(tab as TabKey)}
                 onLogout={onLogout}
                 allowedTabs={allowedTabs}
+                activeBusiness={activeBusiness}
               />
             )
           ) : activeTab === 'overview' ? (
@@ -747,6 +769,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <ProductsView
               userRole={user.role}
               outletId={activeOutlet?.id}
+              isRetailMode={isRetailMode}
               onProductCountChange={(count) => setProductCount(count)}
               onNavigateToCategories={() => setActiveTab('categories')}
             />
@@ -843,7 +866,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               </div>
             </div>
           ) : activeTab === 'inventory' ? (
-            <InventoryView activeOutlet={activeOutlet} />
+            <InventoryView activeOutlet={activeOutlet} activeBusiness={activeBusiness} />
           ) : activeTab === 'warehouses' ? (
             <WarehousesView
               activeOutletId={activeOutlet?.id}
@@ -882,10 +905,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           ) : activeTab === 'promotions' ? (
             <PromotionsView activeOutlet={activeOutlet} currentUser={user} isLaundryMode={isLaundryMode} />
           ) : activeTab === 'staff_users' || activeTab === 'users' ? (
-            <UsersView activeOutlet={activeOutlet} onNavigateToRoles={() => setActiveTab('staff_roles')} />
+            <UsersView activeOutlet={activeOutlet} activeBusiness={activeBusiness} onNavigateToRoles={() => setActiveTab('staff_roles')} />
           ) : activeTab === 'staff_roles' ? (
             <StaffRolesView
               activeOutlet={activeOutlet}
+              activeBusiness={activeBusiness}
               currentUser={user}
               onBackToStaffList={() => setActiveTab('staff_users')}
             />
@@ -950,7 +974,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           ) : activeTab === 'laundry_commissions' ? (
             <LaundryCommissionView activeOutlet={activeOutlet} currentUser={user} />
           ) : (
-            <InventoryView activeOutlet={activeOutlet} />
+            <InventoryView activeOutlet={activeOutlet} activeBusiness={activeBusiness} />
           )}
         </Suspense>
 
@@ -1917,6 +1941,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 onNavigateTab={(tab) => setActiveTab(tab as TabKey)}
                 onLogout={onLogout}
                 allowedTabs={allowedTabs}
+                activeBusiness={activeBusiness}
               />
             )
           ) : activeTab === 'overview' ? (
@@ -2440,6 +2465,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <ProductsView
               userRole={user.role}
               outletId={activeOutlet?.id}
+              isRetailMode={isRetailMode}
               onProductCountChange={(count) => setProductCount(count)}
               onNavigateToCategories={() => setActiveTab('categories')}
             />
@@ -2503,7 +2529,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           ) : activeTab === 'laundry_commissions' ? (
             <LaundryCommissionView activeOutlet={activeOutlet} currentUser={user} />
           ) : (
-            <InventoryView activeOutlet={activeOutlet} />
+            <InventoryView activeOutlet={activeOutlet} activeBusiness={activeBusiness} />
           )}
         </Suspense>
 

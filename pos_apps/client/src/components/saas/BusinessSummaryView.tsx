@@ -253,7 +253,7 @@ export const BusinessSummaryView: React.FC<BusinessSummaryViewProps> = ({ active
     }
     if (channelFilter !== 'ALL') {
       const ch = (o.channel || '').toUpperCase();
-      if (channelFilter === 'OFFLINE' && !['DINE_IN','TAKEAWAY','QR_MENU','DELIVERY'].includes(ch)) return false;
+      if (channelFilter === 'OFFLINE' && !['DINE_IN','TAKEAWAY','QR_MENU','DELIVERY','RETAIL','DIRECT_STORE'].includes(ch)) return false;
       if (channelFilter === 'ONLINE' && !['GOFOOD','GRABFOOD','SHOPEEFOOD'].includes(ch)) return false;
       if (channelFilter === 'GOFOOD' && ch !== 'GOFOOD') return false;
       if (channelFilter === 'GRABFOOD' && ch !== 'GRABFOOD') return false;
@@ -291,7 +291,7 @@ export const BusinessSummaryView: React.FC<BusinessSummaryViewProps> = ({ active
       disc += Number(o.discountAmount ?? o.discountTotal ?? 0);
 
       const ch = (o.channel ?? o.orderType ?? '').toUpperCase();
-      if (['DINE_IN','QR_MENU'].includes(ch) || (!ch && o.orderType === 'DINE_IN')) {
+      if (['DINE_IN','QR_MENU','RETAIL','DIRECT_STORE'].includes(ch) || (!ch && (o.orderType === 'DINE_IN' || o.orderType === 'RETAIL'))) {
         dineInS += amt; dineInC++;
       } else if (['TAKEAWAY', 'TAKE_AWAY'].includes(ch)) {
         takeS += amt; takeC++;

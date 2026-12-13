@@ -858,7 +858,9 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
           (orderChannel !== 'DINE_IN' &&
             orderChannel !== 'TAKEAWAY' &&
             orderChannel !== 'DELIVERY' &&
-            orderChannel !== 'QR_MENU')) && (
+            orderChannel !== 'QR_MENU' &&
+            orderChannel !== 'RETAIL' &&
+            orderChannel !== 'DIRECT_STORE')) && (
           <div className="pt-2 border-t border-blue-100 bg-blue-50/50 p-2.5 rounded-2xl space-y-1.5 animate-in fade-in duration-150">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-black text-blue-900 flex items-center gap-1.5">

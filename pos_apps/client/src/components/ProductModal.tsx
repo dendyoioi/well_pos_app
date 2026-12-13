@@ -8,6 +8,7 @@ import {
   Boxes,
   Utensils,
   Loader2,
+  Layers,
 } from 'lucide-react';
 import type { Product, Category } from '../types/product';
 import type { ModifierGroup } from '../types/modifier';
@@ -18,6 +19,7 @@ import { ProductBasicInfoTab } from './product/ProductBasicInfoTab';
 import { ProductPhotoUploadTab } from './product/ProductPhotoUploadTab';
 import { ProductBundlingTab, type BundleItem, type PriceTier } from './product/ProductBundlingTab';
 import { ProductFnbSettingsTab } from './product/ProductFnbSettingsTab';
+import { ProductMultiUnitSection, type MultiUnitVariantRow } from './product/ProductMultiUnitSection';
 
 interface ProductModalProps {
   isOpen: boolean;
@@ -27,17 +29,22 @@ interface ProductModalProps {
   categories: Category[];
   outletId?: string;
   isLaundryMode?: boolean;
+  isRetailMode?: boolean;
 }
 
 const DEFAULT_UNITS = [
   'Pcs', 'Cup', 'Botol', 'Porsi', 'Box', 'Kg', 'Gram', 'Liter', 'Sachet', 'Paket', 'Mangkok', 'Piring', 'Gelas', 'Bungkus', 'Loyang', 'Potong', 'Set',
 ];
 
+const RETAIL_UNITS = [
+  'Pcs', 'Pack', 'Box', 'Karton', 'Lusin', 'Botol', 'Kaleng', 'Sachet', 'Kg', 'Gram', 'Liter', 'Ml', 'Roll', 'Set', 'Unit', 'Pasang', 'Lembar',
+];
+
 const LAUNDRY_UNITS = [
   'Pcs', 'Botol', 'Pack', 'Liter', 'Ml', 'Kg', 'Gram', 'Sachet', 'Set', 'Box', 'Roll', 'Lembar',
 ];
 
-type ModalTab = 'info' | 'photo' | 'bundling' | 'fnb';
+type ModalTab = 'info' | 'photo' | 'units' | 'bundling' | 'fnb';
 
 export const ProductModal: React.FC<ProductModalProps> = ({
   isOpen,
@@ -47,6 +54,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   categories,
   outletId,
   isLaundryMode = false,
+  isRetailMode = false,
 }) => {
   const dialog = useDialog();
   const isEdit = !!productToEdit;
@@ -69,7 +77,12 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const [isCompressingImage, setIsCompressingImage] = useState(false);
 
   // Mode: F&B vs Standard Retail vs Composite Bundle
-  const [productMode, setProductMode] = useState<'STANDARD' | 'FNB' | 'COMPOSITE'>('FNB');
+  const [productMode, setProductMode] = useState<'STANDARD' | 'FNB' | 'COMPOSITE'>(
+    isLaundryMode || isRetailMode ? 'STANDARD' : 'FNB'
+  );
+
+  // Multi-Satuan Retail (ProductVariant multiplier > 1 / varian tambahan)
+  const [extraVariants, setExtraVariants] = useState<MultiUnitVariantRow[]>([]);
 
   // Bundling (EPIC-29)
   const [bundleItems, setBundleItems] = useState<BundleItem[]>([]);
@@ -80,14 +93,16 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const [priceTiers, setPriceTiers] = useState<PriceTier[]>([]);
 
   // Unit & Category list state
-  const [unitList, setUnitList] = useState<string[]>(isLaundryMode ? LAUNDRY_UNITS : DEFAULT_UNITS);
+  const [unitList, setUnitList] = useState<string[]>(
+    isLaundryMode ? LAUNDRY_UNITS : isRetailMode ? RETAIL_UNITS : DEFAULT_UNITS
+  );
   const [categoryList, setCategoryList] = useState<Category[]>(categories);
   const [showQuickCategory, setShowQuickCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
 
   useEffect(() => {
-    setUnitList(isLaundryMode ? LAUNDRY_UNITS : DEFAULT_UNITS);
-  }, [isLaundryMode]);
+    setUnitList(isLaundryMode ? LAUNDRY_UNITS : isRetailMode ? RETAIL_UNITS : DEFAULT_UNITS);
+  }, [isLaundryMode, isRetailMode]);
 
   // Modifiers
   const [availableModifierGroups, setAvailableModifierGroups] = useState<ModifierGroup[]>([]);
@@ -189,6 +204,22 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       const linkedIds = productToEdit.modifiers?.map((m) => m.id) || [];
       setSelectedModifierGroupIds(linkedIds);
 
+      // Muat varian multi-satuan tambahan (di luar varian utama index 0)
+      if (Array.isArray(productToEdit.variants) && productToEdit.variants.length > 1) {
+        setExtraVariants(
+          productToEdit.variants.slice(1).map((v) => ({
+            id: v.id,
+            name: v.name || 'Satuan',
+            sku: v.sku || '',
+            barcode: v.barcode || '',
+            price: Number(v.price || 0),
+            inventoryQuantityMultiplier: Number(v.inventoryQuantityMultiplier || 1),
+          }))
+        );
+      } else {
+        setExtraVariants([]);
+      }
+
       // Ambil item bundle
       api.getBundleItems(productToEdit.id).then((bRes) => {
         if (bRes.status === 'success' && bRes.data?.bundleItems) {
@@ -234,7 +265,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setCostPrice(0);
       setBasePrice(0);
       setUnit('Pcs');
-      setProductMode(isLaundryMode ? 'STANDARD' : 'FNB');
+      setProductMode(isLaundryMode || isRetailMode ? 'STANDARD' : 'FNB');
+      setExtraVariants([]);
       setBundleItems([]);
       setPriceTiers([]);
       setShowPriceTiers(false);
@@ -244,7 +276,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setImageUrl('');
       setSelectedModifierGroupIds([]);
     }
-  }, [productToEdit, isOpen, categories, outletId, isLaundryMode]);
+  }, [productToEdit, isOpen, categories, outletId, isLaundryMode, isRetailMode]);
 
   if (!isOpen) return null;
 
@@ -411,7 +443,25 @@ export const ProductModal: React.FC<ProductModalProps> = ({
           }))
         );
 
-        if (selectedModifierGroupIds.length > 0 && !isLaundryMode) {
+        if (isRetailMode || extraVariants.length > 0 || (productToEdit?.variants && productToEdit.variants.length > 1)) {
+          const variantRes = await api.updateProductVariants(
+            targetProductId,
+            extraVariants.map((ev) => ({
+              id: ev.id,
+              name: ev.name.trim(),
+              sku: ev.sku.trim(),
+              barcode: ev.barcode.trim() || null,
+              price: Number(ev.price || 0),
+              inventoryQuantityMultiplier: Math.max(1, Number(ev.inventoryQuantityMultiplier || 1)),
+            }))
+          );
+          if (variantRes.status !== 'success') {
+            setError(variantRes.message || 'Gagal menyimpan multi-satuan produk');
+            return;
+          }
+        }
+
+        if (selectedModifierGroupIds.length > 0 && !isLaundryMode && !isRetailMode) {
           await api.linkProductModifiers(targetProductId, selectedModifierGroupIds);
         }
       }
@@ -481,6 +531,26 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             {imageUrl && <span className="w-2 h-2 rounded-full bg-emerald-500" />}
           </button>
 
+          {!isLaundryMode && isRetailMode && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('units')}
+              className={`pb-2.5 px-3 border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                activeTab === 'units'
+                  ? 'border-blue-900 text-blue-900'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Layers className="w-4 h-4" />
+              <span>Multi-Satuan</span>
+              {extraVariants.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-blue-100 text-blue-900 text-[10px]">
+                  +{extraVariants.length}
+                </span>
+              )}
+            </button>
+          )}
+
           {!isLaundryMode && (
             <button
               type="button"
@@ -492,15 +562,15 @@ export const ProductModal: React.FC<ProductModalProps> = ({
               }`}
             >
               <Boxes className="w-4 h-4" />
-              <span>Varian & Bundling</span>
+              <span>{isRetailMode ? 'Grosir & Paket' : 'Varian & Bundling'}</span>
               {(bundleItems.length > 0 || priceTiers.length > 0) && (
                 <span className="w-2 h-2 rounded-full bg-amber-500" />
               )}
             </button>
           )}
 
-          {/* Tab Khusus F&B — Disembunyikan total jika dalam mode Laundry */}
-          {!isLaundryMode && (
+          {/* Tab Khusus F&B — Disembunyikan total pada Mode Retail & Mode Laundry */}
+          {!isLaundryMode && !isRetailMode && (
             <button
               type="button"
               onClick={() => setActiveTab('fnb')}
@@ -583,6 +653,17 @@ export const ProductModal: React.FC<ProductModalProps> = ({
               />
             )}
 
+            {activeTab === 'units' && !isLaundryMode && isRetailMode && (
+              <ProductMultiUnitSection
+                baseUnit={unit}
+                baseSku={sku}
+                basePrice={basePrice}
+                baseCostPrice={costPrice}
+                variants={extraVariants}
+                setVariants={setExtraVariants}
+              />
+            )}
+
             {activeTab === 'bundling' && !isLaundryMode && (
               <ProductBundlingTab
                 productMode={productMode}
@@ -601,7 +682,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
               />
             )}
 
-            {activeTab === 'fnb' && !isLaundryMode && (
+            {activeTab === 'fnb' && !isLaundryMode && !isRetailMode && (
               <ProductFnbSettingsTab
                 productMode={productMode}
                 setProductMode={setProductMode}

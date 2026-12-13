@@ -55,9 +55,11 @@ export interface FormattedProductDTO {
   variants?: {
     id: string;
     sku?: string;
+    barcode?: string | null;
     name: string;
     price: number;
     costPrice?: number;
+    inventoryQuantityMultiplier?: number;
   }[];
   modifiers?: {
     id: string;

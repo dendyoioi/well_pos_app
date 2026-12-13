@@ -7,6 +7,7 @@ import { prisma } from '../config/prisma';
 import { storageService } from '../services/storage.service';
 import { locationDualWriteService } from '../services/dual_write';
 import { clearLaundryOutletScopeCache } from '../services/laundry_analytics/laundryOutletScope.helper';
+import { getDefaultFeesByVertical, resolveOutletVertical } from '../utils/businessVertical';
 
 // Skema Biaya Dinamis Outlet
 const feeItemSchema = z
@@ -315,33 +316,13 @@ export const createOutlet = async (req: Request, res: Response) => {
       });
     }
 
-    // Default Fees Config jika tidak disediakan (default belum tersetting / non-aktif)
-    const defaultFees = feesConfig || [
-      {
-        id: 'fee_tax',
-        name: 'PPN / PB1 Pajak',
-        type: 'PERCENTAGE',
-        rate: 10,
-        channelScope: 'ALL',
-        isActive: false,
-      },
-      {
-        id: 'fee_service',
-        name: 'Biaya Layanan (Service Charge)',
-        type: 'PERCENTAGE',
-        rate: 5,
-        channelScope: 'DINE_IN',
-        isActive: false,
-      },
-      {
-        id: 'fee_box',
-        name: 'Biaya Kemasan Box / Takeaway',
-        type: 'FIXED',
-        rate: 2000,
-        channelScope: 'TAKEAWAY',
-        isActive: false,
-      },
-    ];
+    // Default Fees Config sesuai vertikal bisnis (Retail/Laundry tidak mewarisi biaya DINE_IN/TAKEAWAY F&B)
+    const detectedVertical = resolveOutletVertical({
+      name,
+      industries: effectiveIndustries,
+      business: targetBusiness ? { vertical: targetBusiness.vertical } : null,
+    });
+    const defaultFees = feesConfig || getDefaultFeesByVertical(detectedVertical);
 
     const newOutlet = await prisma.$transaction(async (tx) => {
       const dwResult = await locationDualWriteService.createOutlet(

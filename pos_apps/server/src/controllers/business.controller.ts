@@ -5,6 +5,7 @@ import { prisma } from '../config/prisma';
 import { locationDualWriteService } from '../services/dual_write';
 import { invalidateOutletsCache } from './outlet.controller';
 import { clearLaundryOutletScopeCache } from '../services/laundry_analytics/laundryOutletScope.helper';
+import { getDefaultFeesByVertical } from '../utils/businessVertical';
 
 function slugify(text: string): string {
   return text
@@ -263,7 +264,7 @@ export const createBusiness = async (req: Request, res: Response) => {
           address: initialOutlet.address || undefined,
           phone: initialOutlet.phone || undefined,
           isWarehouse: false,
-          feesConfig: defaultFees,
+          feesConfig: getDefaultFeesByVertical(vertical),
         },
         { tx, tenantId, actorUserId: req.user?.id }
       );

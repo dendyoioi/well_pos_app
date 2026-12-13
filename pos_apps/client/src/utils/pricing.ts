@@ -13,7 +13,8 @@ export interface EffectivePricingResult {
  * struktur Harga Grosir Bertingkat (Product Price Tiers).
  */
 export function getEffectiveItemPricing(item: CartItem): EffectivePricingResult {
-  const originalBasePrice = item.product?.price || item.product?.basePrice || 0;
+  const originalBasePrice =
+    item.selectedVariant?.price ?? item.product?.price ?? item.product?.basePrice ?? 0;
 
   if (item.customPrice !== undefined && item.customPrice !== null) {
     return {
@@ -24,10 +25,15 @@ export function getEffectiveItemPricing(item: CartItem): EffectivePricingResult 
     };
   }
 
-  // Cek apakah item memiliki struktur harga grosir aktif
+  // Cek apakah item (atau varian spesifiknya) memiliki struktur harga grosir aktif
   if (item.product?.priceTiers && item.product.priceTiers.length > 0) {
+    const activeVariantId = item.selectedVariant?.id || item.product.variants?.[0]?.id;
     const applicableTiers = [...item.product.priceTiers]
-      .filter((t) => item.quantity >= t.minQuantity)
+      .filter(
+        (t) =>
+          item.quantity >= t.minQuantity &&
+          (!t.variantId || t.variantId === activeVariantId)
+      )
       .sort((a, b) => b.minQuantity - a.minQuantity);
 
     if (applicableTiers.length > 0) {

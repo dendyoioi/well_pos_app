@@ -48,7 +48,7 @@ import { PwaInstallButton } from '../PwaInstallBanner';
 import { ThermalPrinterModal } from './ThermalPrinterModal';
 import { useThermalPrinterHub } from '../../hooks/useThermalPrinterHub';
 import { getEffectiveItemPricing, getCartItemSubtotal } from '../../utils/pricing';
-import { checkIsLaundry } from '../../utils/businessType';
+import { resolveBusinessVertical } from '../../utils/businessType';
 import { formatCacheTime } from '../../utils/offlineDataCache';
 
 export interface PosMobileViewProps {
@@ -243,7 +243,9 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
 
 
   const printerHub = useThermalPrinterHub();
-  const isLaundryMode = checkIsLaundry(activeOutlet, currentUser);
+  const resolvedVertical = resolveBusinessVertical(activeOutlet, currentUser);
+  const isLaundryMode = resolvedVertical === 'LAUNDRY';
+  const isRetailMode = resolvedVertical === 'RETAIL';
 
   // Deteksi khusus apakah sedang berjalan sebagai PWA Standalone di iPhone / Handheld
   const isPwaStandalone = useMemo(() => {
@@ -1524,7 +1526,7 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                       <Ticket className="w-4 h-4 text-emerald-700" />
                       <span>Pesanan QR Meja</span>
                     </div>
-                    {qrOrdersCount > 0 && (
+                    {!isLaundryMode && !isRetailMode && qrOrdersCount > 0 && (
                       <span className="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[10px] font-black">
                         {qrOrdersCount}
                       </span>
@@ -1639,10 +1641,10 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
               {/* 3. Antrean & Tagihan Meja */}
               <div className="space-y-1.5 pt-2 border-t border-slate-100">
                 <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                  {isLaundryMode ? 'Antrean Kasir' : 'Antrean & Tagihan Meja'}
+                  {isLaundryMode || isRetailMode ? 'Antrean Kasir' : 'Antrean & Tagihan Meja'}
                 </span>
 
-                {!isLaundryMode && (
+                {!isLaundryMode && !isRetailMode && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1682,7 +1684,7 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                   )}
                 </button>
 
-                {qrOrdersCount > 0 && (
+                {!isLaundryMode && !isRetailMode && qrOrdersCount > 0 && (
                   <button
                     type="button"
                     onClick={() => {

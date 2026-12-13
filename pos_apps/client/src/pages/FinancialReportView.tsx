@@ -28,16 +28,18 @@ import { TablePagination } from '../components/TablePagination';
 import { SalesProfitTrendChart } from '../components/SalesProfitTrendChart';
 import { TableSkeleton } from '../components/ui';
 import { CashFlowReportTab } from '../components/CashFlowReportTab';
-import { checkIsLaundry } from '../utils/businessType';
+import { resolveBusinessVertical } from '../utils/businessType';
 
 interface FinancialReportViewProps {
   activeOutlet?: Outlet | null;
 }
 
 export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ activeOutlet }) => {
-  const isLaundryMode = React.useMemo(() => {
-    return checkIsLaundry(activeOutlet);
+  const businessVertical = React.useMemo(() => {
+    return resolveBusinessVertical(activeOutlet);
   }, [activeOutlet]);
+  const isLaundryMode = businessVertical === 'LAUNDRY';
+  const isRetailMode = businessVertical === 'RETAIL';
 
   const { isFree } = usePlan();
   const [activeReportSubTab, setActiveReportSubTab] = useState<'pnl' | 'cashflow'>(() => {
@@ -904,11 +906,17 @@ export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ active
                 </div>
                 <div>
                   <h3 className="font-extrabold text-sm text-slate-900 uppercase tracking-wider">
-                    {isLaundryMode ? 'Kontribusi Omset per Saluran Layanan' : 'Kontribusi Omset per Kanal Penjualan & Mitra Online'}
+                    {isLaundryMode
+                      ? 'Kontribusi Omset per Saluran Layanan'
+                      : isRetailMode
+                      ? 'Kontribusi Omset per Saluran Penjualan Retail'
+                      : 'Kontribusi Omset per Kanal Penjualan & Mitra Online'}
                   </h3>
                   <p className="text-xs text-slate-500 font-medium">
                     {isLaundryMode
                       ? 'Evaluasi saluran penerimaan (Drop-off Toko vs Antar-Jemput Kurir)'
+                      : isRetailMode
+                      ? 'Evaluasi saluran penjualan (Penjualan Langsung Toko vs Pengiriman / Grosir)'
                       : 'Evaluasi saluran penjualan (Dine In vs Takeaway vs GoFood vs GrabFood vs ShopeeFood vs Kurir)'}
                   </p>
                 </div>

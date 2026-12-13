@@ -23,7 +23,8 @@ import {
 import { api } from '../services/api';
 import { CurrencyInput } from '../components/ui/CurrencyInput';
 import { useDialog } from '../context/DialogContext';
-import { checkIsLaundry } from '../utils/businessType';
+import { checkIsLaundry, resolveBusinessVertical } from '../utils/businessType';
+import type { BusinessItem } from '../types/business';
 import type { RolePermissions, PermissionDefinition, PermissionCategory } from '../types/auth';
 
 export const SYSTEM_PERMISSIONS_FALLBACK: PermissionDefinition[] = [
@@ -849,6 +850,7 @@ interface StaffRolesViewProps {
   onBackToStaffList?: () => void;
   initialCreateMode?: boolean;
   activeOutlet?: any;
+  activeBusiness?: BusinessItem | null;
   currentUser?: any;
 }
 
@@ -856,18 +858,25 @@ export const StaffRolesView: React.FC<StaffRolesViewProps> = ({
   onBackToStaffList,
   initialCreateMode = false,
   activeOutlet,
+  activeBusiness,
   currentUser,
 }) => {
   const dialog = useDialog();
 
+  const businessVertical = React.useMemo(
+    () => resolveBusinessVertical(activeOutlet, currentUser, activeBusiness),
+    [activeOutlet, currentUser, activeBusiness]
+  );
+  const isRetailMode = businessVertical === 'RETAIL';
+
   const [isLaundryDetected, setIsLaundryDetected] = useState<boolean>(() =>
-    checkIsLaundry(activeOutlet, currentUser)
+    businessVertical === 'LAUNDRY'
   );
 
   useEffect(() => {
-    const isLaundry = checkIsLaundry(activeOutlet, currentUser);
+    const isLaundry = businessVertical === 'LAUNDRY';
+    setIsLaundryDetected(isLaundry);
     if (isLaundry) {
-      setIsLaundryDetected(true);
       setSystemPermissions((prev) => {
         const hasLaundry = prev.some((p) => p.category === 'LAUNDRY_OPERATIONS' || p.id.startsWith('laundry_'));
         return hasLaundry ? prev : SYSTEM_LAUNDRY_PERMISSIONS_FALLBACK;
@@ -876,16 +885,24 @@ export const StaffRolesView: React.FC<StaffRolesViewProps> = ({
         const hasFnb = prev.some((r) => r.name.toLowerCase().includes('barista') || r.name.toLowerCase().includes('kitchen') || r.name.toLowerCase().includes('waiter'));
         return hasFnb ? DEFAULT_LAUNDRY_ROLES_FALLBACK : prev;
       });
+    } else if (businessVertical === 'RETAIL') {
+      setRoles((prev) =>
+        prev.filter((r) => !['role-barista', 'role-production', 'role-waiter', 'role-courier'].includes(r.id))
+      );
     }
-  }, [activeOutlet, currentUser]);
+  }, [businessVertical]);
 
   const [systemPermissions, setSystemPermissions] = useState<PermissionDefinition[]>(
     isLaundryDetected ? SYSTEM_LAUNDRY_PERMISSIONS_FALLBACK : SYSTEM_PERMISSIONS_FALLBACK
   );
 
-  const isLaundryMode = isLaundryDetected || checkIsLaundry(activeOutlet, currentUser, systemPermissions);
+  const isLaundryMode = !isRetailMode && (isLaundryDetected || checkIsLaundry(activeOutlet, currentUser, systemPermissions, activeBusiness));
 
-  const fallbackRoles = isLaundryMode ? DEFAULT_LAUNDRY_ROLES_FALLBACK : DEFAULT_FNB_ROLES_FALLBACK;
+  const fallbackRoles = isLaundryMode
+    ? DEFAULT_LAUNDRY_ROLES_FALLBACK
+    : isRetailMode
+      ? DEFAULT_FNB_ROLES_FALLBACK.filter((r) => !['role-barista', 'role-waiter'].includes(r.id))
+      : DEFAULT_FNB_ROLES_FALLBACK;
   const fallbackPermissions = isLaundryMode ? SYSTEM_LAUNDRY_PERMISSIONS_FALLBACK : SYSTEM_PERMISSIONS_FALLBACK;
 
   const [roles, setRoles] = useState<RolePermissions[]>(fallbackRoles);
@@ -935,9 +952,18 @@ export const StaffRolesView: React.FC<StaffRolesViewProps> = ({
         setSystemPermissions(detectedLaundry ? SYSTEM_LAUNDRY_PERMISSIONS_FALLBACK : SYSTEM_PERMISSIONS_FALLBACK);
       }
 
-      const activeFallbackRoles = detectedLaundry ? DEFAULT_LAUNDRY_ROLES_FALLBACK : DEFAULT_FNB_ROLES_FALLBACK;
+      const activeFallbackRoles = detectedLaundry
+        ? DEFAULT_LAUNDRY_ROLES_FALLBACK
+        : isRetailMode
+          ? DEFAULT_FNB_ROLES_FALLBACK.filter((r) => !['role-barista', 'role-waiter'].includes(r.id))
+          : DEFAULT_FNB_ROLES_FALLBACK;
       if (rolesRes && rolesRes.status === 'success' && Array.isArray(rolesRes.data) && rolesRes.data.length > 0) {
-        setRoles(rolesRes.data);
+        const filteredRoles = isRetailMode
+          ? rolesRes.data.filter(
+              (r: RolePermissions) => !['role-barista', 'role-production', 'role-waiter', 'role-courier'].includes(r.id)
+            )
+          : rolesRes.data;
+        setRoles(filteredRoles);
       } else {
         setRoles(activeFallbackRoles);
       }
@@ -952,7 +978,7 @@ export const StaffRolesView: React.FC<StaffRolesViewProps> = ({
 
   useEffect(() => {
     fetchData();
-  }, [isLaundryMode]);
+  }, [isLaundryMode, isRetailMode]);
 
   const handleStartCreate = () => {
     setSelectedRole(null);

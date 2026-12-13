@@ -38,18 +38,46 @@ export const ProductBarcodeLabelsModal: React.FC<ProductBarcodeLabelsModalProps>
   products,
   storeName = 'Well POS Store',
 }) => {
-  // Mapping quantity cetak per produk ID
+  // Ekspansi produk multi-satuan (Pcs / Pack / Karton) menjadi entri label yang dapat dipilih per satuan
+  const labelEntries = useMemo<Product[]>(() => {
+    const entries: Product[] = [];
+    products.forEach((p) => {
+      if (Array.isArray(p.variants) && p.variants.length > 1) {
+        p.variants.forEach((v, idx) => {
+          const isBase = idx === 0;
+          const mult = Number(v.inventoryQuantityMultiplier || 1);
+          const unitSuffix = isBase
+            ? ` (${p.unit || v.name || 'Pcs'})`
+            : ` (${v.name}${mult > 1 ? ` - ${mult} ${p.unit || 'Pcs'}` : ''})`;
+          entries.push({
+            ...p,
+            id: `${p.id}::${v.id}`,
+            name: `${p.name}${unitSuffix}`,
+            sku: v.sku || p.sku,
+            barcode: v.barcode || (isBase ? p.barcode : v.sku || p.barcode),
+            price: Number(v.price ?? p.price ?? p.basePrice ?? 0),
+            basePrice: Number(v.price ?? p.basePrice ?? 0),
+          });
+        });
+      } else {
+        entries.push(p);
+      }
+    });
+    return entries;
+  }, [products]);
+
+  // Mapping quantity cetak per entri label
   const [quantities, setQuantities] = useState<Record<string, number>>(() => {
     const initial: Record<string, number> = {};
-    products.forEach((p) => {
+    labelEntries.forEach((p) => {
       initial[p.id] = 1;
     });
     return initial;
   });
 
-  // State produk yang dipilih untuk dicetak
+  // State entri label yang dipilih untuk dicetak
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>(() =>
-    products.map((p) => p.id)
+    labelEntries.map((p) => p.id)
   );
 
   // Template & Display Config
@@ -66,25 +94,25 @@ export const ProductBarcodeLabelsModal: React.FC<ProductBarcodeLabelsModalProps>
   const [massQuantity, setMassQuantity] = useState<number>(1);
   const [isPrinting, setIsPrinting] = useState<boolean>(false);
 
-  // Update quantities jika list produk berubah
+  // Update quantities jika list entri label berubah
   React.useEffect(() => {
     setQuantities((prev) => {
       const next = { ...prev };
-      products.forEach((p) => {
+      labelEntries.forEach((p) => {
         if (!next[p.id]) next[p.id] = 1;
       });
       return next;
     });
-    setSelectedProductIds(products.map((p) => p.id));
-  }, [products]);
+    setSelectedProductIds(labelEntries.map((p) => p.id));
+  }, [labelEntries]);
 
   // Handle select/unselect all
-  const isAllSelected = selectedProductIds.length === products.length && products.length > 0;
+  const isAllSelected = selectedProductIds.length === labelEntries.length && labelEntries.length > 0;
   const toggleSelectAll = () => {
     if (isAllSelected) {
       setSelectedProductIds([]);
     } else {
-      setSelectedProductIds(products.map((p) => p.id));
+      setSelectedProductIds(labelEntries.map((p) => p.id));
     }
   };
 
@@ -113,7 +141,7 @@ export const ProductBarcodeLabelsModal: React.FC<ProductBarcodeLabelsModalProps>
   // Flat list semua label yang akan dicetak (mengulang sesuai quantity)
   const printableItems = useMemo(() => {
     const items: Array<{ product: Product; index: number }> = [];
-    products.forEach((p) => {
+    labelEntries.forEach((p) => {
       if (selectedProductIds.includes(p.id)) {
         const qty = quantities[p.id] || 1;
         for (let i = 0; i < qty; i++) {
@@ -375,9 +403,9 @@ export const ProductBarcodeLabelsModal: React.FC<ProductBarcodeLabelsModalProps>
                 </div>
               </div>
 
-              {/* List Produk */}
+              {/* List Produk & Satuan */}
               <div className="flex-1 overflow-y-auto space-y-1.5 pr-1 max-h-60 border border-slate-100 rounded-xl p-2 bg-slate-50/50">
-                {products.map((p) => {
+                {labelEntries.map((p) => {
                   const isChecked = selectedProductIds.includes(p.id);
                   const barcodeValue = p.barcode || p.sku;
                   return (

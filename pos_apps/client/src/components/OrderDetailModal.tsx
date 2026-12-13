@@ -13,9 +13,13 @@ import {
   PackageX,
   Clock,
   Shirt,
+  RotateCcw,
+  ChevronDown,
+  Loader2,
 } from 'lucide-react';
 import type { Order, OrderChannel } from '../types/order';
 import { ORDER_CHANNEL_LABELS } from '../types/order';
+import { api } from '../services/api';
 
 interface OrderDetailModalProps {
   isOpen: boolean;
@@ -26,6 +30,9 @@ interface OrderDetailModalProps {
   onVoidOrder?: (order: Order) => void;
   onVoidItem?: (order: Order, item: any) => void;
   isLaundryMode?: boolean;
+  isRetailMode?: boolean;
+  currentUserRole?: string;
+  onReturnSuccess?: (message: string) => void;
 }
 
 export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
@@ -37,10 +44,106 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   onVoidOrder,
   onVoidItem,
   isLaundryMode = false,
+  isRetailMode = false,
+  currentUserRole,
+  onReturnSuccess,
 }) => {
   const [copied, setCopied] = React.useState(false);
+  const [isReturnMode, setIsReturnMode] = React.useState(false);
+  const [returnQuantities, setReturnQuantities] = React.useState<Record<string, number>>({});
+  const [returnRestockFlags, setReturnRestockFlags] = React.useState<Record<string, boolean>>({});
+  const [returnReason, setReturnReason] = React.useState<'CUSTOMER_RETURN' | 'DAMAGED_GOODS' | 'WRONG_ITEM' | 'BILLING_ERROR'>('CUSTOMER_RETURN');
+  const [refundMethod, setRefundMethod] = React.useState<'CASH' | 'TRANSFER' | 'QRIS'>('CASH');
+  const [returnNotes, setReturnNotes] = React.useState('');
+  const [supervisorPin, setSupervisorPin] = React.useState('');
+  const [returnSubmitting, setReturnSubmitting] = React.useState(false);
+  const [returnError, setReturnError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!isOpen || !order) {
+      setIsReturnMode(false);
+      setReturnError(null);
+      setSupervisorPin('');
+      setReturnNotes('');
+      return;
+    }
+    const itemsList = (order as any).orderItems || order.items || [];
+    const initQty: Record<string, number> = {};
+    const initRestock: Record<string, boolean> = {};
+    itemsList.forEach((it: any) => {
+      initQty[it.id] = 0;
+      initRestock[it.id] = true;
+    });
+    setReturnQuantities(initQty);
+    setReturnRestockFlags(initRestock);
+    setReturnReason('CUSTOMER_RETURN');
+    setRefundMethod('CASH');
+    setIsReturnMode(false);
+    setReturnError(null);
+  }, [isOpen, order?.id]);
 
   if (!isOpen || !order) return null;
+
+  const isOrderRetail =
+    isRetailMode ||
+    String((order as any).orderType || '').toUpperCase() === 'RETAIL' ||
+    String(order.channel || '').toUpperCase() === 'RETAIL';
+  const isCashierRole = (currentUserRole || '').toUpperCase() === 'CASHIER';
+  const returnableOrderItems: any[] = (order as any).orderItems || order.items || [];
+  const canProcessReturn =
+    isOrderRetail &&
+    !isLaundryMode &&
+    order.orderStatus !== 'VOIDED' &&
+    (order.paymentStatus === 'PAID' || order.paymentStatus === 'PARTIALLY_REFUNDED');
+
+  const estimatedReturnTotal = returnableOrderItems.reduce((sum, it) => {
+    const q = returnQuantities[it.id] || 0;
+    if (q <= 0) return sum;
+    const netPrice = Math.max(0, Number(it.unitPrice ?? it.price ?? 0) - Number(it.discountAmount || 0));
+    return sum + netPrice * q;
+  }, 0);
+
+  const handleSubmitReturn = async () => {
+    const selectedItems = returnableOrderItems
+      .filter((it) => (returnQuantities[it.id] || 0) > 0)
+      .map((it) => ({
+        orderItemId: it.id,
+        quantity: returnQuantities[it.id],
+        restockItem: Boolean(returnRestockFlags[it.id]),
+      }));
+
+    if (selectedItems.length === 0) {
+      setReturnError('Pilih minimal 1 barang dengan jumlah retur lebih dari 0.');
+      return;
+    }
+    if (isCashierRole && supervisorPin.trim().length < 4) {
+      setReturnError('Masukkan PIN Khusus Supervisor / Owner untuk menyetujui retur.');
+      return;
+    }
+
+    setReturnSubmitting(true);
+    setReturnError(null);
+    try {
+      const res = await api.returnOrderItems(order.id, {
+        items: selectedItems,
+        reason: returnReason,
+        refundMethod,
+        notes: returnNotes.trim() || undefined,
+        supervisorPin: supervisorPin.trim() || undefined,
+      });
+      if (res.status !== 'success') {
+        setReturnError(res.message || 'Gagal memproses retur barang.');
+        return;
+      }
+      setIsReturnMode(false);
+      onClose();
+      onReturnSuccess?.(res.message || 'Retur barang berhasil diproses.');
+    } catch (err: any) {
+      setReturnError(err.message || 'Terjadi kesalahan saat memproses retur barang.');
+    } finally {
+      setReturnSubmitting(false);
+    }
+  };
 
   const isOrderLaundry = isLaundryMode || (order as any).serviceType === 'LAUNDRY' || Boolean((order as any).laundryType) || Boolean((order as any).perfumeVariant);
   const isVoided = order.orderStatus === 'VOIDED';
@@ -447,16 +550,199 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
           </div>
 
           {/* Notes / Catatan Tambahan (jika ada dan bukan void) */}
-          {order.notes && !isVoided && !isSusulan && (
+          {order.notes && !isVoided && !isSusulan && !isReturnMode && (
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-0.5">
               <span className="font-bold text-slate-500 uppercase text-[10px]">Catatan Faktur:</span>
               <p className="text-slate-700 italic">{order.notes}</p>
+            </div>
+          )}
+
+          {/* Panel Inline Retur Barang Retail (Zero Stacked Modals) */}
+          {isReturnMode && (
+            <div className="p-4 bg-blue-50/60 border border-blue-200 rounded-2xl space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-blue-200/70">
+                <div className="flex items-center gap-2">
+                  <RotateCcw className="w-4 h-4 text-blue-900" />
+                  <h4 className="text-xs sm:text-sm font-black text-blue-950">
+                    Form Retur / Refund Barang Fisik
+                  </h4>
+                </div>
+                <span className="text-[11px] font-mono font-bold text-blue-900">
+                  Est. Refund: Rp {estimatedReturnTotal.toLocaleString('id-ID')}
+                </span>
+              </div>
+
+              {returnError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-bold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{returnError}</span>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                  Pilih Barang &amp; Opsi Restock
+                </label>
+                {returnableOrderItems.map((it) => {
+                  const maxQty = Number(it.quantity || 1);
+                  const curQty = returnQuantities[it.id] || 0;
+                  const isRestock = Boolean(returnRestockFlags[it.id]);
+                  const itemName = it.product?.name || it.productName || 'Produk';
+                  return (
+                    <div
+                      key={it.id}
+                      className="p-3 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-extrabold text-slate-900 truncate">{itemName}</p>
+                        <p className="text-[11px] text-slate-500">
+                          Dibeli: {maxQty} • Rp {Number(it.unitPrice ?? it.price ?? 0).toLocaleString('id-ID')}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3 flex-wrap">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={isRestock}
+                            onChange={(e) =>
+                              setReturnRestockFlags((prev) => ({ ...prev, [it.id]: e.target.checked }))
+                            }
+                            className="rounded border-slate-300 text-blue-900 focus:ring-blue-900"
+                          />
+                          <span>Kembalikan ke Stok</span>
+                        </label>
+                        <div className="flex items-center gap-1">
+                          <span className="text-[11px] text-slate-500 font-bold">Qty:</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={maxQty}
+                            value={curQty}
+                            onChange={(e) => {
+                              const v = Math.min(maxQty, Math.max(0, parseInt(e.target.value, 10) || 0));
+                              setReturnQuantities((prev) => ({ ...prev, [it.id]: v }));
+                            }}
+                            className="w-14 px-2 py-1 text-center text-xs font-mono font-bold bg-slate-50 border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Alasan Retur</label>
+                  <div className="relative">
+                    <select
+                      value={returnReason}
+                      onChange={(e) => {
+                        const val = e.target.value as any;
+                        setReturnReason(val);
+                        if (val === 'DAMAGED_GOODS') {
+                          const nextFlags: Record<string, boolean> = {};
+                          returnableOrderItems.forEach((it) => {
+                            nextFlags[it.id] = false;
+                          });
+                          setReturnRestockFlags(nextFlags);
+                        }
+                      }}
+                      className="w-full pl-3 pr-10 py-2 appearance-none bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-900/20"
+                    >
+                      <option value="CUSTOMER_RETURN">Pelanggan Batal / Tukar Barang</option>
+                      <option value="DAMAGED_GOODS">Barang Rusak / Cacat (Tidak Restock)</option>
+                      <option value="WRONG_ITEM">Salah Scan / Salah Barang</option>
+                      <option value="BILLING_ERROR">Kesalahan Input Kasir</option>
+                    </select>
+                    <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Metode Pengembalian Dana</label>
+                  <div className="relative">
+                    <select
+                      value={refundMethod}
+                      onChange={(e) => setRefundMethod(e.target.value as any)}
+                      className="w-full pl-3 pr-10 py-2 appearance-none bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-900/20"
+                    >
+                      <option value="CASH">Tunai (Potong Kas Laci Shift)</option>
+                      <option value="TRANSFER">Transfer Bank</option>
+                      <option value="QRIS">Refund QRIS / E-Wallet</option>
+                    </select>
+                    <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className={isCashierRole ? '' : 'sm:col-span-2'}>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Catatan Retur (Opsional)</label>
+                  <input
+                    type="text"
+                    value={returnNotes}
+                    onChange={(e) => setReturnNotes(e.target.value)}
+                    placeholder="Contoh: Segel masih utuh, pelanggan ganti ukuran"
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-900/20"
+                  />
+                </div>
+                {isCashierRole && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      PIN Khusus Supervisor / Owner *
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      value={supervisorPin}
+                      onChange={(e) => setSupervisorPin(e.target.value)}
+                      placeholder="Masukkan PIN Otorisasi"
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-900/20"
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>
 
         {/* Footer Quick Actions */}
         <div className="px-5 py-3.5 border-t border-slate-200 bg-white flex items-center justify-between gap-2 flex-wrap shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          {isReturnMode ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsReturnMode(false);
+                  setReturnError(null);
+                }}
+                disabled={returnSubmitting}
+                className="h-10 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm transition-colors cursor-pointer"
+              >
+                Kembali
+              </button>
+              <button
+                type="button"
+                onClick={handleSubmitReturn}
+                disabled={returnSubmitting}
+                className="h-10 px-5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-bold text-xs sm:text-sm flex items-center gap-2 shadow-xs transition-all cursor-pointer disabled:opacity-60"
+              >
+                {returnSubmitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Memproses...</span>
+                  </>
+                ) : (
+                  <>
+                    <RotateCcw className="w-4 h-4" />
+                    <span>Proses Retur Barang</span>
+                  </>
+                )}
+              </button>
+            </>
+          ) : (
+            <>
           <div className="flex items-center gap-2 flex-wrap">
             {/* Cetak Struk */}
             <button
@@ -472,8 +758,21 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
               <span>Lihat Struk</span>
             </button>
 
+            {/* Retur Barang Retail */}
+            {canProcessReturn && (
+              <button
+                type="button"
+                onClick={() => setIsReturnMode(true)}
+                className="h-10 px-4 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 font-bold text-xs sm:text-sm flex items-center gap-2 transition-all shadow-xs active:scale-95 cursor-pointer"
+                title="Retur / Refund Barang Fisik dengan Opsi Restock"
+              >
+                <RotateCcw className="w-4 h-4 shrink-0" />
+                <span>Retur Barang</span>
+              </button>
+            )}
+
             {/* Order Susulan (HANYA jika DINE IN & BUKAN LAUNDRY & TIDAK VOIDED & BELUM BAYAR / UNPAID) */}
-            {onAppendOrder && !isOrderLaundry && isDineIn && !isVoided && order.paymentStatus === 'UNPAID' && (
+            {onAppendOrder && !isOrderLaundry && !isOrderRetail && isDineIn && !isVoided && order.paymentStatus === 'UNPAID' && (
               <button
                 type="button"
                 onClick={() => {
@@ -512,6 +811,8 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
           >
             Tutup
           </button>
+            </>
+          )}
         </div>
       </div>
     </div>

@@ -28,7 +28,8 @@ import {
 } from 'lucide-react';
 import { api, authStorage } from '../services/api';
 import { useDialog } from '../context/DialogContext';
-import { checkIsLaundry } from '../utils/businessType';
+import { resolveBusinessVertical } from '../utils/businessType';
+import type { BusinessItem } from '../types/business';
 import { TablePagination } from '../components/TablePagination';
 import { AttendanceReportView } from '../components/attendance/AttendanceReportView';
 import { StaffShiftScheduleView } from '../components/attendance/StaffShiftScheduleView';
@@ -60,6 +61,7 @@ interface StaffUser {
 
 interface UsersViewProps {
   activeOutlet?: Outlet | null;
+  activeBusiness?: BusinessItem | null;
   onNavigateToRoles?: () => void;
 }
 
@@ -76,12 +78,15 @@ const ROLE_ID_TO_SYSTEM_ENUM: Record<string, string> = {
   'role-waiter': 'WAITER',
 };
 
-export const UsersView: React.FC<UsersViewProps> = ({ activeOutlet, onNavigateToRoles }) => {
+export const UsersView: React.FC<UsersViewProps> = ({ activeOutlet, activeBusiness, onNavigateToRoles }) => {
   const dialog = useDialog();
 
-  const isLaundryMode = React.useMemo(() => {
-    return checkIsLaundry(activeOutlet);
-  }, [activeOutlet]);
+  const businessVertical = React.useMemo(
+    () => resolveBusinessVertical(activeOutlet, authStorage.getUser(), activeBusiness),
+    [activeOutlet, activeBusiness]
+  );
+  const isLaundryMode = businessVertical === 'LAUNDRY';
+  const isRetailMode = businessVertical === 'RETAIL';
 
   const currentUserRole = authStorage.getUser()?.role || '';
   const canViewProductionKpi =
@@ -685,11 +690,17 @@ export const UsersView: React.FC<UsersViewProps> = ({ activeOutlet, onNavigateTo
                     className="w-full pl-4 pr-10 py-3 appearance-none bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     {roles.length > 0 ? (
-                      roles.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.name} {!r.isDefault ? '⭐ (Kustom)' : ''} {!r.status ? '(Nonaktif)' : ''}
-                        </option>
-                      ))
+                      roles
+                        .filter((r) => {
+                          if (!isRetailMode) return true;
+                          const mapped = ROLE_ID_TO_SYSTEM_ENUM[r.id];
+                          return mapped !== 'KITCHEN' && mapped !== 'WAITER';
+                        })
+                        .map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.name} {!r.isDefault ? '⭐ (Kustom)' : ''} {!r.status ? '(Nonaktif)' : ''}
+                          </option>
+                        ))
                     ) : isLaundryMode ? (
                       <>
                         <option value="CASHIER">Kasir / Front Desk Laundry</option>
@@ -698,6 +709,13 @@ export const UsersView: React.FC<UsersViewProps> = ({ activeOutlet, onNavigateTo
                         <option value="WAITER">Kurir Antar-Jemput (Pickup &amp; Delivery)</option>
                         <option value="WAREHOUSE">Staf Gudang &amp; Perlengkapan</option>
                         <option value="OWNER">Pemilik Usaha (Owner / Admin)</option>
+                      </>
+                    ) : isRetailMode ? (
+                      <>
+                        <option value="CASHIER">Kasir Toko</option>
+                        <option value="WAREHOUSE">Staf Gudang</option>
+                        <option value="SUPERVISOR">Supervisor / Manajer</option>
+                        <option value="OWNER">Pemilik Usaha (Owner)</option>
                       </>
                     ) : (
                       <>

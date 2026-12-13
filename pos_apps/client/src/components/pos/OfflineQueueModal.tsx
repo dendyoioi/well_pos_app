@@ -25,7 +25,7 @@ export interface OfflineQueueModalProps {
   isOpen: boolean;
   onClose: () => void;
   outletId?: string;
-  orderKind: 'POS' | 'LAUNDRY';
+  orderKind: 'POS' | 'RETAIL' | 'LAUNDRY';
   isOnline: boolean;
   isSyncing?: boolean;
   canDeleteEntry?: boolean;
@@ -153,7 +153,7 @@ export const OfflineQueueModal: React.FC<OfflineQueueModalProps> = ({
             </div>
             <div className="min-w-0">
               <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-800/80 text-[10px] font-bold text-blue-200 uppercase tracking-wider mb-0.5 whitespace-nowrap">
-                {orderKind === 'LAUNDRY' ? 'Antrean Kasir Laundry' : 'Antrean Kasir POS'}
+                {orderKind === 'LAUNDRY' ? 'Antrean Kasir Laundry' : orderKind === 'RETAIL' ? 'Antrean Kasir Retail' : 'Antrean Kasir POS'}
               </div>
               <h3 className="font-black text-base text-white truncate">
                 Manajemen Transaksi Offline ({entries.length})

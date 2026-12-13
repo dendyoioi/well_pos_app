@@ -115,15 +115,18 @@ export const generateReceiptPdf = (
   y += 3.5;
 
   // Saluran Pesanan Badge
-  const channelKey = (order.channel || 'DINE_IN') as OrderChannel;
-  const channelInfo = ORDER_CHANNEL_LABELS[channelKey] || { label: order.channel || 'Dine In' };
+  const isRetailOrder =
+    String((order as any).orderType || '').toUpperCase() === 'RETAIL' ||
+    String(order.channel || '').toUpperCase() === 'RETAIL';
+  const channelKey = (isRetailOrder ? 'RETAIL' : (order.channel || 'DINE_IN')) as OrderChannel;
+  const channelInfo = ORDER_CHANNEL_LABELS[channelKey] || { label: order.channel || 'Penjualan Toko' };
   doc.setFont('courier', 'bold');
   doc.text(`Saluran: [${channelInfo.label.toUpperCase()}]`, margin, y);
   doc.setFont('courier', 'normal');
   y += 3.5;
 
-  // Meja (Dine In) jika ada
-  if (order.tableNumber) {
+  // Meja (Dine In) jika ada — disembunyikan pada struk Retail
+  if (!isRetailOrder && order.tableNumber) {
     doc.setFont('courier', 'bold');
     doc.text(`Meja   : ${order.tableNumber}`, margin, y);
     doc.setFont('courier', 'normal');

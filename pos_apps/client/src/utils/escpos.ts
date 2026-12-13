@@ -162,10 +162,14 @@ export function buildReceiptEscPos(order: any, options: EscPosOptions = {}): Uin
   builder.twoColumns('No. Faktur:', `#${order.invoiceNumber || '-'}`);
   const dateStr = order.createdAt ? new Date(order.createdAt).toLocaleString('id-ID') : new Date().toLocaleString('id-ID');
   builder.twoColumns('Waktu:', dateStr);
+  const isRetailOrder =
+    String(order.orderType || '').toUpperCase() === 'RETAIL' ||
+    String(order.channel || '').toUpperCase() === 'RETAIL';
+
   if (order.user?.name || order.cashierName) {
     builder.twoColumns('Kasir:', order.user?.name || order.cashierName);
   }
-  if (order.tableNumber) {
+  if (!isRetailOrder && order.tableNumber) {
     builder.twoColumns('Meja:', String(order.tableNumber));
   }
   if (order.customer?.name || order.customerName) {

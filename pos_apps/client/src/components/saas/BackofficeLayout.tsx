@@ -54,7 +54,7 @@ import { api, type PlatformNotification } from '../../services/api';
 import { FloatingGuideWidget } from '../ui/FloatingGuideWidget';
 import { PwaInstallButton } from '../PwaInstallBanner';
 import { WellPosLogo } from '../ui/WellPosLogo';
-import { checkIsLaundry } from '../../utils/businessType';
+import { resolveBusinessVertical } from '../../utils/businessType';
 import { LaundryQuickDropoffModal } from '../laundry/LaundryQuickDropoffModal';
 import { LaundryReceiptModal } from '../laundry/LaundryReceiptModal';
 import { StaffAttendanceModal } from '../pos/StaffAttendanceModal';
@@ -141,13 +141,14 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
   activeBusiness,
   onOpenOwnerPortal,
 }) => {
-  // Deteksi Mode Industri Laundry & Dry Clean
-  const isLaundryMode = React.useMemo(() => {
-    if (activeBusiness) {
-      return activeBusiness.vertical === 'LAUNDRY';
-    }
-    return checkIsLaundry(activeOutlet, user);
-  }, [activeBusiness, activeOutlet, user]);
+  // Deteksi 3-Vertikal Bisnis Kanonikal ('FNB' | 'RETAIL' | 'LAUNDRY')
+  const businessVertical = React.useMemo(
+    () => resolveBusinessVertical(activeOutlet, user, activeBusiness),
+    [activeBusiness, activeOutlet, user]
+  );
+  const isLaundryMode = businessVertical === 'LAUNDRY';
+  const isRetailMode = businessVertical === 'RETAIL';
+  const isFnbMode = businessVertical === 'FNB';
 
   // Hak Akses Panduan: Hanya Owner dan Supervisor yang dapat mengakses SOP / Panduan
   const canViewGuide = user && (user.role === 'OWNER' || user.role === 'ADMIN' || user.role === 'SUPERVISOR');
@@ -588,19 +589,21 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
           ) : (
             <div className="space-y-1 pt-1">
               <div className="px-2 py-1 text-[10px] font-black text-slate-400 uppercase tracking-wider">
-                Formula &amp; Standar
+                {isRetailMode ? 'Katalog & Master Barang' : 'Formula & Standar'}
               </div>
-              <button
-                onClick={() => handleSelectTab('recipes')}
-                className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center gap-2.5 transition-all ${
-                  activeTab === 'recipes'
-                    ? 'bg-indigo-900 text-white shadow-xs'
-                    : 'text-slate-700 hover:bg-indigo-50/60'
-                }`}
-              >
-                <UtensilsCrossed className="w-4 h-4 shrink-0" />
-                <span>Formula Resep &amp; BOM</span>
-              </button>
+              {!isRetailMode && (
+                <button
+                  onClick={() => handleSelectTab('recipes')}
+                  className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center gap-2.5 transition-all ${
+                    activeTab === 'recipes'
+                      ? 'bg-indigo-900 text-white shadow-xs'
+                      : 'text-slate-700 hover:bg-indigo-50/60'
+                  }`}
+                >
+                  <UtensilsCrossed className="w-4 h-4 shrink-0" />
+                  <span>Formula Resep &amp; BOM</span>
+                </button>
+              )}
               <button
                 onClick={() => handleSelectTab('products')}
                 className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center gap-2.5 transition-all ${
@@ -610,7 +613,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                 }`}
               >
                 <Package className="w-4 h-4 shrink-0" />
-                <span>Katalog Bahan &amp; Produk</span>
+                <span>{isRetailMode ? 'Daftar Produk & Barcode' : 'Katalog Bahan & Produk'}</span>
               </button>
             </div>
           )}
@@ -746,7 +749,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                   <span>Rak Simpan &amp; Ambil</span>
                 </button>
               </>
-            ) : (
+            ) : isFnbMode ? (
               <button
                 onClick={() => handleSelectTab('qr_orders')}
                 className={`w-full text-left px-3 py-2.5 rounded-xl font-bold flex items-center gap-2.5 transition-all cursor-pointer ${
@@ -758,7 +761,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                 <QrCode className="w-4 h-4 shrink-0" />
                 <span>Pesanan Mandiri QR</span>
               </button>
-            )}
+            ) : null}
           </div>
 
           <div className="pt-3 mt-3 border-t border-slate-200">
@@ -915,7 +918,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
           </div>
         )}
 
-        {/* 1. Group: Menu & Produk F&B (Disembunyikan jika Mode Laundry) */}
+        {/* 1. Group: Menu & Produk F&B / Katalog Produk Retail (Disembunyikan jika Mode Laundry) */}
         {!isLaundryMode && (
           <div className="pt-1">
             <button
@@ -927,10 +930,16 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
               }`}
             >
               <span className="flex items-center gap-2">
-                <UtensilsCrossed className={`w-4 h-4 shrink-0 transition-colors ${
-                  activeParentGroup === 'menu_produk' ? 'text-blue-900' : 'text-slate-500'
-                }`} />
-                <span>Menu &amp; Produk</span>
+                {isRetailMode ? (
+                  <Package className={`w-4 h-4 shrink-0 transition-colors ${
+                    activeParentGroup === 'menu_produk' ? 'text-blue-900' : 'text-slate-500'
+                  }`} />
+                ) : (
+                  <UtensilsCrossed className={`w-4 h-4 shrink-0 transition-colors ${
+                    activeParentGroup === 'menu_produk' ? 'text-blue-900' : 'text-slate-500'
+                  }`} />
+                )}
+                <span>{isRetailMode ? 'Katalog Produk & Barcode' : 'Menu & Produk'}</span>
               </span>
               {openGroups.menu_produk ? (
                 <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'menu_produk' ? 'text-blue-900' : 'text-slate-400'}`} />
@@ -948,7 +957,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                       : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                   }`}
                 >
-                  <span>Daftar Menu</span>
+                  <span>{isRetailMode ? 'Daftar Produk & Barcode' : 'Daftar Menu'}</span>
                 </button>
                 <button
                   onClick={() => handleSelectTab('categories')}
@@ -958,35 +967,39 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                       : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                   }`}
                 >
-                  <span>Kategori Menu</span>
+                  <span>{isRetailMode ? 'Kategori Produk' : 'Kategori Menu'}</span>
                 </button>
-                <button
-                  onClick={() => handleSelectTab('modifiers')}
-                  className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
-                    activeTab === 'modifiers'
-                      ? 'bg-blue-900 text-white font-bold shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
-                  }`}
-                >
-                  <span>Modifier &amp; Topping</span>
-                </button>
-                <button
-                  onClick={() => handleSelectTab('recipes')}
-                  className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
-                    activeTab === 'recipes'
-                      ? 'bg-blue-900 text-white font-bold shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
-                  }`}
-                >
-                  <span>Resep &amp; Bahan (BOM)</span>
-                </button>
+                {!isRetailMode && (
+                  <>
+                    <button
+                      onClick={() => handleSelectTab('modifiers')}
+                      className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                        activeTab === 'modifiers'
+                          ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                      }`}
+                    >
+                      <span>Modifier &amp; Topping</span>
+                    </button>
+                    <button
+                      onClick={() => handleSelectTab('recipes')}
+                      className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                        activeTab === 'recipes'
+                          ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                      }`}
+                    >
+                      <span>Resep &amp; Bahan (BOM)</span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
         )}
 
-        {/* 2. Group: Buku Menu QR (Disembunyikan jika Mode Laundry) */}
-        {!isLaundryMode && (
+        {/* 2. Group: Buku Menu QR (Eksklusif Mode F&B — Disembunyikan pada Retail & Laundry) */}
+        {isFnbMode && (
           <div className="pt-1">
             <button
               onClick={() => toggleGroup('buku_menu')}
@@ -1071,13 +1084,15 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                 ? 'bg-blue-50/80 text-blue-950 font-black ring-1 ring-blue-200/60'
                 : 'text-slate-700 hover:bg-slate-100'
             }`}
-            title={isLaundryMode ? 'Bahan Cuci & Perlengkapan' : 'Bahan Baku & Stok'}
+            title={isLaundryMode ? 'Bahan Cuci & Perlengkapan' : isRetailMode ? 'Stok Barang & Gudang' : 'Bahan Baku & Stok'}
           >
             <span className="flex items-center gap-2">
               <Boxes className={`w-5 h-5 lg:w-4 lg:h-4 shrink-0 transition-colors ${
                 activeParentGroup === 'stok' ? 'text-blue-900' : 'text-slate-500'
               }`} />
-              <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Bahan Cuci & Perlengkapan' : 'Bahan Baku & Stok'}</span>
+              <span className={isRail ? 'hidden lg:inline' : 'inline'}>
+                {isLaundryMode ? 'Bahan Cuci & Perlengkapan' : isRetailMode ? 'Stok Barang & Gudang' : 'Bahan Baku & Stok'}
+              </span>
             </span>
             <span className={isRail ? 'hidden lg:inline' : 'inline'}>
               {openGroups.stok ? (
@@ -1098,11 +1113,13 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
-                title={isLaundryMode ? 'Stok Bahan Cuci & Parfum' : 'Stok Bahan Baku'}
+                title={isLaundryMode ? 'Stok Bahan Cuci & Parfum' : isRetailMode ? 'Stok Barang Jadi' : 'Stok Bahan Baku'}
               >
                 <span className="flex items-center gap-2">
                   <Package className="w-4 h-4 shrink-0 lg:hidden" />
-                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Stok Bahan Cuci & Parfum' : 'Stok Bahan Baku'}</span>
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>
+                    {isLaundryMode ? 'Stok Bahan Cuci & Parfum' : isRetailMode ? 'Stok Barang Jadi' : 'Stok Bahan Baku'}
+                  </span>
                 </span>
               </button>
               <button
@@ -1281,11 +1298,13 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
-                title={isLaundryMode ? 'Analisis Layanan & Tonase' : 'Analisis Menu & HPP'}
+                title={isLaundryMode ? 'Analisis Layanan & Tonase' : isRetailMode ? 'Analisis SKU & Margin' : 'Analisis Menu & HPP'}
               >
                 <span className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 shrink-0 lg:hidden" />
-                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Analisis Layanan & Tonase' : 'Analisis Menu & HPP'}</span>
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>
+                    {isLaundryMode ? 'Analisis Layanan & Tonase' : isRetailMode ? 'Analisis SKU & Margin' : 'Analisis Menu & HPP'}
+                  </span>
                 </span>
               </button>
             </div>
@@ -1564,16 +1583,16 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
-                title={isLaundryMode ? 'Pajak (PPN) & Biaya Layanan' : 'Pajak (PB1) & Biaya Layanan'}
+                title={isLaundryMode ? 'Pajak (PPN) & Biaya Layanan' : isRetailMode ? 'Pajak (PPN) & Biaya' : 'Pajak (PB1) & Biaya Layanan'}
               >
                 <span className="flex items-center gap-2">
                   <Percent className="w-4 h-4 shrink-0 lg:hidden" />
                   <span className={isRail ? 'hidden lg:inline' : 'inline'}>
-                    {isLaundryMode ? 'Pajak (PPN) & Biaya Layanan' : 'Pajak (PB1) & Biaya Layanan'}
+                    {isLaundryMode ? 'Pajak (PPN) & Biaya Layanan' : isRetailMode ? 'Pajak (PPN) & Biaya' : 'Pajak (PB1) & Biaya Layanan'}
                   </span>
                 </span>
               </button>
-              {!isLaundryMode && (
+              {isFnbMode && (
                 <button
                   onClick={() => handleSelectTab('settings_channels')}
                   className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${

@@ -6,7 +6,7 @@
 
 export interface OfflineOrderEntry {
   offlineId: string;
-  orderKind?: 'POS' | 'LAUNDRY';
+  orderKind?: 'POS' | 'RETAIL' | 'LAUNDRY';
   clientRequestId?: string;
   createdAt: string;
   outletId?: string;
@@ -90,7 +90,7 @@ export const saveOfflineOrder = async (order: OfflineOrderEntry): Promise<void> 
  */
 export const getPendingOfflineOrders = async (
   outletId?: string,
-  orderKind?: 'POS' | 'LAUNDRY',
+  orderKind?: 'POS' | 'RETAIL' | 'LAUNDRY',
   options?: { includeExhausted?: boolean }
 ): Promise<OfflineOrderEntry[]> => {
   const db = await openOfflineDatabase();
@@ -129,7 +129,7 @@ export const getPendingOfflineOrders = async (
  */
 export const getOfflineQueueCount = async (
   outletId?: string,
-  orderKind?: 'POS' | 'LAUNDRY'
+  orderKind?: 'POS' | 'RETAIL' | 'LAUNDRY'
 ): Promise<{ pending: number; autoRetryable: number; total: number }> => {
   try {
     const db = await openOfflineDatabase();
@@ -238,7 +238,7 @@ export const markOfflineOrderFailed = async (offlineId: string, errorMsg: string
  */
 export const getOfflineOrdersByOutlet = async (
   outletId?: string,
-  orderKind?: 'POS' | 'LAUNDRY'
+  orderKind?: 'POS' | 'RETAIL' | 'LAUNDRY'
 ): Promise<OfflineOrderEntry[]> => {
   try {
     const db = await openOfflineDatabase();

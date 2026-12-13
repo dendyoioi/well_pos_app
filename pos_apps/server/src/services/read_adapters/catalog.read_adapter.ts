@@ -109,6 +109,7 @@ export class CatalogReadAdapter extends BaseReadAdapter {
         pv.sku,
         pv.barcode,
         pv.price as variant_price,
+        COALESCE(pv.inventory_quantity_multiplier, 1.000) as inventory_quantity_multiplier,
         r.id as recipe_id,
         COALESCE(pbi_sub.bundle_count, 0) as bundle_items_count,
         COALESCE(rc.recipe_cogs, ii.average_cost, 0) as cost_price,
@@ -141,7 +142,7 @@ export class CatalogReadAdapter extends BaseReadAdapter {
         ON ib_wh.inventory_item_id = ii.id 
         AND ib_wh.storage_location_id = ${whLocParam}
       WHERE ${whereClauses.join(' AND ')}
-      ORDER BY p.name ASC;
+      ORDER BY p.name ASC, COALESCE(pv.inventory_quantity_multiplier, 1.000) ASC, pv.created_at ASC;
     `;
 
     const rows = await this.queryRaw<any>(sql, ...params);
@@ -152,12 +153,15 @@ export class CatalogReadAdapter extends BaseReadAdapter {
       const isComposite = r.product_type === 'COMPOSITE' || Boolean(r.recipe_id);
       const stock = isComposite ? 99999 : Number(r.outlet_stock || 0);
       const minAlert = Number(r.min_stock_alert || 5);
+      const variantMultiplier = Number(r.inventory_quantity_multiplier || 1);
       const variantObj = {
         id: r.variant_id,
         sku: r.sku,
+        barcode: r.barcode || null,
         name: r.variant_name || 'Standar',
         price: Number(r.variant_price || 0),
-        costPrice: Number(r.cost_price || 0),
+        costPrice: Number(r.cost_price || 0) * variantMultiplier,
+        inventoryQuantityMultiplier: variantMultiplier,
       };
 
       if (!productMap.has(r.id)) {
@@ -397,6 +401,7 @@ export class CatalogReadAdapter extends BaseReadAdapter {
         pv.sku,
         pv.barcode,
         pv.price as variant_price,
+        COALESCE(pv.inventory_quantity_multiplier, 1.000) as inventory_quantity_multiplier,
         r.id as recipe_id,
         COALESCE(rc.recipe_cogs, ii.average_cost, 0) as cost_price,
         COALESCE(ib_outlet.quantity_on_hand, 0) as outlet_stock,
@@ -422,8 +427,8 @@ export class CatalogReadAdapter extends BaseReadAdapter {
       LEFT JOIN "inventory_balances" ib_wh 
         ON ib_wh.inventory_item_id = ii.id 
         AND ib_wh.storage_location_id = ${whLocParam}
-      WHERE p.tenant_id = $1 AND p.id = $2
-      LIMIT 1;
+      WHERE p.tenant_id = $1 AND p.id = $2 AND pv.is_active = true
+      ORDER BY COALESCE(pv.inventory_quantity_multiplier, 1.000) ASC, pv.created_at ASC;
     `;
 
     const rows = await this.queryRaw<any>(sql, ...params);
@@ -469,15 +474,18 @@ export class CatalogReadAdapter extends BaseReadAdapter {
       console.error('Error fetching relational product modifiers in getProductById:', err);
     }
 
-    const variants = [
-      {
-        id: r.variant_id,
-        sku: r.sku,
-        name: r.variant_name || 'Standar',
-        price: Number(r.variant_price || 0),
-        costPrice: Number(r.cost_price || 0),
-      },
-    ];
+    const variants = rows.map((vr: any) => {
+      const mult = Number(vr.inventory_quantity_multiplier || 1);
+      return {
+        id: vr.variant_id,
+        sku: vr.sku,
+        barcode: vr.barcode || null,
+        name: vr.variant_name || 'Standar',
+        price: Number(vr.variant_price || 0),
+        costPrice: Number(vr.cost_price || 0) * mult,
+        inventoryQuantityMultiplier: mult,
+      };
+    });
 
     // Ambil price tiers & bundle items jika ada
     let priceTiers: { id: string; variantId?: string | null; minQuantity: number; tierPrice: number }[] = [];

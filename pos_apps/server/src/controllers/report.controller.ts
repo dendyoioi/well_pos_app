@@ -554,3 +554,132 @@ export const getSalesPerformanceTrend = async (req: Request, res: Response) => {
   }
 };
 
+/**
+ * Controller: Valuasi Aset Stok Retail (Nilai Modal vs Potensi Nilai Jual vs Margin Tersimpan)
+ * @route GET /api/reports/stock-valuation?outletId=...
+ */
+export const getRetailStockValuation = async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user;
+    const tenantId = resolveAuthenticatedTenantId(req);
+    if (!tenantId) {
+      return res.status(401).json({ status: 'error', message: 'Konteks tenant tidak ditemukan.' });
+    }
+
+    const queryOutletId = typeof req.query.outletId === 'string' ? req.query.outletId : undefined;
+    const targetOutletId = queryOutletId === 'ALL' ? undefined : (queryOutletId || user?.outletId || undefined);
+
+    const params: any[] = [tenantId];
+    let outletFilterSql = '';
+    if (targetOutletId) {
+      params.push(targetOutletId);
+      outletFilterSql = `AND sl.outlet_id = $${params.length}`;
+    }
+
+    // Ambil 1 varian dasar (multiplier terendah / 1) per produk aktif agar tidak double-count saat multi-satuan aktif
+    const rows = await prisma.$queryRawUnsafe<any[]>(
+      `SELECT
+         p.id as product_id,
+         p.name as product_name,
+         COALESCE(c.name, 'Tanpa Kategori') as category_name,
+         COALESCE(ii.average_cost, 0) as unit_cost,
+         COALESCE(base_v.price, 0) as unit_price,
+         COALESCE(ii.reorder_point, 0) as reorder_point,
+         COALESCE(SUM(ib.quantity_on_hand), 0) as qty_on_hand
+       FROM "products" p
+       LEFT JOIN "categories" c ON c.id = p.category_id
+       JOIN (
+         SELECT DISTINCT ON (product_id)
+           product_id, inventory_item_id, price
+         FROM "product_variants"
+         WHERE tenant_id = $1 AND is_active = true
+         ORDER BY product_id, COALESCE(inventory_quantity_multiplier, 1.000) ASC, created_at ASC
+       ) base_v ON base_v.product_id = p.id
+       LEFT JOIN "inventory_items" ii ON ii.id = base_v.inventory_item_id
+       LEFT JOIN "inventory_balances" ib ON ib.inventory_item_id = ii.id AND ib.tenant_id = $1
+       LEFT JOIN "storage_locations" sl ON sl.id = ib.storage_location_id ${outletFilterSql}
+       WHERE p.tenant_id = $1
+         AND p.is_active = true
+         AND p.type = 'STANDARD'
+         ${targetOutletId ? 'AND (sl.id IS NOT NULL OR ib.id IS NULL)' : ''}
+       GROUP BY p.id, p.name, c.name, ii.average_cost, base_v.price, ii.reorder_point;`,
+      ...params
+    );
+
+    let totalSkus = 0;
+    let totalUnits = 0;
+    let totalCostValuation = 0;
+    let totalRetailValuation = 0;
+    let lowStockCount = 0;
+    let outOfStockCount = 0;
+
+    const categoryMap = new Map<
+      string,
+      { categoryName: string; skuCount: number; totalUnits: number; costValue: number; retailValue: number }
+    >();
+
+    for (const r of rows) {
+      const qty = Math.max(0, Number(r.qty_on_hand || 0));
+      const cost = Number(r.unit_cost || 0);
+      const price = Number(r.unit_price || 0);
+      const reorder = Number(r.reorder_point || 0);
+      const catName = r.category_name || 'Tanpa Kategori';
+
+      totalSkus++;
+      totalUnits += qty;
+      const lineCost = qty * cost;
+      const lineRetail = qty * price;
+      totalCostValuation += lineCost;
+      totalRetailValuation += lineRetail;
+
+      if (qty <= 0) {
+        outOfStockCount++;
+      } else if (reorder > 0 && qty <= reorder) {
+        lowStockCount++;
+      }
+
+      if (!categoryMap.has(catName)) {
+        categoryMap.set(catName, {
+          categoryName: catName,
+          skuCount: 0,
+          totalUnits: 0,
+          costValue: 0,
+          retailValue: 0,
+        });
+      }
+      const cEntry = categoryMap.get(catName)!;
+      cEntry.skuCount += 1;
+      cEntry.totalUnits += qty;
+      cEntry.costValue += lineCost;
+      cEntry.retailValue += lineRetail;
+    }
+
+    const potentialGrossProfit = Math.max(0, totalRetailValuation - totalCostValuation);
+    const potentialMarginPercent =
+      totalRetailValuation > 0
+        ? Math.round((potentialGrossProfit / totalRetailValuation) * 1000) / 10
+        : 0;
+
+    return res.status(200).json({
+      status: 'success',
+      data: {
+        totalSkus,
+        totalUnits,
+        totalCostValuation,
+        totalRetailValuation,
+        potentialGrossProfit,
+        potentialMarginPercent,
+        lowStockCount,
+        outOfStockCount,
+        byCategory: Array.from(categoryMap.values()).sort((a, b) => b.costValue - a.costValue),
+      },
+    });
+  } catch (error: any) {
+    console.error('Error in getRetailStockValuation:', error);
+    return res.status(500).json({
+      status: 'error',
+      message: 'Gagal menghitung valuasi aset stok retail',
+    });
+  }
+};
+

@@ -17,7 +17,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { api, authStorage } from '../services/api';
-import { checkIsLaundry } from '../utils/businessType';
+import { resolveBusinessVertical } from '../utils/businessType';
 import type {
   StockTransfer,
   StockTransferStatus,
@@ -36,10 +36,12 @@ interface StockTransfersViewProps {
 
 export const StockTransfersView: React.FC<StockTransfersViewProps> = ({ activeOutlet }) => {
   const dialog = useDialog();
-  const isLaundryMode = useMemo(() => {
+  const resolvedVertical = useMemo(() => {
     const currentUser = authStorage.getUser();
-    return checkIsLaundry(activeOutlet, currentUser);
+    return resolveBusinessVertical(activeOutlet, currentUser);
   }, [activeOutlet]);
+  const isLaundryMode = resolvedVertical === 'LAUNDRY';
+  const isRetailMode = resolvedVertical === 'RETAIL';
 
   // Data states
   const [transfers, setTransfers] = useState<StockTransfer[]>([]);
@@ -752,6 +754,8 @@ export const StockTransfersView: React.FC<StockTransfersViewProps> = ({ activeOu
                   placeholder={
                     isLaundryMode
                       ? "Misal: Permintaan restock mingguan deterjen dan parfum..."
+                      : isRetailMode
+                      ? "Misal: Pengiriman stok barang dagangan dari Gudang Pusat ke Toko..."
                       : "Misal: Permintaan restock mingguan bahan espresso..."
                   }
                   className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900"

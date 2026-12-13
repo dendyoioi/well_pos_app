@@ -27,7 +27,7 @@ import { Button, Badge } from '../ui';
 import { PwaInstallButton } from '../PwaInstallBanner';
 import { ThermalPrinterModal } from './ThermalPrinterModal';
 import { useThermalPrinterHub } from '../../hooks/useThermalPrinterHub';
-import { checkIsLaundry } from '../../utils/businessType';
+import { resolveBusinessVertical } from '../../utils/businessType';
 
 export interface PosHeaderProps {
   activeOutlet?: Outlet | null;
@@ -51,6 +51,7 @@ export interface PosHeaderProps {
   onOpenAttendance?: () => void;
   currentUser?: { name?: string; role?: string; email?: string } | null;
   onLogout?: () => void;
+  isRetailMode?: boolean;
 }
 
 export const PosHeader: React.FC<PosHeaderProps> = ({
@@ -75,6 +76,7 @@ export const PosHeader: React.FC<PosHeaderProps> = ({
   onOpenAttendance,
   currentUser,
   onLogout,
+  isRetailMode: propIsRetailMode,
 }) => {
   const [onlineDropdownOpen, setOnlineDropdownOpen] = useState(false);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
@@ -82,7 +84,9 @@ export const PosHeader: React.FC<PosHeaderProps> = ({
   const printerHub = useThermalPrinterHub();
   const dropdownRef = useRef<HTMLDivElement>(null);
   const moreActionsRef = useRef<HTMLDivElement>(null);
-  const isLaundryMode = checkIsLaundry(activeOutlet, currentUser);
+  const resolvedVertical = resolveBusinessVertical(activeOutlet, currentUser);
+  const isLaundryMode = resolvedVertical === 'LAUNDRY';
+  const isRetailMode = propIsRetailMode ?? resolvedVertical === 'RETAIL';
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -167,7 +171,35 @@ export const PosHeader: React.FC<PosHeaderProps> = ({
         </div>
       </div>
 
-      {/* Middle: Order Channel Selector (Penjualan Langsung & Mitra Online Delivery) */}
+      {/* Middle: Order Channel Selector (Penjualan Langsung & Mitra Online Delivery / Mode Retail) */}
+      {isRetailMode ? (
+        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/60">
+          <button
+            type="button"
+            onClick={() => onChangeOrderChannel('RETAIL')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+              orderChannel !== 'DELIVERY'
+                ? 'bg-blue-900 text-white shadow-xs shadow-blue-900/20'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+            }`}
+          >
+            <ShoppingBag className="w-3.5 h-3.5" />
+            <span>Penjualan Toko</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeOrderChannel('DELIVERY')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+              orderChannel === 'DELIVERY'
+                ? 'bg-blue-900 text-white shadow-xs shadow-blue-900/20'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+            }`}
+          >
+            <Bike className="w-3.5 h-3.5" />
+            <span>Pengiriman</span>
+          </button>
+        </div>
+      ) : (
       <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200/60">
         {/* Direct Channels */}
         {directChannels.map((ch) => {
@@ -261,11 +293,12 @@ export const PosHeader: React.FC<PosHeaderProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Right: Actions */}
       <div className="flex items-center flex-wrap gap-1.5 lg:gap-2">
         {/* Open Tabs / Tagihan Meja Terbuka (F&B Only) */}
-        {onOpenOpenTabs && !isLaundryMode && (
+        {onOpenOpenTabs && !isLaundryMode && !isRetailMode && (
           <Button
             variant={openTabsCount > 0 ? 'amber' : 'outline'}
             size="sm"
@@ -284,7 +317,7 @@ export const PosHeader: React.FC<PosHeaderProps> = ({
         )}
 
         {/* QR Orders from Tables Toggle (F&B Only) */}
-        {onOpenQrOrders && !isLaundryMode && (
+        {onOpenQrOrders && !isLaundryMode && !isRetailMode && (
           <Button
             variant={qrOrdersCount > 0 ? 'primary' : 'outline'}
             size="sm"

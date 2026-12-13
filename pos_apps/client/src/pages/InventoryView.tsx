@@ -35,34 +35,44 @@ import { TablePagination } from '../components/TablePagination';
 import { EmptyState, TableSkeleton } from '../components/ui';
 import { formatRupiah } from '../utils/currency';
 import { api, authStorage } from '../services/api';
-import { checkIsLaundry } from '../utils/businessType';
+import { resolveBusinessVertical } from '../utils/businessType';
+import type { BusinessItem } from '../types/business';
 import { useDialog } from '../context/DialogContext';
 
 interface InventoryViewProps {
   activeOutlet?: Outlet | null;
+  activeBusiness?: BusinessItem | null;
   initialTab?: 'INGREDIENTS' | 'PRODUCTS';
   initialSubView?: 'INVENTORY' | 'MOVEMENTS';
 }
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
   activeOutlet,
+  activeBusiness,
   initialTab = 'INGREDIENTS',
   initialSubView = 'INVENTORY',
 }) => {
   const dialog = useDialog();
-  const isLaundryMode = React.useMemo(() => {
+  const businessVertical = React.useMemo(() => {
     const currentUser = authStorage.getUser();
-    return checkIsLaundry(activeOutlet, currentUser);
-  }, [activeOutlet]);
-  // Tab State: 'INGREDIENTS' (Bahan Baku Mentah F&B) | 'PRODUCTS' (Produk Jadi Retail)
-  const [activeTab, setActiveTab] = useState<'INGREDIENTS' | 'PRODUCTS'>(isLaundryMode ? 'INGREDIENTS' : initialTab);
+    return resolveBusinessVertical(activeOutlet, currentUser, activeBusiness);
+  }, [activeOutlet, activeBusiness]);
+  const isLaundryMode = businessVertical === 'LAUNDRY';
+  const isRetailMode = businessVertical === 'RETAIL';
 
-  // Kunci activeTab selalu ke 'INGREDIENTS' saat di Mode Laundry (Kasir Laundry 100% menggunakan LaundryService)
+  // Tab State: 'INGREDIENTS' (Bahan Baku Mentah F&B) | 'PRODUCTS' (Produk Jadi Retail)
+  const [activeTab, setActiveTab] = useState<'INGREDIENTS' | 'PRODUCTS'>(
+    isLaundryMode ? 'INGREDIENTS' : isRetailMode ? 'PRODUCTS' : initialTab
+  );
+
+  // Kunci activeTab: Laundry -> INGREDIENTS, Retail -> PRODUCTS (sembunyikan bahan baku dapur F&B)
   useEffect(() => {
     if (isLaundryMode && activeTab !== 'INGREDIENTS') {
       setActiveTab('INGREDIENTS');
+    } else if (isRetailMode && activeTab !== 'PRODUCTS') {
+      setActiveTab('PRODUCTS');
     }
-  }, [isLaundryMode, activeTab]);
+  }, [isLaundryMode, isRetailMode, activeTab]);
 
   // Raw Materials State
   const [ingredients, setIngredients] = useState<RecipeInventoryItem[]>([]);
@@ -399,8 +409,50 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     }
   };
 
+  const renderExpiryAlertsBanner = () => {
+    if (expiryAlerts.length === 0) return null;
+    return (
+      <div className="p-4 rounded-3xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs animate-in fade-in">
+        <div className="flex items-start gap-3">
+          <div className="p-2 bg-amber-100 text-amber-800 rounded-2xl shrink-0 mt-0.5">
+            <AlertTriangle className="w-5 h-5 text-amber-700" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h4 className="font-extrabold text-amber-950 text-sm">
+                {isLaundryMode
+                  ? 'Peringatan Bahan Cuci Mendekati Kadaluarsa'
+                  : isRetailMode
+                  ? 'Peringatan Barang Mendekati Kedaluwarsa'
+                  : 'Peringatan Bahan Baku Mendekati Kadaluarsa'}
+              </h4>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-200 text-amber-900 whitespace-nowrap shrink-0">
+                {expiryAlerts.length} Batch
+              </span>
+            </div>
+            <p className="text-xs text-amber-800 mt-0.5">
+              {isLaundryMode
+                ? 'Terdapat batch bahan cuci & parfum dengan masa simpan kurang dari 30 hari atau telah kadaluarsa. Pastikan bahan segera digunakan (FIFO) atau diganti.'
+                : isRetailMode
+                ? 'Terdapat batch barang fisik dengan masa simpan kurang dari 30 hari atau telah kedaluwarsa. Pastikan stok segera diprioritaskan (FIFO) atau ditarik dari rak.'
+                : 'Terdapat batch bahan baku fisik dengan masa simpan kurang dari 30 hari atau telah kadaluarsa. Pastikan bahan segera digunakan (FIFO) atau dimusnahkan.'}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setShowExpiryModal(true)}
+          className="w-full sm:w-auto h-9 px-4 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors shrink-0 cursor-pointer whitespace-nowrap flex items-center justify-center"
+        >
+          Lihat Detail Batch
+        </button>
+      </div>
+    );
+  };
+
   const renderFnbTabBar = () => {
-    if (isLaundryMode) return null;
+    if (isLaundryMode || isRetailMode) return null;
     return (
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 border-b border-slate-200 pb-3">
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1 -mx-1 px-1 sm:mx-0 sm:px-0 flex-nowrap sm:flex-wrap">
@@ -520,39 +572,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           {/* Tab Navigation (Hanya Mode F&B, ditempatkan di bawah Hero Card) */}
           {renderFnbTabBar()}
 
-          {/* Expiry Alerts Banner if any batches <= 30 days */}
-          {expiryAlerts.length > 0 && (
-            <div className="p-4 rounded-3xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs animate-in fade-in">
-              <div className="flex items-start gap-3">
-                <div className="p-2 bg-amber-100 text-amber-800 rounded-2xl shrink-0 mt-0.5">
-                  <AlertTriangle className="w-5 h-5 text-amber-700" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h4 className="font-extrabold text-amber-950 text-sm">
-                      {isLaundryMode ? 'Peringatan Bahan Cuci Mendekati Kadaluarsa' : 'Peringatan Bahan Baku Mendekati Kadaluarsa'}
-                    </h4>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-200 text-amber-900 whitespace-nowrap shrink-0">
-                      {expiryAlerts.length} Batch
-                    </span>
-                  </div>
-                  <p className="text-xs text-amber-800 mt-0.5">
-                    {isLaundryMode
-                      ? 'Terdapat batch bahan cuci & parfum dengan masa simpan kurang dari 30 hari atau telah kadaluarsa. Pastikan bahan segera digunakan (FIFO) atau diganti.'
-                      : 'Terdapat batch bahan baku fisik dengan masa simpan kurang dari 30 hari atau telah kadaluarsa. Pastikan bahan segera digunakan (FIFO) atau dimusnahkan.'}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowExpiryModal(true)}
-                className="w-full sm:w-auto h-9 px-4 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors shrink-0 cursor-pointer whitespace-nowrap flex items-center justify-center"
-              >
-                Lihat Detail Batch
-              </button>
-            </div>
-          )}
+          {/* Expiry Alerts Banner adaptif (Batch <= 30 Hari) */}
+          {renderExpiryAlertsBanner()}
 
           {/* 3 Ringkasan KPI Bahan Baku */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1024,6 +1045,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               <p className="text-xs text-slate-500 font-medium">
                 {isLaundryMode
                   ? 'Inventori barang siap jual (hanger ekstra, deterjen eceran, parfum botol, plastik laundry) yang stoknya dipotong per unit saat transaksi kasir.'
+                  : isRetailMode
+                  ? 'Pantau stok fisik barang dagangan siap jual, reorder point, batch kedaluwarsa, serta lakukan Stock Opname cepat via scan barcode.'
                   : 'Inventori barang siap jual (merchandise, biji kopi kemasan, minuman kemasan) yang stoknya dipotong otomatis per unit saat kasir memproses pesanan.'}
               </p>
             </div>
@@ -1055,6 +1078,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
           {/* Tab Navigation (Hanya Mode F&B, ditempatkan di bawah Hero Card) */}
           {renderFnbTabBar()}
+
+          {/* Expiry Alerts Banner Khusus Barang Jadi Retail (Batch <= 30 Hari) */}
+          {isRetailMode && renderExpiryAlertsBanner()}
 
           {/* 4 Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1781,6 +1807,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         ingredients={ingredients}
         outlets={allOutlets}
         isLaundryMode={isLaundryMode}
+        isRetailMode={isRetailMode}
       />
 
       {/* ========================================================================= */}
@@ -1832,6 +1859,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           categories={categories}
           outletId={activeOutlet?.id}
           isLaundryMode={isLaundryMode}
+          isRetailMode={isRetailMode}
         />
       )}
 
@@ -1868,7 +1896,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 <table className="w-full text-left border-collapse text-xs min-w-[540px]">
                   <thead>
                     <tr className="bg-slate-50 text-[11px] font-extrabold text-slate-500 uppercase border-b border-slate-200">
-                      <th className="py-2.5 px-3">Bahan Baku</th>
+                      <th className="py-2.5 px-3">{isRetailMode ? 'Produk / Barang' : 'Bahan Baku'}</th>
                       <th className="py-2.5 px-3">No. Batch</th>
                       <th className="py-2.5 px-3">Tgl Kadaluarsa</th>
                       <th className="py-2.5 px-3 text-right">Sisa Stok</th>

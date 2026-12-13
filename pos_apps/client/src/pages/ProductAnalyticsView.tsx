@@ -15,7 +15,7 @@ import {
   Store,
 } from 'lucide-react';
 import { api, authStorage } from '../services/api';
-import { checkIsLaundry } from '../utils/businessType';
+import { resolveBusinessVertical } from '../utils/businessType';
 import type { FinancialReportData } from '../types/report';
 import type { Outlet } from '../types/outlet';
 import { usePlan } from '../hooks/usePlan';
@@ -28,10 +28,37 @@ interface ProductAnalyticsViewProps {
 }
 
 export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ activeOutlet }) => {
-  const isLaundryMode = React.useMemo(() => {
+  const businessVertical = React.useMemo(() => {
     const currentUser = authStorage.getUser();
-    return checkIsLaundry(activeOutlet, currentUser);
+    return resolveBusinessVertical(activeOutlet, currentUser);
   }, [activeOutlet]);
+  const isLaundryMode = businessVertical === 'LAUNDRY';
+  const isRetailMode = businessVertical === 'RETAIL';
+  const [stockValuation, setStockValuation] = useState<{
+    totalSkus: number;
+    totalUnits: number;
+    totalCostValuation: number;
+    totalRetailValuation: number;
+    potentialGrossProfit: number;
+    potentialMarginPercent: number;
+    lowStockCount: number;
+    outOfStockCount: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isRetailMode) {
+      setStockValuation(null);
+      return;
+    }
+    api
+      .getRetailStockValuation({ outletId: activeOutlet?.id })
+      .then((res) => {
+        if (res.status === 'success' && res.data) {
+          setStockValuation(res.data);
+        }
+      })
+      .catch(() => {});
+  }, [isRetailMode, activeOutlet?.id]);
   const { isFree } = usePlan();
   const [data, setData] = useState<FinancialReportData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -201,7 +228,11 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <h2 className="text-xl font-black text-slate-900 tracking-tight">
-                {isLaundryMode ? 'Analisis Layanan, HPP & Profitabilitas Laundry' : 'Analisis Menu, HPP & Profitabilitas'}
+                {isLaundryMode
+                  ? 'Analisis Layanan, HPP & Profitabilitas Laundry'
+                  : isRetailMode
+                  ? 'Analisis SKU, Margin & Valuasi Stok Retail'
+                  : 'Analisis Menu, HPP & Profitabilitas'}
               </h2>
               {activeOutlet && !activeOutlet.isWarehouse && (
                 <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-900 font-bold text-[10px]">
@@ -213,6 +244,8 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
             <p className="text-xs text-slate-500 mt-0.5">
               {isLaundryMode
                 ? 'Evaluasi performa layanan laundry terlaris, biaya deterjen/parfum (HPP), kontribusi omset per layanan, dan deteksi layanan sepi peminat.'
+                : isRetailMode
+                ? 'Evaluasi performa SKU barang fisik terlaris, gross margin, valuasi aset persediaan, serta deteksi barang slow-moving & dead stock.'
                 : 'Evaluasi performa menu terlaris, modal bahan baku (*COGS/HPP*), kontribusi laba per produk, dan deteksi barang *slow-moving*.'}
             </p>
           </div>
@@ -314,6 +347,56 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
           </div>
         )}
       </div>
+
+      {/* Ringkasan Valuasi Aset Stok Retail (Selalu Tersedia untuk Bisnis Retail) */}
+      {isRetailMode && stockValuation && (
+        <div className="bg-blue-950 text-white p-5 rounded-3xl shadow-sm grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-blue-200">
+              Valuasi Aset Modal Stok
+            </span>
+            <div className="text-lg sm:text-xl font-black font-mono mt-1">
+              Rp {Math.round(stockValuation.totalCostValuation).toLocaleString('id-ID')}
+            </div>
+            <p className="text-[11px] text-blue-200/80 mt-0.5">
+              {stockValuation.totalSkus} SKU • {stockValuation.totalUnits.toLocaleString('id-ID')} unit fisik
+            </p>
+          </div>
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-blue-200">
+              Potensi Nilai Jual (Retail)
+            </span>
+            <div className="text-lg sm:text-xl font-black font-mono text-emerald-300 mt-1">
+              Rp {Math.round(stockValuation.totalRetailValuation).toLocaleString('id-ID')}
+            </div>
+            <p className="text-[11px] text-blue-200/80 mt-0.5">
+              Estimasi omset bila stok terjual habis
+            </p>
+          </div>
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-blue-200">
+              Potensi Laba Tersimpan
+            </span>
+            <div className="text-lg sm:text-xl font-black font-mono text-amber-300 mt-1">
+              Rp {Math.round(stockValuation.potentialGrossProfit).toLocaleString('id-ID')}
+            </div>
+            <p className="text-[11px] text-blue-200/80 mt-0.5">
+              Estimasi margin: {stockValuation.potentialMarginPercent}%
+            </p>
+          </div>
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-blue-200">
+              Kesehatan Persediaan
+            </span>
+            <div className="text-lg sm:text-xl font-black font-mono mt-1">
+              {stockValuation.lowStockCount} Menipis
+            </div>
+            <p className="text-[11px] text-rose-300 mt-0.5 font-semibold">
+              {stockValuation.outOfStockCount} SKU stok kosong (0)
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Konten Laporan: Paywall jika FREE */}
       {isLocked ? (
@@ -425,7 +508,7 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
             <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm relative overflow-hidden">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-500 uppercase tracking-wider truncate">
-                  {isLaundryMode ? 'Rata-rata Margin Layanan' : 'Rata-rata Margin Menu'}
+                  {isLaundryMode ? 'Rata-rata Margin Layanan' : isRetailMode ? 'Rata-rata Gross Margin SKU' : 'Rata-rata Margin Menu'}
                 </span>
                 <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-900 flex items-center justify-center shrink-0">
                   <Percent className="w-5 h-5 stroke-[2.5] shrink-0" />
@@ -438,13 +521,13 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
                 <p className="text-[11px] text-slate-500 mt-1 font-medium">
                   {fs.grossProfitMargin >= 50
                     ? 'Margin Sangat Sehat (>50%)'
-                    : fs.grossProfitMargin >= 30
-                    ? (isLaundryMode ? 'Margin Standar Laundry (30-50%)' : 'Margin Standar F&B (30-50%)')
-                    : 'Perlu Optimasi Harga (<30%)'}
+                    : fs.grossProfitMargin >= 20
+                    ? (isLaundryMode ? 'Margin Standar Laundry (30-50%)' : isRetailMode ? 'Margin Sehat Retail (20-50%)' : 'Margin Standar F&B (30-50%)')
+                    : 'Perlu Optimasi Harga (<20%)'}
                 </p>
               </div>
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                <span>{isLaundryMode ? 'Layanan Terlaris:' : 'Menu Bintang Terlaris:'}</span>
+                <span>{isLaundryMode ? 'Layanan Terlaris:' : isRetailMode ? 'SKU Terlaris:' : 'Menu Bintang Terlaris:'}</span>
                 <strong className="text-slate-800 truncate max-w-[120px]">
                   {data?.topProducts[0]?.name || '-'}
                 </strong>

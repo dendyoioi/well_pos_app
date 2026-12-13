@@ -587,7 +587,7 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
                 </div>
                 <div>
                   <h3 className="font-bold text-slate-900 text-base">Buat Purchase Request Baru</h3>
-                  <p className="text-xs text-slate-500">Pengajuan restock bahan baku/kebutuhan laundry</p>
+                  <p className="text-xs text-slate-500">Pengajuan restock barang dagangan, bahan baku, atau perlengkapan toko</p>
                 </div>
               </div>
               <button

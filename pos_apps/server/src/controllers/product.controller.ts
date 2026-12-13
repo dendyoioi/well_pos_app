@@ -1252,3 +1252,300 @@ export const bulkImportProducts = async (req: Request, res: Response) => {
     });
   }
 };
+
+const variantUpsertItemSchema = z.object({
+  id: z.string().uuid().optional(),
+  name: z.string().trim().min(1, 'Nama satuan/varian wajib diisi').max(60),
+  sku: z.string().trim().min(2, 'SKU satuan minimal 2 karakter').max(80),
+  barcode: z.string().trim().max(80).optional().nullable(),
+  price: z.number().min(0, 'Harga jual satuan tidak boleh negatif'),
+  inventoryQuantityMultiplier: z.number().positive('Konversi satuan harus lebih dari 0'),
+});
+
+const updateVariantsSchema = z.object({
+  variants: z.array(variantUpsertItemSchema),
+});
+
+/**
+ * Controller: Lookup Cepat Produk & Varian Berdasarkan Barcode atau SKU (Retail POS)
+ * @route GET /api/products/lookup-barcode?code=...&outletId=...
+ */
+export const lookupProductByBarcode = async (req: Request, res: Response) => {
+  try {
+    const userTenantId = req.user?.tenantId || req.tenantId;
+    if (!userTenantId) {
+      return res.status(401).json({ status: 'error', message: 'Konteks tenant tidak ditemukan.' });
+    }
+
+    const rawCode = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+    if (!rawCode) {
+      return res.status(400).json({ status: 'error', message: 'Parameter kode barcode atau SKU wajib diisi.' });
+    }
+
+    const targetOutletId = (typeof req.query.outletId === 'string' && req.query.outletId.trim()) || req.user?.outletId || undefined;
+    if (targetOutletId) {
+      const outletBelongsToTenant = await prisma.outlet.findFirst({
+        where: { id: targetOutletId, tenantId: userTenantId },
+        select: { id: true },
+      });
+      if (!outletBelongsToTenant) {
+        return res.status(403).json({ status: 'error', message: 'Akses toko / outlet ditolak.' });
+      }
+    }
+
+    const matchedVariant = await prisma.productVariant.findFirst({
+      where: {
+        tenantId: userTenantId,
+        isActive: true,
+        product: { isActive: true },
+        OR: [
+          { barcode: { equals: rawCode, mode: 'insensitive' } },
+          { sku: { equals: rawCode, mode: 'insensitive' } },
+        ],
+      },
+      include: {
+        product: { select: { id: true, name: true, unit: true, type: true } },
+      },
+    });
+
+    if (!matchedVariant) {
+      return res.status(404).json({
+        status: 'error',
+        message: `Produk dengan barcode / SKU "${rawCode}" tidak ditemukan.`,
+      });
+    }
+
+    const formattedProduct = await catalogReadAdapter.getProductById(
+      userTenantId,
+      matchedVariant.productId,
+      targetOutletId
+    );
+    if (!formattedProduct) {
+      return res.status(404).json({
+        status: 'error',
+        message: `Produk dengan barcode / SKU "${rawCode}" tidak tersedia.`,
+      });
+    }
+
+    const formattedVariant =
+      formattedProduct.variants?.find((v) => v.id === matchedVariant.id) || {
+        id: matchedVariant.id,
+        sku: matchedVariant.sku,
+        barcode: matchedVariant.barcode,
+        name: matchedVariant.name,
+        price: Number(matchedVariant.price),
+        inventoryQuantityMultiplier: Number(matchedVariant.inventoryQuantityMultiplier || 1),
+      };
+
+    return res.status(200).json({
+      status: 'success',
+      data: {
+        product: formattedProduct,
+        matchedVariant: formattedVariant,
+      },
+    });
+  } catch (error) {
+    console.error('Error saat lookup barcode produk:', error);
+    return res.status(500).json({
+      status: 'error',
+      message: 'Gagal mencari produk berdasarkan barcode.',
+    });
+  }
+};
+
+/**
+ * Controller: Sinkronisasi Varian Multi-Satuan Retail (misal: Pack 6 Pcs, Karton 24 Pcs)
+ * Seluruh satuan tambahan berbagi 1 inventoryItemId dasar yang sama sehingga pemotongan stok atomik.
+ * @route PUT /api/products/:id/variants
+ */
+export const updateProductVariants = async (req: Request, res: Response) => {
+  try {
+    const { id: productId } = req.params;
+    const userTenantId = req.user?.tenantId || req.tenantId;
+    if (!userTenantId) {
+      return res.status(401).json({ status: 'error', message: 'Konteks tenant tidak ditemukan.' });
+    }
+
+    const parseResult = updateVariantsSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Data satuan/varian tidak valid.',
+        errors: parseResult.error.flatten().fieldErrors,
+      });
+    }
+
+    const product = await prisma.product.findFirst({
+      where: { id: productId, tenantId: userTenantId },
+      include: {
+        variants: {
+          orderBy: [{ inventoryQuantityMultiplier: 'asc' }, { createdAt: 'asc' }],
+        },
+      },
+    });
+
+    if (!product) {
+      return res.status(404).json({ status: 'error', message: 'Produk tidak ditemukan.' });
+    }
+
+    const primaryVariant = product.variants.find((v) => v.isActive) || product.variants[0];
+    if (!primaryVariant) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Produk belum memiliki varian dasar. Simpan info dasar produk terlebih dahulu.',
+      });
+    }
+
+    const incomingVariants = parseResult.data.variants;
+
+    // Validasi duplikasi internal payload
+    const seenSkus = new Set<string>([primaryVariant.sku.toLowerCase()]);
+    const seenBarcodes = new Set<string>(
+      primaryVariant.barcode ? [primaryVariant.barcode.toLowerCase()] : []
+    );
+
+    for (const v of incomingVariants) {
+      const skuKey = v.sku.trim().toLowerCase();
+      if (seenSkus.has(skuKey)) {
+        return res.status(409).json({
+          status: 'error',
+          message: `SKU "${v.sku}" duplikat dengan satuan utama atau satuan lain pada produk ini.`,
+        });
+      }
+      seenSkus.add(skuKey);
+
+      const barcodeClean = v.barcode?.trim() || null;
+      if (barcodeClean) {
+        const bcKey = barcodeClean.toLowerCase();
+        if (seenBarcodes.has(bcKey)) {
+          return res.status(409).json({
+            status: 'error',
+            message: `Barcode "${barcodeClean}" duplikat dengan satuan utama atau satuan lain pada produk ini.`,
+          });
+        }
+        seenBarcodes.add(bcKey);
+      }
+    }
+
+    // Validasi konflik SKU / Barcode lintas produk dalam tenant yang sama
+    for (const v of incomingVariants) {
+      const skuConflict = await prisma.productVariant.findFirst({
+        where: {
+          tenantId: userTenantId,
+          sku: { equals: v.sku.trim(), mode: 'insensitive' },
+          ...(v.id ? { id: { not: v.id } } : {}),
+        },
+        select: { id: true, productId: true },
+      });
+      if (skuConflict && skuConflict.productId !== productId) {
+        return res.status(409).json({
+          status: 'error',
+          message: `SKU "${v.sku}" sudah digunakan oleh produk lain.`,
+        });
+      }
+
+      const barcodeClean = v.barcode?.trim() || null;
+      if (barcodeClean) {
+        const barcodeConflict = await prisma.productVariant.findFirst({
+          where: {
+            tenantId: userTenantId,
+            barcode: { equals: barcodeClean, mode: 'insensitive' },
+            ...(v.id ? { id: { not: v.id } } : {}),
+          },
+          select: { id: true, productId: true },
+        });
+        if (barcodeConflict && barcodeConflict.productId !== productId) {
+          return res.status(409).json({
+            status: 'error',
+            message: `Barcode "${barcodeClean}" sudah digunakan oleh produk lain.`,
+          });
+        }
+      }
+    }
+
+    const updatedVariants = await prisma.$transaction(async (tx) => {
+      const existingExtraIds = product.variants
+        .filter((v) => v.id !== primaryVariant.id)
+        .map((v) => v.id);
+      const keepIds = new Set<string>();
+
+      for (const item of incomingVariants) {
+        const barcodeClean = item.barcode?.trim() || null;
+        if (item.id && existingExtraIds.includes(item.id)) {
+          keepIds.add(item.id);
+          await tx.productVariant.update({
+            where: { id: item.id },
+            data: {
+              name: item.name.trim(),
+              sku: item.sku.trim(),
+              barcode: barcodeClean,
+              price: item.price,
+              inventoryQuantityMultiplier: item.inventoryQuantityMultiplier,
+              inventoryItemId: primaryVariant.inventoryItemId,
+              isActive: true,
+            },
+          });
+        } else {
+          const created = await tx.productVariant.create({
+            data: {
+              tenantId: userTenantId,
+              productId,
+              inventoryItemId: primaryVariant.inventoryItemId,
+              name: item.name.trim(),
+              sku: item.sku.trim(),
+              barcode: barcodeClean,
+              price: item.price,
+              inventoryQuantityMultiplier: item.inventoryQuantityMultiplier,
+              isActive: true,
+            },
+          });
+          keepIds.add(created.id);
+        }
+      }
+
+      // Soft-delete varian tambahan yang dihapus dari form agar riwayat order tetap aman
+      const idsToDeactivate = existingExtraIds.filter((eid) => !keepIds.has(eid));
+      if (idsToDeactivate.length > 0) {
+        await tx.productVariant.updateMany({
+          where: { id: { in: idsToDeactivate }, tenantId: userTenantId },
+          data: { isActive: false },
+        });
+      }
+
+      return tx.productVariant.findMany({
+        where: { productId, tenantId: userTenantId, isActive: true },
+        orderBy: [{ inventoryQuantityMultiplier: 'asc' }, { createdAt: 'asc' }],
+      });
+    });
+
+    await cacheService.delByPrefix(`cache:tenant:${userTenantId}:products`);
+
+    return res.status(200).json({
+      status: 'success',
+      message: 'Multi-satuan produk berhasil disimpan.',
+      data: {
+        variants: updatedVariants.map((v) => ({
+          id: v.id,
+          name: v.name,
+          sku: v.sku,
+          barcode: v.barcode,
+          price: Number(v.price),
+          inventoryQuantityMultiplier: Number(v.inventoryQuantityMultiplier || 1),
+          isActive: v.isActive,
+        })),
+      },
+    });
+  } catch (error: any) {
+    console.error('Error saat menyimpan multi-satuan produk:', error);
+    if (error?.code === 'P2002') {
+      return res.status(409).json({
+        status: 'error',
+        message: 'SKU atau Barcode sudah terdaftar pada produk/satuan lain.',
+      });
+    }
+    return res.status(500).json({
+      status: 'error',
+      message: 'Gagal menyimpan multi-satuan produk.',
+    });
+  }
+};

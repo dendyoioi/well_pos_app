@@ -39,7 +39,7 @@ import { exportOrdersToCsv } from '../utils/salesExportCsv';
 import { EmptyState, TableSkeleton, FloatingToast } from '../components/ui';
 import { PaymentItemsAuditView } from './PaymentItemsAuditView';
 import { api, authStorage } from '../services/api';
-import { checkIsLaundry } from '../utils/businessType';
+import { resolveBusinessVertical } from '../utils/businessType';
 
 import type { User as AuthUser } from '../types/auth';
 
@@ -81,9 +81,12 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   const isCashierRole = currentUser?.role === 'CASHIER';
 
   // Deteksi Vertikal Mode Laundry
-  const isLaundryMode = useMemo(() => {
-    return checkIsLaundry(activeOutlet, currentUser);
-  }, [activeOutlet, currentUser]);
+  const resolvedVertical = useMemo(
+    () => resolveBusinessVertical(activeOutlet, currentUser),
+    [activeOutlet, currentUser]
+  );
+  const isLaundryMode = resolvedVertical === 'LAUNDRY';
+  const isRetailMode = resolvedVertical === 'RETAIL';
 
   const [activeSubTab, setActiveSubTab] = useState<'invoices' | 'payment_items'>(
     initialSubTab || 'invoices'
@@ -1473,6 +1476,12 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
         }}
         order={orderForDetail}
         isLaundryMode={isLaundryMode}
+        isRetailMode={isRetailMode}
+        currentUserRole={currentUser?.role}
+        onReturnSuccess={(msg) => {
+          setToastMsg(msg);
+          loadOrders();
+        }}
         onViewReceipt={(ord) => {
           setDetailModalOpen(false);
           handleViewReceipt(ord);
