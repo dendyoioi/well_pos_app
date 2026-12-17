@@ -354,12 +354,21 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
     return `${dd}/${mm}/${yy} ${hh}.${min}`;
   };
 
+  const getShiftCashierLabel = (s: any): string => {
+    if (!s) return 'Kasir';
+    if (typeof s.cashierName === 'string' && s.cashierName.trim()) return s.cashierName.trim();
+    if (typeof s.cashier === 'string' && s.cashier.trim()) return s.cashier.trim();
+    if (s.cashier && typeof s.cashier.name === 'string' && s.cashier.name.trim()) return s.cashier.name.trim();
+    if (s.user && typeof s.user.name === 'string' && s.user.name.trim()) return s.user.name.trim();
+    return 'Kasir';
+  };
+
   const availableShiftOptions = useMemo(() => {
     const map = new Map<string, any>();
     if (currentShift?.id) {
       map.set(currentShift.id, {
         ...currentShift,
-        cashierName: currentShift.cashierName || currentShift.cashier || currentShift.user?.name || 'Kasir',
+        cashierName: getShiftCashierLabel(currentShift),
         status: currentShift.status || 'OPEN',
       });
     }
@@ -454,7 +463,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
 
   const dateRangeText = useMemo(() => {
     if (activeSelectedShift) {
-      const cashierLbl = activeSelectedShift.cashierName || activeSelectedShift.cashier || 'Kasir';
+      const cashierLbl = getShiftCashierLabel(activeSelectedShift);
       return `Shift #${String(activeSelectedShift.id).slice(0, 8)} (${cashierLbl})`;
     }
     if (datePreset === 'current_shift') return currentShift ? 'Shift Berjalan (Saat Ini)' : 'Shift Berjalan';
@@ -892,7 +901,7 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
               <option value="ALL">Semua Shift (Sesuai Periode)</option>
               {availableShiftOptions.map((s) => {
                 const shortId = String(s.id).slice(0, 8);
-                const cashierLbl = s.cashierName || s.cashier || 'Kasir';
+                const cashierLbl = getShiftCashierLabel(s);
                 const startLbl = formatCompactShiftTime(s.startTime);
                 const endLbl = s.endTime ? formatCompactShiftTime(s.endTime) : 'Aktif';
                 const statusIcon = s.status === 'OPEN' ? '🟢' : '🔒';
@@ -1004,7 +1013,7 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
               </span>{' '}
               • Kasir:{' '}
               <span className="font-bold">
-                {activeSelectedShift.cashierName || activeSelectedShift.cashier || 'Kasir'}
+                {getShiftCashierLabel(activeSelectedShift)}
               </span>{' '}
               • Buka:{' '}
               <span className="font-semibold">{formatCompactShiftTime(activeSelectedShift.startTime)}</span>

@@ -30,7 +30,15 @@ export const ZReportSlipPrintBody: React.FC<ZReportSlipPrintBodyProps> = ({
       <div className="space-y-1 text-[11px] border-b border-dashed border-slate-300 pb-3">
         <div className="flex justify-between">
           <span className="text-slate-500">Kasir:</span>
-          <span className="font-bold">{zReportData.cashier}</span>
+          <span className="font-bold">
+            {typeof zReportData.cashier === 'string' && zReportData.cashier.trim()
+              ? zReportData.cashier.trim()
+              : typeof (zReportData.cashier as any)?.name === 'string' && (zReportData.cashier as any).name.trim()
+                ? (zReportData.cashier as any).name.trim()
+                : typeof (zReportData as any).cashierName === 'string' && (zReportData as any).cashierName.trim()
+                  ? (zReportData as any).cashierName.trim()
+                  : 'Kasir'}
+          </span>
         </div>
         <div className="flex justify-between">
           <span className="text-slate-500">Buka Shift:</span>

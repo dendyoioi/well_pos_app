@@ -179,7 +179,15 @@ export const XReportModal: React.FC<XReportModalProps> = ({ isOpen, onClose }) =
               <div className="space-y-1 text-[11px] border-b border-dashed border-slate-300 pb-3">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Kasir:</span>
-                  <span className="font-bold">{data.cashier}</span>
+                  <span className="font-bold">
+                    {typeof data.cashier === 'string' && data.cashier.trim()
+                      ? data.cashier.trim()
+                      : typeof (data.cashier as any)?.name === 'string' && (data.cashier as any).name.trim()
+                        ? (data.cashier as any).name.trim()
+                        : typeof (data as any).cashierName === 'string' && (data as any).cashierName.trim()
+                          ? (data as any).cashierName.trim()
+                          : 'Kasir'}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Waktu Buka:</span>

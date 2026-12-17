@@ -408,7 +408,15 @@ export function buildXZReportEscPos(
 
   // 3. Info Shift & Kasir
   builder.align('left');
-  builder.twoColumns('Kasir:', reportData.cashier || '-');
+  const cashierLabel =
+    typeof reportData.cashier === 'string' && reportData.cashier.trim()
+      ? reportData.cashier.trim()
+      : typeof reportData.cashier?.name === 'string' && reportData.cashier.name.trim()
+        ? reportData.cashier.name.trim()
+        : typeof reportData.cashierName === 'string' && reportData.cashierName.trim()
+          ? reportData.cashierName.trim()
+          : '-';
+  builder.twoColumns('Kasir:', cashierLabel);
   if (reportData.shiftId) {
     builder.twoColumns('ID Shift:', `#${String(reportData.shiftId).slice(0, 8)}`);
   }
