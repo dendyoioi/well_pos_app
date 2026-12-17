@@ -998,7 +998,7 @@ export const checkoutOrder = async (req: Request, res: Response) => {
  */
 export const getOrders = async (req: Request, res: Response) => {
   try {
-    const { outletId, cashierId, channel, search, startDate, endDate, limit = '20', page = '1' } = req.query;
+    const { outletId, shiftId, cashierId, channel, search, startDate, endDate, limit = '20', page = '1' } = req.query;
 
     // Fix T1: Hapus req.query.tenantId — user input tidak boleh override konteks JWT
     let userTenantId: string | undefined = req.user?.tenantId || req.tenantId || (req.headers['x-tenant-id'] as string);
@@ -1022,16 +1022,20 @@ export const getOrders = async (req: Request, res: Response) => {
       effectiveOutletId = req.user.outletId;
     }
 
+    const parsedLimit = Math.max(1, Math.min(parseInt(limit as string, 10) || 20, 5000));
+    const parsedPage = Math.max(1, parseInt(page as string, 10) || 1);
+
     const result = await salesReadAdapter.getOrders({
       tenantId: userTenantId || '',
       outletId: (effectiveOutletId || '') as string,
+      shiftId: (shiftId as string) || undefined,
       cashierId: (cashierId as string) || undefined,
       channel: channel as string,
       search: search as string,
       startDate: startDate as string,
       endDate: endDate as string,
-      limit: parseInt(limit as string, 10),
-      page: parseInt(page as string, 10),
+      limit: parsedLimit,
+      page: parsedPage,
     });
 
     return res.status(200).json({

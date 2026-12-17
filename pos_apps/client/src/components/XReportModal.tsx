@@ -182,12 +182,28 @@ export const XReportModal: React.FC<XReportModalProps> = ({ isOpen, onClose }) =
                   <span className="font-bold">{data.cashier}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Jam Buka:</span>
-                  <span>{new Date(data.startTime).toLocaleTimeString('id-ID')}</span>
+                  <span className="text-slate-500">Waktu Buka:</span>
+                  <span>
+                    {new Date(data.startTime).toLocaleString('id-ID', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      year: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Waktu Cetak:</span>
-                  <span>{new Date(data.generatedAt).toLocaleTimeString('id-ID')}</span>
+                  <span>
+                    {new Date(data.generatedAt).toLocaleString('id-ID', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      year: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Status Shift:</span>

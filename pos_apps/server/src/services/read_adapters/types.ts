@@ -145,6 +145,7 @@ export interface StockMovementDTO {
 export interface GetOrdersQueryOptions {
   tenantId: string;
   outletId?: string;
+  shiftId?: string;
   cashierId?: string;
   channel?: string;
   search?: string;
@@ -158,6 +159,7 @@ export interface OrderListItemDTO {
   id: string;
   tenantId: string;
   outletId: string;
+  shiftId?: string | null;
   userId: string;
   customerId: string | null;
   invoiceNumber: string;

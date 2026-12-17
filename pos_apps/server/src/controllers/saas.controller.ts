@@ -440,7 +440,7 @@ export const registerClient = async (req: Request, res: Response) => {
           phone,
           passwordHash,
           pinHash: null,
-          role: Role.ADMIN,
+          role: Role.OWNER,
           isActive: true,
         },
       });
@@ -960,7 +960,11 @@ export const getSubscriptionStatus = async (req: Request, res: Response) => {
       isExpired = diffTime <= 0;
     }
 
-    const owner = tenant.users.find((u) => u.role === Role.ADMIN) || tenant.users[0] || null;
+    const owner =
+      tenant.users.find((u) => u.role === Role.OWNER) ||
+      tenant.users.find((u) => u.role === Role.ADMIN) ||
+      tenant.users[0] ||
+      null;
     const ownerFullName = owner
       ? `${owner.firstName || ''} ${owner.lastName || ''}`.trim() || owner.name || 'Owner'
       : 'Owner';
@@ -1244,7 +1248,10 @@ export const topUpSubscriptionTokens = async (req: Request, res: Response) => {
       },
     });
 
-    const owner = invoice.tenant.users?.find((u) => u.role === Role.ADMIN) || invoice.tenant.users?.[0];
+    const owner =
+      invoice.tenant.users?.find((u) => u.role === Role.OWNER) ||
+      invoice.tenant.users?.find((u) => u.role === Role.ADMIN) ||
+      invoice.tenant.users?.[0];
     const ownerFullName = owner
       ? `${owner.firstName || ''} ${owner.lastName || ''}`.trim() || owner.name || 'Owner'
       : 'Owner';
@@ -1477,7 +1484,10 @@ export const getSubscriptionInvoices = async (req: Request, res: Response) => {
     return res.status(200).json({
       status: 'success',
       data: invoices.map((inv: any) => {
-        const owner = inv.tenant?.users?.find((u: any) => u.role === Role.ADMIN) || inv.tenant?.users?.[0];
+        const owner =
+          inv.tenant?.users?.find((u: any) => u.role === Role.OWNER) ||
+          inv.tenant?.users?.find((u: any) => u.role === Role.ADMIN) ||
+          inv.tenant?.users?.[0];
         const ownerFullName = owner
           ? `${owner.firstName || ''} ${owner.lastName || ''}`.trim() || owner.name || 'Owner'
           : '-';

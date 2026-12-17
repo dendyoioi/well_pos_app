@@ -34,11 +34,27 @@ export const ZReportSlipPrintBody: React.FC<ZReportSlipPrintBodyProps> = ({
         </div>
         <div className="flex justify-between">
           <span className="text-slate-500">Buka Shift:</span>
-          <span>{new Date(zReportData.startTime).toLocaleTimeString('id-ID')}</span>
+          <span>
+            {new Date(zReportData.startTime).toLocaleString('id-ID', {
+              day: '2-digit',
+              month: '2-digit',
+              year: '2-digit',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </span>
         </div>
         <div className="flex justify-between">
           <span className="text-slate-500">Tutup Shift:</span>
-          <span>{new Date(zReportData.endTime).toLocaleTimeString('id-ID')}</span>
+          <span>
+            {new Date(zReportData.endTime).toLocaleString('id-ID', {
+              day: '2-digit',
+              month: '2-digit',
+              year: '2-digit',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </span>
         </div>
         <div className="flex justify-between">
           <span className="text-slate-500">Total Transaksi:</span>

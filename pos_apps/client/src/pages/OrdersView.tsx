@@ -97,6 +97,9 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   });
   const [selectedStatus, setSelectedStatus] = useState<OrderStatusFilter>('ALL');
   const [currentShift, setCurrentShift] = useState<any | null>(null);
+  const [shiftHistory, setShiftHistory] = useState<any[]>([]);
+  const [selectedShiftId, setSelectedShiftId] = useState<string>('ALL');
+  const [ordersMetaTotal, setOrdersMetaTotal] = useState<number>(0);
 
   const paymentItemsExportRef = useRef<{ exportCsv: () => void; exportPdf: () => void } | null>(null);
 
@@ -107,6 +110,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   }, [initialSubTab]);
 
   useEffect(() => {
+    setSelectedShiftId('ALL');
     api.getCurrentShift()
       .then((res) => {
         if (res && res.status === 'success' && res.data) {
@@ -116,6 +120,16 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
         }
       })
       .catch(() => setCurrentShift(null));
+
+    api.getShifts({ outletId: activeOutlet?.id, limit: 20 })
+      .then((res) => {
+        if (res && res.status === 'success' && Array.isArray(res.data)) {
+          setShiftHistory(res.data);
+        } else {
+          setShiftHistory([]);
+        }
+      })
+      .catch(() => setShiftHistory([]));
   }, [activeOutlet?.id]);
 
   const [orders, setOrders] = useState<Order[]>([]);
@@ -198,42 +212,54 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
     targetChannel?: string,
     targetPreset?: DatePreset,
     startD?: string,
-    endD?: string
+    endD?: string,
+    targetShiftId?: string
   ) => {
     setLoading(true);
     try {
       const channelParam = targetChannel !== undefined ? targetChannel : selectedChannel;
       const currentPreset = targetPreset !== undefined ? targetPreset : datePreset;
+      const effectiveShiftParam = targetShiftId !== undefined ? targetShiftId : selectedShiftId;
+      const activeShiftFilterId =
+        effectiveShiftParam && effectiveShiftParam !== 'ALL'
+          ? effectiveShiftParam
+          : currentPreset === 'current_shift' && currentShift?.id
+            ? currentShift.id
+            : undefined;
 
       let sDate: string | undefined;
       let eDate: string | undefined;
-      if (currentPreset === 'current_shift') {
-        if (currentShift?.startTime) {
-          sDate = toLocalDateStr(new Date(currentShift.startTime));
-          eDate = toLocalDateStr(new Date());
+      if (!activeShiftFilterId) {
+        if (currentPreset === 'current_shift') {
+          if (currentShift?.startTime) {
+            sDate = toLocalDateStr(new Date(currentShift.startTime));
+            eDate = toLocalDateStr(new Date());
+          } else {
+            sDate = toLocalDateStr(new Date());
+            eDate = toLocalDateStr(new Date());
+          }
+        } else if (currentPreset === 'custom') {
+          sDate = startD !== undefined ? startD : customStart;
+          eDate = endD !== undefined ? endD : customEnd;
         } else {
-          sDate = toLocalDateStr(new Date());
-          eDate = toLocalDateStr(new Date());
+          const range = getPresetRange(currentPreset);
+          sDate = range.start;
+          eDate = range.end;
         }
-      } else if (currentPreset === 'custom') {
-        sDate = startD !== undefined ? startD : customStart;
-        eDate = endD !== undefined ? endD : customEnd;
-      } else {
-        const range = getPresetRange(currentPreset);
-        sDate = range.start;
-        eDate = range.end;
       }
 
       const res = await api.getOrders({
         search: search.trim() || undefined,
         channel: channelParam,
         outletId: activeOutlet?.id,
+        shiftId: activeShiftFilterId,
         startDate: sDate,
         endDate: eDate,
-        limit: 200,
+        limit: 2000,
       });
       if (res.status === 'success') {
         setOrders(res.data);
+        setOrdersMetaTotal(Number(res.meta?.total ?? res.data.length));
       }
     } catch (err) {
       console.error('Gagal mengambil daftar pesanan:', err);
@@ -243,7 +269,12 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   };
 
   useEffect(() => {
-    loadOrders();
+    const nextPreset: DatePreset = datePreset === 'current_shift' ? 'today' : datePreset;
+    if (datePreset === 'current_shift') {
+      setDatePreset('today');
+    }
+    setSelectedShiftId('ALL');
+    loadOrders(undefined, nextPreset, undefined, undefined, 'ALL');
   }, [activeOutlet?.id]);
 
   const [registeredCashiers, setRegisteredCashiers] = useState<string[]>([]);
@@ -311,8 +342,66 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
     );
   }, [orders, selectedCashier]);
 
-  // 2. Filter Shift Berjalan (jika preset active)
+  const formatCompactShiftTime = (dateInput?: string | Date | null) => {
+    if (!dateInput) return '-';
+    const d = new Date(dateInput);
+    if (Number.isNaN(d.getTime())) return '-';
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yy = String(d.getFullYear()).slice(-2);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return `${dd}/${mm}/${yy} ${hh}.${min}`;
+  };
+
+  const availableShiftOptions = useMemo(() => {
+    const map = new Map<string, any>();
+    if (currentShift?.id) {
+      map.set(currentShift.id, {
+        ...currentShift,
+        cashierName: currentShift.cashierName || currentShift.cashier || currentShift.user?.name || 'Kasir',
+        status: currentShift.status || 'OPEN',
+      });
+    }
+    shiftHistory.forEach((s) => {
+      if (s?.id && !map.has(s.id)) {
+        map.set(s.id, s);
+      }
+    });
+    return Array.from(map.values());
+  }, [currentShift, shiftHistory]);
+
+  const activeSelectedShift = useMemo(() => {
+    if (selectedShiftId && selectedShiftId !== 'ALL') {
+      return availableShiftOptions.find((s) => s.id === selectedShiftId) || null;
+    }
+    if (datePreset === 'current_shift' && currentShift?.id) {
+      return availableShiftOptions.find((s) => s.id === currentShift.id) || currentShift;
+    }
+    return null;
+  }, [selectedShiftId, datePreset, currentShift, availableShiftOptions]);
+
+  const isCrossDayActiveShift = useMemo(() => {
+    if (!activeSelectedShift?.startTime) return false;
+    const startStr = toLocalDateStr(new Date(activeSelectedShift.startTime));
+    const endStr = toLocalDateStr(new Date(activeSelectedShift.endTime || Date.now()));
+    return startStr !== endStr;
+  }, [activeSelectedShift]);
+
+  // 2. Filter Shift (Shift spesifik dari Riwayat/Berjalan atau preset current_shift)
   const shiftFilteredOrders = useMemo(() => {
+    if (selectedShiftId && selectedShiftId !== 'ALL') {
+      return cashierFilteredOrders.filter((o) => {
+        if (o.shiftId) return o.shiftId === selectedShiftId;
+        if (activeSelectedShift?.startTime) {
+          const created = new Date(o.createdAt).getTime();
+          const start = new Date(activeSelectedShift.startTime).getTime();
+          const end = activeSelectedShift.endTime ? new Date(activeSelectedShift.endTime).getTime() : Date.now();
+          return created >= start && created <= end;
+        }
+        return true;
+      });
+    }
     if (datePreset === 'current_shift' && currentShift) {
       return cashierFilteredOrders.filter((o) => {
         if (o.shiftId && currentShift.id) {
@@ -322,7 +411,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
       });
     }
     return cashierFilteredOrders;
-  }, [cashierFilteredOrders, datePreset, currentShift]);
+  }, [cashierFilteredOrders, selectedShiftId, activeSelectedShift, datePreset, currentShift]);
 
   // 3. Hitung Jumlah Status untuk Pill Filter
   const statusCounts = useMemo(() => {
@@ -364,6 +453,10 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   }, [shiftFilteredOrders, selectedStatus]);
 
   const dateRangeText = useMemo(() => {
+    if (activeSelectedShift) {
+      const cashierLbl = activeSelectedShift.cashierName || activeSelectedShift.cashier || 'Kasir';
+      return `Shift #${String(activeSelectedShift.id).slice(0, 8)} (${cashierLbl})`;
+    }
     if (datePreset === 'current_shift') return currentShift ? 'Shift Berjalan (Saat Ini)' : 'Shift Berjalan';
     if (datePreset === 'today') return 'Hari Ini';
     if (datePreset === '7days') return '7 Hari Terakhir';
@@ -371,12 +464,12 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
     if (datePreset === 'thismonth') return 'Bulan Ini';
     if (datePreset === 'custom') return `${customStart} s/d ${customEnd}`;
     return 'Semua Periode';
-  }, [datePreset, currentShift, customStart, customEnd]);
+  }, [activeSelectedShift, datePreset, currentShift, customStart, customEnd]);
 
   // Reset pagination ke halaman 1 saat filter atau pencarian berubah
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, selectedChannel, selectedCashier, selectedStatus, datePreset, customStart, customEnd]);
+  }, [search, selectedChannel, selectedCashier, selectedShiftId, selectedStatus, datePreset, customStart, customEnd]);
 
   const totalPages = Math.max(1, Math.ceil(filteredOrders.length / pageSize));
   const safeCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
@@ -720,9 +813,9 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
         </button>
       </div>
 
-      {/* Global Toolbar Filters (Saluran, Kasir, Rentang Tanggal) - Bersama untuk Kedua Sub-Tab */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 bg-slate-50/80 p-2.5 rounded-2xl border border-slate-200">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full lg:w-auto min-w-0">
+      {/* Global Toolbar Filters (Saluran, Kasir, Shift, Rentang Tanggal) - Bersama untuk Kedua Sub-Tab */}
+      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5 bg-slate-50/80 p-2.5 rounded-2xl border border-slate-200">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full xl:w-auto min-w-0">
           {/* Dropdown Filter Saluran Pesanan */}
           <div className="relative flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 h-10 w-full sm:w-auto max-w-full min-w-0 shadow-2xs">
             <Filter className="w-4 h-4 text-blue-900 shrink-0" />
@@ -775,10 +868,47 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
               </span>
             )}
           </div>
+
+          {/* Filter Shift (Shift Berjalan & Riwayat Shift Ditutup untuk Rekonsiliasi Z-Report 1:1) */}
+          <div className="relative flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 h-10 w-full sm:w-auto sm:max-w-[320px] max-w-full min-w-0 shadow-2xs">
+            <Clock className="w-4 h-4 text-blue-900 shrink-0" />
+            <span className="text-xs font-bold text-slate-600 shrink-0">Shift:</span>
+            <select
+              value={selectedShiftId}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSelectedShiftId(val);
+                if (val !== 'ALL') {
+                  if (!isCashierRole) setSelectedCashier('ALL');
+                  loadOrders(selectedChannel, datePreset, undefined, undefined, val);
+                } else {
+                  const nextPreset = datePreset === 'current_shift' ? 'today' : datePreset;
+                  if (datePreset === 'current_shift') setDatePreset('today');
+                  loadOrders(selectedChannel, nextPreset, undefined, undefined, 'ALL');
+                }
+              }}
+              className="bg-transparent text-xs font-bold text-blue-950 outline-none cursor-pointer pr-10 min-w-0 flex-1 truncate appearance-none"
+            >
+              <option value="ALL">Semua Shift (Sesuai Periode)</option>
+              {availableShiftOptions.map((s) => {
+                const shortId = String(s.id).slice(0, 8);
+                const cashierLbl = s.cashierName || s.cashier || 'Kasir';
+                const startLbl = formatCompactShiftTime(s.startTime);
+                const endLbl = s.endTime ? formatCompactShiftTime(s.endTime) : 'Aktif';
+                const statusIcon = s.status === 'OPEN' ? '🟢' : '🔒';
+                return (
+                  <option key={s.id} value={s.id}>
+                    {statusIcon} #{shortId} • {cashierLbl} ({startLbl} - {endLbl})
+                  </option>
+                );
+              })}
+            </select>
+            <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+          </div>
         </div>
 
         {/* Dropdown Filter Periode / Tanggal */}
-        <div className="relative w-full sm:w-auto">
+        <div className="relative w-full sm:w-auto shrink-0">
           <button
             type="button"
             onClick={() => setShowDateDrop((v) => !v)}
@@ -786,7 +916,13 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
           >
             <div className="flex items-center gap-2 min-w-0 truncate">
               <Calendar className="w-4 h-4 text-blue-900 shrink-0" />
-              <span className="truncate">{datePreset !== 'custom' ? PRESET_LABELS[datePreset] : `${customStart} s/d ${customEnd}`}</span>
+              <span className="truncate">
+                {selectedShiftId !== 'ALL'
+                  ? `Shift #${selectedShiftId.slice(0, 8)}`
+                  : datePreset !== 'custom'
+                    ? PRESET_LABELS[datePreset]
+                    : `${customStart} s/d ${customEnd}`}
+              </span>
             </div>
             <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
           </button>
@@ -802,13 +938,15 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
                   type="button"
                   onClick={() => {
                     setDatePreset(p);
+                    const nextShiftId = p === 'current_shift' && currentShift?.id ? currentShift.id : 'ALL';
+                    setSelectedShiftId(nextShiftId);
                     if (p !== 'custom') {
                       setShowDateDrop(false);
-                      loadOrders(selectedChannel, p);
+                      loadOrders(selectedChannel, p, undefined, undefined, nextShiftId);
                     }
                   }}
                   className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-bold transition-all ${
-                    datePreset === p
+                    datePreset === p && selectedShiftId === 'ALL'
                       ? 'bg-blue-50 text-blue-900'
                       : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                   }`}
@@ -841,7 +979,8 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
                     type="button"
                     onClick={() => {
                       setShowDateDrop(false);
-                      loadOrders(selectedChannel, 'custom', customStart, customEnd);
+                      setSelectedShiftId('ALL');
+                      loadOrders(selectedChannel, 'custom', customStart, customEnd, 'ALL');
                     }}
                     className="w-full mt-1 py-1.5 bg-blue-900 hover:bg-blue-800 text-white rounded-lg text-xs font-bold transition-all shadow-xs"
                   >
@@ -853,6 +992,64 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
           )}
         </div>
       </div>
+
+      {/* Info Banner Rekonsiliasi Shift Aktif / Terpilih */}
+      {activeSelectedShift && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-blue-50/90 border border-blue-200 text-xs text-blue-950">
+          <div className="flex items-start sm:items-center gap-2 min-w-0">
+            <Clock className="w-4 h-4 text-blue-800 shrink-0 mt-0.5 sm:mt-0" />
+            <div className="leading-snug">
+              <span className="font-black">
+                Rekonsiliasi Shift #{String(activeSelectedShift.id).slice(0, 8)}
+              </span>{' '}
+              • Kasir:{' '}
+              <span className="font-bold">
+                {activeSelectedShift.cashierName || activeSelectedShift.cashier || 'Kasir'}
+              </span>{' '}
+              • Buka:{' '}
+              <span className="font-semibold">{formatCompactShiftTime(activeSelectedShift.startTime)}</span>
+              {activeSelectedShift.endTime ? (
+                <>
+                  {' '}• Tutup:{' '}
+                  <span className="font-semibold">{formatCompactShiftTime(activeSelectedShift.endTime)}</span>
+                </>
+              ) : (
+                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-black">
+                  OPEN
+                </span>
+              )}
+              {isCrossDayActiveShift && (
+                <span className="block sm:inline sm:ml-1.5 text-[11px] font-semibold text-blue-800">
+                  (Shift lintas hari — seluruh nota sebelum & sesudah tengah malam ditampilkan 100% sesuai Z-Report)
+                </span>
+              )}
+            </div>
+          </div>
+          {selectedShiftId !== 'ALL' && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedShiftId('ALL');
+                const nextPreset = datePreset === 'current_shift' ? 'today' : datePreset;
+                if (datePreset === 'current_shift') setDatePreset('today');
+                loadOrders(selectedChannel, nextPreset, undefined, undefined, 'ALL');
+              }}
+              className="self-start sm:self-center shrink-0 px-2.5 py-1 rounded-lg bg-white border border-blue-200 hover:bg-blue-100 text-[11px] font-bold text-blue-900 cursor-pointer"
+            >
+              Reset Filter Shift
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Peringatan Batas Limit Query jika total di server melebihi 2000 */}
+      {ordersMetaTotal > orders.length && orders.length > 0 && (
+        <div className="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium">
+          Menampilkan <strong>{orders.length}</strong> transaksi terbaru dari total{' '}
+          <strong>{ordersMetaTotal}</strong> transaksi pada periode ini. Gunakan{' '}
+          <strong>Filter Shift</strong> atau persempit rentang tanggal untuk rekonsiliasi 100% lengkap.
+        </div>
+      )}
 
       {/* Sub-Tab Content Switcher */}
       {activeSubTab === 'invoices' ? (

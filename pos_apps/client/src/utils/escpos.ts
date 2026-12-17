@@ -382,17 +382,29 @@ export function buildXZReportEscPos(
   }
   builder.divider('=');
 
-  // 2. Judul Laporan
+  // 2. Judul Laporan (<= 24 karakter agar dijamin 1 baris di semua printer 58mm)
   builder.bold(true);
   if (type === 'X') {
-    builder.line('*** LAPORAN BERJALAN (X-REPORT) ***');
+    builder.line('LAPORAN SHIFT (X-REPORT)');
     builder.line('STATUS: SHIFT SEDANG BERJALAN');
   } else {
-    builder.line('*** LAPORAN TUTUP SHIFT (Z-REPORT) ***');
+    builder.line('TUTUP SHIFT (Z-REPORT)');
     builder.line('STATUS: SHIFT RESMI DITUTUP');
   }
   builder.bold(false);
   builder.divider('-');
+
+  // Helper format DD/MM/YY HH.mm (14 karakter, muat 1 baris di 58mm/32 kolom)
+  const formatShiftDateTime = (dateInput: string | Date): string => {
+    const d = new Date(dateInput);
+    if (Number.isNaN(d.getTime())) return '-';
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yy = String(d.getFullYear()).slice(-2);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return `${dd}/${mm}/${yy} ${hh}.${min}`;
+  };
 
   // 3. Info Shift & Kasir
   builder.align('left');
@@ -401,15 +413,12 @@ export function buildXZReportEscPos(
     builder.twoColumns('ID Shift:', `#${String(reportData.shiftId).slice(0, 8)}`);
   }
   if (reportData.startTime) {
-    const startStr = new Date(reportData.startTime).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-    builder.twoColumns('Waktu Buka:', startStr);
+    builder.twoColumns('Buka:', formatShiftDateTime(reportData.startTime));
   }
   if (type === 'Z' && reportData.endTime) {
-    const endStr = new Date(reportData.endTime).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-    builder.twoColumns('Waktu Tutup:', endStr);
+    builder.twoColumns('Tutup:', formatShiftDateTime(reportData.endTime));
   } else if (reportData.generatedAt) {
-    const genStr = new Date(reportData.generatedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-    builder.twoColumns('Dicetak:', genStr);
+    builder.twoColumns('Dicetak:', formatShiftDateTime(reportData.generatedAt));
   }
 
   builder.divider('-');
