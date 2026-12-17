@@ -397,7 +397,7 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
               </span>
               <span className="ml-1 text-[11px] opacity-90">
                 {!isOnline
-                  ? `Bisa transaksi tunai & cetak struk${lastCatalogSyncAt ? ` • Katalog: ${formatCacheTime(lastCatalogSyncAt)}` : ''}`
+                  ? `Bisa transaksi Tunai/QRIS statis & cetak struk${lastCatalogSyncAt ? ` • Katalog: ${formatCacheTime(lastCatalogSyncAt)}` : ''}`
                   : `${pendingOfflineCount} antrean offline`}
               </span>
             </div>

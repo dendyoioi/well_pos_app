@@ -470,11 +470,11 @@ export const LaundryQuickDropoffModal: React.FC<LaundryQuickDropoffModalProps> =
 
     const isDigitalOrWallet =
       paymentChoice !== 'UNPAID' &&
-      ['QRIS', 'TRANSFER', 'CUSTOMER_DEPOSIT', 'LAUNDRY_QUOTA'].includes(paymentMethod);
+      ['TRANSFER', 'CUSTOMER_DEPOSIT', 'LAUNDRY_QUOTA'].includes(paymentMethod);
 
     if (!navigator.onLine && isDigitalOrWallet) {
       setErrorMsg(
-        'Pembayaran digital atau saldo deposit / kuota membutuhkan koneksi internet aktif. Gunakan metode Tunai atau Bayar Nanti saat offline.'
+        'Pembayaran transfer atau saldo deposit / kuota membutuhkan koneksi internet aktif. Gunakan metode Tunai, QRIS Statis, atau Bayar Nanti saat offline.'
       );
       return;
     }
@@ -680,7 +680,7 @@ export const LaundryQuickDropoffModal: React.FC<LaundryQuickDropoffModalProps> =
       } else if ((res as any)?.offline === true) {
         if (isDigitalOrWallet) {
           setErrorMsg(
-            'Pembayaran digital atau saldo deposit / kuota membutuhkan koneksi internet aktif. Gunakan metode Tunai atau Bayar Nanti saat offline.'
+            'Pembayaran transfer atau saldo deposit / kuota membutuhkan koneksi internet aktif. Gunakan metode Tunai, QRIS Statis, atau Bayar Nanti saat offline.'
           );
         } else {
           await completeOfflineDropoff();
@@ -698,7 +698,7 @@ export const LaundryQuickDropoffModal: React.FC<LaundryQuickDropoffModalProps> =
       if (isNetworkFailure) {
         if (isDigitalOrWallet) {
           setErrorMsg(
-            'Pembayaran digital atau saldo deposit / kuota membutuhkan koneksi internet aktif. Gunakan metode Tunai atau Bayar Nanti saat offline.'
+            'Pembayaran transfer atau saldo deposit / kuota membutuhkan koneksi internet aktif. Gunakan metode Tunai, QRIS Statis, atau Bayar Nanti saat offline.'
           );
         } else {
           try {

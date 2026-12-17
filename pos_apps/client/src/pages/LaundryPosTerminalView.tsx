@@ -1319,14 +1319,13 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
     }
 
     const isDigitalOrWallet = paymentChoice !== 'UNPAID' && (
-      paymentMethod === 'QRIS' ||
       paymentMethod === 'TRANSFER' ||
       paymentMethod === 'CUSTOMER_DEPOSIT' ||
       paymentMethod === 'LAUNDRY_QUOTA'
     );
 
     if (!navigator.onLine && isDigitalOrWallet) {
-      dialog.toast('Pembayaran digital/wallet memerlukan koneksi internet aktif. Gunakan metode Tunai atau Bayar Nanti saat offline.', 'error');
+      dialog.toast('Pembayaran transfer/saldo deposit/kuota memerlukan koneksi internet aktif. Gunakan metode Tunai, QRIS Statis, atau Bayar Nanti saat offline.', 'error');
       return;
     }
 

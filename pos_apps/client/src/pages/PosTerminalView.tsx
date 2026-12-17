@@ -1942,17 +1942,6 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
       };
 
       const allPayments: PaymentPayload[] = payments && payments.length > 0 ? payments : (payment ? [payment] : []);
-      const requiresInternet = allPayments.some((p) => p.method === 'QRIS');
-
-      if (!navigator.onLine && requiresInternet) {
-        dialog.alert({
-          title: 'Koneksi Offline',
-          message: 'Pembayaran QRIS memerlukan koneksi internet aktif untuk verifikasi gateway. Silakan gunakan metode pembayaran Tunai (Cash) saat offline.',
-          variant: 'warning',
-        });
-        setCheckoutLoading(false);
-        return;
-      }
 
       const clientUuid = generateIdempotencyKey();
 
@@ -2130,7 +2119,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
               'info'
             );
           }
-        } else if ((res as any)?.offline === true && !requiresInternet) {
+        } else if ((res as any)?.offline === true) {
           await completeOfflineOrder();
         } else {
           const resObj = res as any;
@@ -2147,7 +2136,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           String(networkErr?.message || '').toLowerCase().includes('fetch') ||
           String(networkErr?.message || '').toLowerCase().includes('network');
 
-        if (isNetworkFailure && !requiresInternet) {
+        if (isNetworkFailure) {
           await completeOfflineOrder();
         } else {
           dialog.alert({
@@ -2384,7 +2373,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
                   </span>
                   <span className="ml-2 font-medium">
                     {!isOnline
-                      ? 'Kasir tetap dapat memproses pembayaran Tunai dan mencetak struk fisik lokal.'
+                      ? 'Kasir tetap dapat memproses pembayaran Tunai maupun QRIS Statis dan mencetak struk fisik lokal.'
                       : `${pendingOfflineCount} transaksi offline tersimpan di perangkat ini.`}
                   </span>
                   {!isOnline && lastCatalogSyncAt && (
