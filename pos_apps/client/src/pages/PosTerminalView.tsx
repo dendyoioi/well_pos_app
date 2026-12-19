@@ -424,6 +424,31 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
     return map;
   }, [openTabs, unpaidQrOrders]);
 
+  const normalizeRestoredModifiers = (rawMods: any): { groupName: string; option: any }[] | undefined => {
+    if (!Array.isArray(rawMods) || rawMods.length === 0) return undefined;
+    return rawMods.map((m: any) => {
+      if (m && m.option) {
+        return {
+          groupName: m.groupName || m.group_name || 'Topping',
+          option: {
+            ...m.option,
+            priceDelta: Number(
+              m.option.priceDelta ?? m.option.priceAdjustment ?? m.option.price_adjustment ?? 0
+            ),
+          },
+        };
+      }
+      return {
+        groupName: m?.group_name || m?.groupName || 'Topping',
+        option: {
+          id: m?.id,
+          name: m?.name || 'Pilihan',
+          priceDelta: Number(m?.price_adjustment ?? m?.priceDelta ?? m?.priceAdjustment ?? 0),
+        },
+      };
+    });
+  };
+
   const handlePullQrOrder = (order: QrLiveOrder) => {
     const newCartItems: CartItem[] = [];
     (order.items || []).forEach((item) => {
@@ -433,6 +458,9 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           (item.productId && p.id === item.productId) ||
           (p.name && item.productName && p.name.toLowerCase() === item.productName.toLowerCase())
       );
+      const selectedModifiers = normalizeRestoredModifiers(
+        (item as any).modifiersSnapshot || (item as any).modifiers || (item as any).selectedModifiers
+      );
       if (matched) {
         newCartItems.push({
           cartItemId: `item_qr_${item.id || Date.now()}_${Math.random()}`,
@@ -440,6 +468,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           quantity: item.quantity || 1,
           discountAmount: 0,
           itemNote: item.notes || (item.variantName ? `Varian: ${item.variantName}` : undefined),
+          selectedModifiers,
           customPrice: Number(item.unitPrice) || matched.price || matched.basePrice,
         });
       } else {
@@ -462,6 +491,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           quantity: item.quantity || 1,
           discountAmount: 0,
           itemNote: item.notes || item.variantName,
+          selectedModifiers,
           customPrice: Number(item.unitPrice) || 0,
         });
       }
@@ -533,12 +563,17 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           (item.productId && p.id === item.productId) ||
           (p.name && pName && p.name.toLowerCase() === pName.toLowerCase())
       );
+      const selectedModifiers = normalizeRestoredModifiers(
+        (item as any).modifiersSnapshot || (item as any).modifiers || (item as any).selectedModifiers
+      );
       if (matched) {
         newCartItems.push({
           cartItemId: `item_append_${item.id || Date.now()}_${Math.random()}`,
           product: matched,
           quantity: item.quantity || 1,
           discountAmount: item.discountAmount || 0,
+          itemNote: item.notes || undefined,
+          selectedModifiers,
           customPrice: Number(item.unitPrice) || matched.price || matched.basePrice,
         });
       } else {
@@ -560,6 +595,8 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           },
           quantity: item.quantity || 1,
           discountAmount: item.discountAmount || 0,
+          itemNote: item.notes || undefined,
+          selectedModifiers,
           customPrice: Number(item.unitPrice) || 0,
         });
       }
@@ -1441,13 +1478,17 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
         channel: orderChannel,
         tableNumber: tableNumber ? tableNumber.trim() : undefined,
         items: cart.map((i) => ({
+          cartItemId: i.cartItemId,
           productId: i.product.id,
           name: i.product.name,
           quantity: i.quantity,
-          unitPrice: i.customPrice || i.product.price || i.product.basePrice || 0,
+          unitPrice: getEffectiveItemPricing(i).price,
+          customPrice: i.customPrice,
           discountAmount: i.discountAmount || 0,
           itemNote: i.itemNote,
+          selectedVariant: i.selectedVariant,
           selectedModifiers: i.selectedModifiers,
+          selectedBundleItemIds: (i as any).selectedBundleItemIds,
         })),
         onDemandQuantities: Object.keys(onDemandQuantities).length > 0 ? onDemandQuantities : undefined,
         appliedPromotion: appliedPromotion || undefined,
@@ -1498,31 +1539,81 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
     const restoredCart: CartItem[] = [];
     for (const item of rawItems) {
       const found = products.find((p) => p.id === item.productId);
+      const normalizedModifiers = normalizeRestoredModifiers((item as any).selectedModifiers);
+      const selectedVariant = (item as any).selectedVariant;
+      const selectedBundleItemIds = Array.isArray((item as any).selectedBundleItemIds)
+        ? (item as any).selectedBundleItemIds
+        : undefined;
+      const modifierExtra = (normalizedModifiers || []).reduce(
+        (acc, m) => acc + Number(m?.option?.priceDelta || 0),
+        0
+      );
+      const hasComplexSelection =
+        Boolean(normalizedModifiers && normalizedModifiers.length > 0) ||
+        Boolean(selectedBundleItemIds && selectedBundleItemIds.length > 0) ||
+        Boolean(selectedVariant);
+      const restoredCartItemId =
+        (item as any).cartItemId ||
+        (hasComplexSelection
+          ? `${item.productId}_hold_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+          : undefined);
+
       if (found) {
+        const baseProductPrice = Number(selectedVariant?.price ?? found.price ?? found.basePrice ?? 0);
+        let restoredCustomPrice: number | undefined;
+        if ((item as any).customPrice !== undefined && (item as any).customPrice !== null) {
+          restoredCustomPrice = Number((item as any).customPrice);
+        } else if (
+          (normalizedModifiers && normalizedModifiers.length > 0) ||
+          (selectedBundleItemIds && selectedBundleItemIds.length > 0)
+        ) {
+          restoredCustomPrice =
+            Number(item.unitPrice) > 0 ? Number(item.unitPrice) : baseProductPrice + modifierExtra;
+        } else if (
+          Number(item.unitPrice) > 0 &&
+          Number(item.unitPrice) !== baseProductPrice &&
+          !(found.priceTiers && found.priceTiers.length > 0)
+        ) {
+          restoredCustomPrice = Number(item.unitPrice);
+        }
+
         restoredCart.push({
+          cartItemId: restoredCartItemId,
           product: found,
           quantity: item.quantity,
           discountAmount: item.discountAmount || 0,
           itemNote: (item as any).itemNote || (item as any).note,
-          selectedModifiers: (item as any).selectedModifiers,
-        });
+          selectedVariant,
+          selectedModifiers: normalizedModifiers,
+          ...(selectedBundleItemIds ? { selectedBundleItemIds } : {}),
+          ...(restoredCustomPrice !== undefined ? { customPrice: restoredCustomPrice } : {}),
+        } as CartItem);
       } else {
         // Fallback: pulihkan item dari data snapshot agar item pelanggan tidak hilang jika sedang difilter
+        const fallbackPrice =
+          (item as any).customPrice !== undefined && (item as any).customPrice !== null
+            ? Number((item as any).customPrice)
+            : Number(item.unitPrice || 0);
         restoredCart.push({
+          cartItemId: restoredCartItemId,
           product: {
             id: item.productId,
             name: item.name || 'Produk',
-            price: item.unitPrice || 0,
-            basePrice: item.unitPrice || 0,
+            price: fallbackPrice,
+            basePrice: fallbackPrice,
             sku: '',
-            category: 'Menu',
+            unit: 'Pcs',
+            category: { id: 'default', name: 'Menu' },
             stock: 9999,
           } as any,
           quantity: item.quantity,
           discountAmount: item.discountAmount || 0,
           itemNote: (item as any).itemNote || (item as any).note,
-          selectedModifiers: (item as any).selectedModifiers,
-        });
+          selectedVariant,
+          selectedModifiers: normalizedModifiers,
+          ...(selectedBundleItemIds ? { selectedBundleItemIds } : {}),
+          customPrice: fallbackPrice,
+        } as CartItem);
       }
     }
 
@@ -1687,6 +1778,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
       const payload: OpenTabPayload = {
         items: cart.map((i) => ({
           productId: i.product.id,
+          variantId: i.selectedVariant?.id || i.product.variants?.[0]?.id || undefined,
           quantity: i.quantity,
           discountAmount: i.discountAmount,
           notes: i.itemNote,
@@ -1759,13 +1851,34 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           (item.productId && p.id === item.productId) ||
           (p.name && item.productName && p.name.toLowerCase() === item.productName.toLowerCase())
       );
+      const selectedModifiers = normalizeRestoredModifiers(
+        (item as any).modifiersSnapshot || (item as any).modifiers || (item as any).selectedModifiers
+      );
       if (matched) {
+        const matchedVariant = item.variantId
+          ? matched.variants?.find((v) => v.id === item.variantId)
+          : undefined;
         newCartItems.push({
           cartItemId: `item_tab_${item.id || Date.now()}_${Math.random()}`,
           product: matched,
           quantity: item.quantity || 1,
           discountAmount: item.discountAmount || 0,
-          itemNote: item.notes || (item.variantName ? `Varian: ${item.variantName}` : undefined),
+          itemNote:
+            item.notes ||
+            (item.variantName && item.variantName !== 'Standar' && item.variantName !== 'Default'
+              ? `Varian: ${item.variantName}`
+              : undefined),
+          selectedVariant: matchedVariant
+            ? {
+                id: matchedVariant.id,
+                name: matchedVariant.name,
+                sku: matchedVariant.sku,
+                barcode: matchedVariant.barcode,
+                price: matchedVariant.price,
+                inventoryQuantityMultiplier: matchedVariant.inventoryQuantityMultiplier,
+              }
+            : undefined,
+          selectedModifiers,
           customPrice: Number(item.unitPrice) || matched.price || matched.basePrice,
         });
       } else {
@@ -1788,6 +1901,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           quantity: item.quantity || 1,
           discountAmount: item.discountAmount || 0,
           itemNote: item.notes || item.variantName || undefined,
+          selectedModifiers,
           customPrice: Number(item.unitPrice) || 0,
         });
       }

@@ -1863,36 +1863,123 @@ export const createOpenTabOrder = async (req: Request, res: Response) => {
       }
     }
 
-    // Ambil data produk dari database
-    const productIds = items.map((i) => i.productId);
+    // Ambil data produk & varian dari database
+    const uniqueProductIds = Array.from(new Set(items.map((i) => i.productId)));
     const productsInDb = await prisma.$queryRawUnsafe<any[]>(
       `SELECT p.id, p.name, p.unit, COALESCE(pv.price, 0) as "basePrice",
               pv.id as "variantId", pv.name as "variantName"
        FROM "products" p
        LEFT JOIN "product_variants" pv ON pv.product_id = p.id AND pv.is_active = true
        WHERE p.id = ANY($1::text[]) AND p.is_active = true AND ($2::text IS NULL OR p.tenant_id = $2);`,
-      productIds,
+      uniqueProductIds,
       tenantId
     );
 
-    const productMap = new Map(productsInDb.map((p) => [p.id, p]));
+    const productMap = new Map<string, any>();
+    const variantMap = new Map<string, any>();
+    for (const p of productsInDb) {
+      if (!productMap.has(p.id)) productMap.set(p.id, p);
+      if (p.variantId) variantMap.set(p.variantId, p);
+    }
+
+    // Resolusi data Modifier & Bundle Combo Slots agar Open Tab menyimpan harga + modifier yang akurat
+    const allModifierItemIds = Array.from(
+      new Set(items.flatMap((i) => i.modifierItemIds || []))
+    );
+    let modifierMap = new Map<string, { id: string; name: string; priceAdjustment: number; groupName: string }>();
+    if (allModifierItemIds.length > 0) {
+      const modRows = await prisma.$queryRawUnsafe<any[]>(
+        `SELECT mi.id, mi.name, mi.price_adjustment as "priceAdjustment", mg.name as "groupName"
+         FROM "modifier_items" mi
+         LEFT JOIN "modifier_groups" mg ON mg.id = mi.modifier_group_id
+         WHERE mi.id = ANY($1::text[]);`,
+        allModifierItemIds
+      );
+      modifierMap = new Map(
+        modRows.map((m) => [
+          m.id,
+          {
+            id: m.id,
+            name: m.name,
+            priceAdjustment: Number(m.priceAdjustment || 0),
+            groupName: m.groupName || 'Topping',
+          },
+        ])
+      );
+    }
+
+    const allSelectedBundleItemIds = Array.from(
+      new Set(items.flatMap((i) => i.selectedBundleItemIds || []))
+    );
+    let bundleItemMap = new Map<string, { id: string; priceAdjustment: number }>();
+    if (allSelectedBundleItemIds.length > 0 && tenantId) {
+      const bRows = await prisma.productBundleItem.findMany({
+        where: { id: { in: allSelectedBundleItemIds }, tenantId },
+        select: { id: true, priceAdjustment: true },
+      });
+      bundleItemMap = new Map(
+        bRows.map((b) => [b.id, { id: b.id, priceAdjustment: Number(b.priceAdjustment || 0) }])
+      );
+    }
+
+    const priceTiersInDb = tenantId
+      ? await prisma.productPriceTier.findMany({
+          where: { productId: { in: uniqueProductIds }, tenantId },
+          orderBy: { minQuantity: 'desc' },
+        })
+      : [];
 
     let subtotal = 0;
     const preparedItems = items.map((item) => {
       const p = productMap.get(item.productId);
-      const unitPrice = Number(p?.basePrice || 0);
+      const v = item.variantId ? variantMap.get(item.variantId) : p;
+      let baseUnitPrice = Number((v || p)?.basePrice || 0);
+
+      const resolvedVariantId = item.variantId || p?.variantId || null;
+      const matchedTier = priceTiersInDb.find(
+        (pt) =>
+          pt.productId === item.productId &&
+          (!pt.variantId || pt.variantId === resolvedVariantId) &&
+          item.quantity >= pt.minQuantity
+      );
+      if (matchedTier) {
+        baseUnitPrice = Number(matchedTier.tierPrice);
+      }
+
+      const snapshotItems: Array<{ id: string; name: string; price_adjustment: number; group_name: string }> = [];
+      let modifierExtra = 0;
+      for (const mid of item.modifierItemIds || []) {
+        const mod = modifierMap.get(mid);
+        if (mod) {
+          modifierExtra += mod.priceAdjustment;
+          snapshotItems.push({
+            id: mod.id,
+            name: mod.name,
+            price_adjustment: mod.priceAdjustment,
+            group_name: mod.groupName,
+          });
+        }
+      }
+
+      const bundleExtra = (item.selectedBundleItemIds || []).reduce(
+        (acc, bid) => acc + (bundleItemMap.get(bid)?.priceAdjustment || 0),
+        0
+      );
+
+      const unitPrice = baseUnitPrice + modifierExtra + bundleExtra;
       const itemSubtotal = (unitPrice - (item.discountAmount || 0)) * item.quantity;
       subtotal += itemSubtotal;
       return {
         productId: item.productId,
         productName: p?.name || 'Produk',
-        variantId: item.variantId || p?.variantId || null,
-        variantName: p?.variantName || 'Standar',
+        variantId: resolvedVariantId,
+        variantName: v?.variantName || p?.variantName || 'Standar',
         quantity: item.quantity,
         unitPrice,
         discountAmount: item.discountAmount || 0,
         subtotal: itemSubtotal,
         notes: item.notes || null,
+        modifiersSnapshotJson: snapshotItems.length > 0 ? JSON.stringify(snapshotItems) : null,
       };
     });
 
@@ -1943,10 +2030,10 @@ export const createOpenTabOrder = async (req: Request, res: Response) => {
           await tx.$executeRawUnsafe(
             `INSERT INTO "order_items" (
               "id", "tenant_id", "order_id", "product_variant_id",
-              "product_name", "variant_name", "quantity", "cost_price", "unit_price", "discount_amount", "subtotal", "notes"
+              "product_name", "variant_name", "quantity", "cost_price", "unit_price", "discount_amount", "subtotal", "notes", "modifiers_snapshot"
             ) VALUES (
               $1, $2, $3, $4,
-              $5, $6, $7, $8, $9, $10, $11, $12
+              $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb
             );`,
             crypto.randomUUID(),
             tenantId,
@@ -1959,7 +2046,8 @@ export const createOpenTabOrder = async (req: Request, res: Response) => {
             item.unitPrice,
             item.discountAmount,
             item.subtotal,
-            item.notes
+            item.notes,
+            item.modifiersSnapshotJson
           );
         }
       });
@@ -2128,10 +2216,10 @@ export const createOpenTabOrder = async (req: Request, res: Response) => {
         await tx.$executeRawUnsafe(
           `INSERT INTO "order_items" (
             "id", "tenant_id", "order_id", "product_variant_id",
-            "product_name", "variant_name", "quantity", "cost_price", "unit_price", "discount_amount", "subtotal", "notes"
+            "product_name", "variant_name", "quantity", "cost_price", "unit_price", "discount_amount", "subtotal", "notes", "modifiers_snapshot"
           ) VALUES (
             $1, $2, $3, $4,
-            $5, $6, $7, $8, $9, $10, $11, $12
+            $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb
           );`,
           crypto.randomUUID(),
           tenantId,
@@ -2144,7 +2232,8 @@ export const createOpenTabOrder = async (req: Request, res: Response) => {
           item.unitPrice,
           item.discountAmount,
           item.subtotal,
-          item.notes
+          item.notes,
+          item.modifiersSnapshotJson
         );
       }
     });
@@ -2216,6 +2305,15 @@ export const getOpenTabs = async (req: Request, res: Response) => {
 
       for (const item of allItems) {
         if (!itemsByOrderId[item.order_id]) itemsByOrderId[item.order_id] = [];
+        let parsedMods: any[] = [];
+        if (item.modifiers_snapshot) {
+          try {
+            parsedMods =
+              typeof item.modifiers_snapshot === 'string'
+                ? JSON.parse(item.modifiers_snapshot)
+                : item.modifiers_snapshot;
+          } catch (_) {}
+        }
         itemsByOrderId[item.order_id].push({
           id: item.id,
           productId: item.prod_id || item.product_variant_id,
@@ -2227,6 +2325,8 @@ export const getOpenTabs = async (req: Request, res: Response) => {
           discountAmount: Number(item.discount_amount || 0),
           subtotal: Number(item.subtotal),
           notes: item.notes,
+          modifiers: parsedMods,
+          modifiersSnapshot: parsedMods,
         });
       }
     }

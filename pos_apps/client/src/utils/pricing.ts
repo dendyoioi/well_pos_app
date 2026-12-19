@@ -16,10 +16,25 @@ export function getEffectiveItemPricing(item: CartItem): EffectivePricingResult 
   const originalBasePrice =
     item.selectedVariant?.price ?? item.product?.price ?? item.product?.basePrice ?? 0;
 
+  const modifierExtra = (item.selectedModifiers || []).reduce(
+    (acc, m) =>
+      acc +
+      Number(
+        m?.option?.priceDelta ??
+          m?.option?.priceAdjustment ??
+          (m as any)?.price_adjustment ??
+          (m as any)?.priceDelta ??
+          0
+      ),
+    0
+  );
+
+  const effectiveBasePrice = originalBasePrice + modifierExtra;
+
   if (item.customPrice !== undefined && item.customPrice !== null) {
     return {
       price: item.customPrice,
-      basePrice: originalBasePrice,
+      basePrice: modifierExtra > 0 ? Math.max(item.customPrice, effectiveBasePrice) : originalBasePrice,
       isTierApplied: false,
       tierSavingsPerUnit: 0,
     };
@@ -38,20 +53,20 @@ export function getEffectiveItemPricing(item: CartItem): EffectivePricingResult 
 
     if (applicableTiers.length > 0) {
       const bestTier = applicableTiers[0];
-      const tierPrice = Number(bestTier.tierPrice);
+      const tierPrice = Number(bestTier.tierPrice) + modifierExtra;
       return {
         price: tierPrice,
-        basePrice: originalBasePrice,
+        basePrice: effectiveBasePrice,
         isTierApplied: true,
         minQuantity: bestTier.minQuantity,
-        tierSavingsPerUnit: Math.max(0, originalBasePrice - tierPrice),
+        tierSavingsPerUnit: Math.max(0, effectiveBasePrice - tierPrice),
       };
     }
   }
 
   return {
-    price: originalBasePrice,
-    basePrice: originalBasePrice,
+    price: effectiveBasePrice,
+    basePrice: effectiveBasePrice,
     isTierApplied: false,
     tierSavingsPerUnit: 0,
   };

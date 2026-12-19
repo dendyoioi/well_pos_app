@@ -179,12 +179,18 @@ export interface Order {
 }
 
 export interface HoldOrderItem {
+  cartItemId?: string;
   productId: string;
   name: string;
   quantity: number;
   unitPrice: number;
+  customPrice?: number;
   discountAmount?: number;
+  itemNote?: string;
   note?: string;
+  selectedVariant?: CartItem['selectedVariant'];
+  selectedModifiers?: CartItem['selectedModifiers'];
+  selectedBundleItemIds?: string[];
 }
 
 export interface HoldOrder {
@@ -217,6 +223,8 @@ export interface OpenTabOrderItem {
   discountAmount?: number;
   subtotal: number;
   notes?: string | null;
+  modifiers?: any[];
+  modifiersSnapshot?: any[];
 }
 
 export interface OpenTabOrder {
