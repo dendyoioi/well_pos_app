@@ -47,8 +47,17 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  // 1. Abaikan non-GET requests dan skema chrome-extension
-  if (request.method !== 'GET' || !url.protocol.startsWith('http')) {
+  // 1. Abaikan non-GET requests, skema non-http, serta endpoint Vite dev server / HMR / pre-bundled deps
+  if (
+    request.method !== 'GET' ||
+    !url.protocol.startsWith('http') ||
+    url.pathname.startsWith('/node_modules/') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/@vite/') ||
+    url.pathname.startsWith('/@react-refresh') ||
+    url.pathname.startsWith('/@fs/') ||
+    url.searchParams.has('v')
+  ) {
     return;
   }
 
