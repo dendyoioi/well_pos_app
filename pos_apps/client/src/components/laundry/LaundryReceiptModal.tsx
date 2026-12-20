@@ -24,6 +24,11 @@ import { buildLaundryProductionTagEscPos, buildReceiptEscPos } from '../../utils
 import { useDialog } from '../../context/DialogContext';
 import { WhatsAppSendPreviewModal } from '../ui/WhatsAppSendPreviewModal';
 import { generateQrDataUrl } from '../../utils/qrGenerator';
+import {
+  formatPaymentMethodLabel,
+  getDefaultBankAccount,
+  getOutletBankTransferConfig,
+} from '../../utils/paymentMethod';
 
 interface LaundryReceiptModalProps {
   isOpen: boolean;
@@ -245,6 +250,29 @@ export const LaundryReceiptModal: React.FC<LaundryReceiptModalProps> = ({
   const is58mm = paperSize === '58mm';
   const remainingAmount = Math.max(0, order.grandTotal - (order.paidAmount || 0));
   const isPaid = order.paymentStatus === 'PAID' || remainingAmount === 0;
+  const latestPayment = (() => {
+    if (!Array.isArray(order.payments) || order.payments.length === 0) return null;
+    const withTimestamp = order.payments.filter((p) => Boolean((p as any)?.createdAt));
+    if (withTimestamp.length > 0) {
+      return withTimestamp.reduce((latest, cur) =>
+        new Date((cur as any).createdAt).getTime() > new Date((latest as any).createdAt).getTime()
+          ? cur
+          : latest
+      );
+    }
+    return order.payments[0];
+  })();
+  const effectivePaymentMethod: string | null =
+    latestPayment?.paymentMethod ||
+    (latestPayment as any)?.method ||
+    order.paymentMethod ||
+    (isPaid ? null : 'UNPAID');
+  const effectiveBankSnap = latestPayment?.metadata || order.paymentBankSnapshot || null;
+  const effectiveRefNum = latestPayment?.referenceNumber || order.paymentReferenceNumber || null;
+  const isTransferPayment =
+    String(effectivePaymentMethod || '').toUpperCase() === 'BANK_TRANSFER' ||
+    String(effectivePaymentMethod || '').toUpperCase() === 'TRANSFER';
+  const defaultOutletBank = getDefaultBankAccount(getOutletBankTransferConfig(outlet));
 
   const handlePrintCustomerReceipt = async () => {
     const tabChanged = activeTab !== 'RECEIPT';
@@ -359,7 +387,19 @@ ${itemsSummary}
 
 ${order.deliveryFee ? `Biaya Delivery: Rp ${order.deliveryFee.toLocaleString('id-ID')}\n` : ''}Total Biaya: Rp ${order.grandTotal.toLocaleString('id-ID')}
 Terbayar: Rp ${(order.paidAmount || 0).toLocaleString('id-ID')}
-Status Pembayaran: *${isPaid ? 'LUNAS' : `BELUM LUNAS (Sisa: Rp ${remainingAmount.toLocaleString('id-ID')})`}*
+Status Pembayaran: *${isPaid ? 'LUNAS' : `BELUM LUNAS (Sisa: Rp ${remainingAmount.toLocaleString('id-ID')})`}*${
+      (isPaid || (order.paidAmount || 0) > 0) && effectivePaymentMethod && effectivePaymentMethod !== 'UNPAID'
+        ? `\nMetode Pembayaran: ${formatPaymentMethodLabel(effectivePaymentMethod, order.paymentStatus)}${
+            isTransferPayment && effectiveBankSnap?.bankName
+              ? ` (${effectiveBankSnap.bankName}${effectiveBankSnap.accountNumber ? ` • ${effectiveBankSnap.accountNumber}` : ''})`
+              : ''
+          }${effectiveRefNum ? `\nRef. Transfer: ${effectiveRefNum}` : ''}`
+        : ''
+    }${
+      !isPaid && defaultOutletBank
+        ? `\n\n💳 *Info Transfer Bank (${defaultOutletBank.bankName}):*\nNo. Rek: *${defaultOutletBank.accountNumber}* (a.n. ${defaultOutletBank.accountHolder})`
+        : ''
+    }
 
 🔍 *Pantau Status Cucian Live:*
 ${trackingUrl}
@@ -758,6 +798,42 @@ Harap simpan pesan tanda terima ini saat pengambilan cucian. Terima kasih!`;
                   {isPaid ? 'Rp 0 (LUNAS)' : `Rp ${remainingAmount.toLocaleString('id-ID')}`}
                 </span>
               </div>
+              {(isPaid || (order.paidAmount || 0) > 0) &&
+                effectivePaymentMethod &&
+                effectivePaymentMethod !== 'UNPAID' && (
+                  <div className="pt-1 space-y-0.5 text-[9.5px] text-slate-600 border-t border-dotted border-slate-300">
+                    <div className="flex justify-between">
+                      <span>Metode Bayar:</span>
+                      <span className="font-bold text-slate-800">
+                        {formatPaymentMethodLabel(effectivePaymentMethod, order.paymentStatus)}
+                      </span>
+                    </div>
+                    {isTransferPayment && effectiveBankSnap?.bankName && (
+                      <div className="flex justify-between">
+                        <span>Rekening:</span>
+                        <span className="font-semibold text-slate-800 text-right">
+                          {effectiveBankSnap.bankName}
+                          {effectiveBankSnap.accountNumber ? ` (${effectiveBankSnap.accountNumber})` : ''}
+                        </span>
+                      </div>
+                    )}
+                    {effectiveRefNum && (
+                      <div className="flex justify-between">
+                        <span>Ref. Transfer:</span>
+                        <span className="font-mono font-semibold text-slate-800">{effectiveRefNum}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              {!isPaid && defaultOutletBank && (
+                <div className="mt-1.5 pt-1 border-t border-dotted border-slate-300 text-[9px] text-slate-600 space-y-0.5">
+                  <div className="font-bold text-slate-800">Info Pembayaran Transfer:</div>
+                  <div>
+                    {defaultOutletBank.bankName} • {defaultOutletBank.accountNumber}
+                  </div>
+                  <div>a.n. {defaultOutletBank.accountHolder}</div>
+                </div>
+              )}
             </div>
 
             <div className="border-b border-dashed border-slate-400 my-2" />

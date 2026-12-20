@@ -32,6 +32,8 @@ import type {
 } from '../../types/laundry';
 import { api, customerApi } from '../../services/api';
 import { WhatsAppInput, CurrencyInput } from '../ui';
+import { BankTransferSelector } from './BankTransferSelector';
+import { getOutletBankTransferConfig, type BankAccountSnapshot } from '../../utils/paymentMethod';
 import { generateIdempotencyKey, saveOfflineOrder } from '../../utils/offlineQueue';
 import { getOfflineCache, setOfflineCache } from '../../utils/offlineDataCache';
 import { StartShiftModal } from '../StartShiftModal';
@@ -92,19 +94,27 @@ export const LaundryQuickDropoffModal: React.FC<LaundryQuickDropoffModalProps> =
   const [paymentChoice, setPaymentChoice] = useState<'PAID' | 'UNPAID' | 'PARTIAL'>('PAID');
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'QRIS' | 'TRANSFER' | 'CUSTOMER_DEPOSIT' | 'LAUNDRY_QUOTA'>('CASH');
   const [depositAmount, setDepositAmount] = useState<number>(0);
+  const [bankAccountId, setBankAccountId] = useState<string>('');
+  const [bankAccountSnapshot, setBankAccountSnapshot] = useState<BankAccountSnapshot | null>(null);
+  const [transferRef, setTransferRef] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // QRIS Config Toko (Pilar 1 - Gelombang 2)
+  // QRIS & Transfer Bank Config Toko (Pilar 1 - Gelombang 2)
   const qrisConfig = activeOutlet?.paymentConfig?.qris;
   const isQrisActive = qrisConfig ? qrisConfig.isActive !== false : true;
   const qrisImageUrl = qrisConfig?.imageUrl || null;
+  const bankTransferConfig = useMemo(() => getOutletBankTransferConfig(activeOutlet), [activeOutlet]);
+  const isTransferActive = bankTransferConfig ? bankTransferConfig.isActive !== false : true;
 
   useEffect(() => {
     if (!isQrisActive && paymentMethod === 'QRIS') {
       setPaymentMethod('CASH');
     }
-  }, [isQrisActive, paymentMethod]);
+    if (!isTransferActive && paymentMethod === 'TRANSFER') {
+      setPaymentMethod('CASH');
+    }
+  }, [isQrisActive, isTransferActive, paymentMethod]);
 
   // Shift Kasir State
   const [currentShift, setCurrentShift] = useState<Shift | null>(null);
@@ -479,6 +489,16 @@ export const LaundryQuickDropoffModal: React.FC<LaundryQuickDropoffModalProps> =
       return;
     }
 
+    if (
+      paymentChoice !== 'UNPAID' &&
+      paymentMethod === 'TRANSFER' &&
+      bankTransferConfig?.requireReferenceNumber &&
+      !transferRef.trim()
+    ) {
+      setErrorMsg('Nomor referensi transfer wajib diisi sesuai pengaturan Toko/Outlet.');
+      return;
+    }
+
     setSubmitting(true);
     setErrorMsg(null);
     const clientUuid = generateIdempotencyKey();
@@ -545,6 +565,13 @@ export const LaundryQuickDropoffModal: React.FC<LaundryQuickDropoffModalProps> =
       depositAmount: paymentChoice === 'PAID' ? Number(grandTotal) : paymentChoice === 'PARTIAL' ? Number(depositAmount) : 0,
       discountAmount: 0,
       paymentMethod: paymentChoice === 'UNPAID' ? 'UNPAID' : paymentMethod,
+      ...(paymentChoice !== 'UNPAID' && paymentMethod === 'TRANSFER'
+        ? {
+            referenceNumber: transferRef.trim() || undefined,
+            bankAccountId: bankAccountId || undefined,
+            bankAccountSnapshot: bankAccountSnapshot || undefined,
+          }
+        : {}),
       customerNotes: compiledNotes || undefined,
     };
 
@@ -655,6 +682,9 @@ export const LaundryQuickDropoffModal: React.FC<LaundryQuickDropoffModalProps> =
             orderData.paidAmount || (paymentChoice === 'PAID' ? grandTotal : paymentChoice === 'PARTIAL' ? depositAmount : 0)
           ),
           paymentStatus: orderData.paymentStatus,
+          paymentMethod: orderData.paymentMethod || (paymentChoice === 'UNPAID' ? 'UNPAID' : paymentMethod === 'TRANSFER' ? 'BANK_TRANSFER' : paymentMethod),
+          paymentReferenceNumber: paymentChoice !== 'UNPAID' && paymentMethod === 'TRANSFER' ? (transferRef.trim() || null) : null,
+          paymentBankSnapshot: paymentChoice !== 'UNPAID' && paymentMethod === 'TRANSFER' ? bankAccountSnapshot : null,
           createdAt: orderData.createdAt,
           estimatedReadyAt:
             orderData.laundryDetail?.estimatedReadyAt ||
@@ -1339,7 +1369,7 @@ export const LaundryQuickDropoffModal: React.FC<LaundryQuickDropoffModalProps> =
                     { id: 'QRIS', label: 'QRIS', icon: QrCode },
                     { id: 'TRANSFER', label: 'Transfer', icon: CreditCard },
                   ]
-                    .filter((m) => m.id !== 'QRIS' || isQrisActive)
+                    .filter((m) => (m.id !== 'QRIS' || isQrisActive) && (m.id !== 'TRANSFER' || isTransferActive))
                     .map((m) => {
                       const Icon = m.icon;
                       return (
@@ -1462,6 +1492,21 @@ export const LaundryQuickDropoffModal: React.FC<LaundryQuickDropoffModalProps> =
                       </div>
                     )}
                   </div>
+                )}
+
+                {/* Pilihan Rekening Transfer Bank */}
+                {paymentMethod === 'TRANSFER' && (
+                  <BankTransferSelector
+                    bankTransferConfig={bankTransferConfig}
+                    selectedAccountId={bankAccountId}
+                    onSelectAccount={(id, snap) => {
+                      setBankAccountId(id);
+                      setBankAccountSnapshot(snap);
+                    }}
+                    referenceNumber={transferRef}
+                    onChangeReferenceNumber={setTransferRef}
+                    compact
+                  />
                 )}
               </div>
             )}

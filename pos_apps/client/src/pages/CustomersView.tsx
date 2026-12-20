@@ -1310,7 +1310,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
                                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                                 }`}
                               >
-                                {m === 'CASH' ? 'Tunai' : m}
+                                {m === 'CASH' ? 'Tunai' : m === 'TRANSFER' ? 'Transfer' : m}
                               </button>
                             ))}
                           </div>

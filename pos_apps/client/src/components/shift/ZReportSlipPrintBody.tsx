@@ -159,10 +159,14 @@ export const ZReportSlipPrintBody: React.FC<ZReportSlipPrintBodyProps> = ({
           <span className="text-slate-600">Total QRIS:</span>
           <span>Rp {zReportData.nonCashSummary.totalQrisSales.toLocaleString('id-ID')}</span>
         </div>
+        <div className="flex justify-between">
+          <span className="text-slate-600">Total Transfer Bank:</span>
+          <span>Rp {Number(zReportData.nonCashSummary.totalTransferSales || 0).toLocaleString('id-ID')}</span>
+        </div>
         {zReportData.nonCashSummary.totalOtherNonCashSales !== undefined &&
           zReportData.nonCashSummary.totalOtherNonCashSales > 0 && (
             <div className="flex justify-between text-slate-700">
-              <span className="text-slate-600">Total Non-Tunai Lainnya (Transfer/EDC):</span>
+              <span className="text-slate-600">Total Non-Tunai Lainnya (EDC/Lain):</span>
               <span>Rp {zReportData.nonCashSummary.totalOtherNonCashSales.toLocaleString('id-ID')}</span>
             </div>
           )}

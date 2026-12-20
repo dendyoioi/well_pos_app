@@ -16,8 +16,23 @@ import {
   CheckCircle2,
   AlertTriangle,
   ImagePlus,
+  Landmark,
+  Plus,
+  Star,
+  Pencil,
+  Copy,
+  Check,
+  ChevronDown,
+  X,
 } from 'lucide-react';
-import type { Outlet, PaymentConfig, QrisConfig, CustomerDebtConfig } from '../types/outlet';
+import type {
+  Outlet,
+  PaymentConfig,
+  QrisConfig,
+  CustomerDebtConfig,
+  BankAccountItem,
+  BankTransferConfig,
+} from '../types/outlet';
 import { api } from '../services/api';
 import { useDialog } from '../context/DialogContext';
 import { compressImage } from '../utils/imageCompressor';
@@ -45,6 +60,12 @@ export const PaymentSettingsView: React.FC<PaymentSettingsViewProps> = ({
     defaultDueDays: 7,
   };
 
+  const currentBankTransfer: BankTransferConfig = activeOutlet?.paymentConfig?.bankTransfer || {
+    isActive: false,
+    requireReferenceNumber: false,
+    accounts: [],
+  };
+
   const [isActive, setIsActive] = useState<boolean>(currentQris.isActive ?? true);
   const [imageUrl, setImageUrl] = useState<string | null>(currentQris.imageUrl || null);
   const [isCompressing, setIsCompressing] = useState(false);
@@ -52,6 +73,30 @@ export const PaymentSettingsView: React.FC<PaymentSettingsViewProps> = ({
   // State Kasbon / Piutang Pelanggan
   const [allowCredit, setAllowCredit] = useState<boolean>(currentDebt.allowCredit ?? false);
   const [defaultDueDays, setDefaultDueDays] = useState<number>(currentDebt.defaultDueDays ?? 7);
+
+  // State Transfer Bank & Daftar Rekening per Toko/Outlet
+  const [bankTransferActive, setBankTransferActive] = useState<boolean>(
+    currentBankTransfer.isActive ?? false
+  );
+  const [requireReferenceNumber, setRequireReferenceNumber] = useState<boolean>(
+    currentBankTransfer.requireReferenceNumber ?? false
+  );
+  const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>(
+    Array.isArray(currentBankTransfer.accounts) ? currentBankTransfer.accounts : []
+  );
+
+  // Form Inline Tambah / Edit Rekening (Zero Stacked Modals Policy)
+  const POPULAR_BANKS = ['BCA', 'Mandiri', 'BRI', 'BNI', 'BSI', 'CIMB Niaga', 'Permata', 'SeaBank', 'Bank Jago', 'Lainnya'];
+  const [showAccountForm, setShowAccountForm] = useState(false);
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
+  const [formBankSelect, setFormBankSelect] = useState<string>('BCA');
+  const [formCustomBankName, setFormCustomBankName] = useState<string>('');
+  const [formAccountNumber, setFormAccountNumber] = useState<string>('');
+  const [formAccountHolder, setFormAccountHolder] = useState<string>('');
+  const [formAccountNotes, setFormAccountNotes] = useState<string>('');
+  const [formAccountActive, setFormAccountActive] = useState<boolean>(true);
+  const [formAccountDefault, setFormAccountDefault] = useState<boolean>(false);
+  const [copiedAccId, setCopiedAccId] = useState<string | null>(null);
 
   // Sinkronisasi saat activeOutlet berubah
   useEffect(() => {
@@ -63,6 +108,13 @@ export const PaymentSettingsView: React.FC<PaymentSettingsViewProps> = ({
       const cd = activeOutlet.paymentConfig?.customerDebt;
       setAllowCredit(cd?.allowCredit ?? false);
       setDefaultDueDays(cd?.defaultDueDays ?? 7);
+
+      const bt = activeOutlet.paymentConfig?.bankTransfer;
+      setBankTransferActive(bt?.isActive ?? false);
+      setRequireReferenceNumber(bt?.requireReferenceNumber ?? false);
+      setBankAccounts(Array.isArray(bt?.accounts) ? bt.accounts : []);
+      setShowAccountForm(false);
+      setEditingAccountId(null);
     }
   }, [activeOutlet?.id, activeOutlet?.paymentConfig]);
 
@@ -119,8 +171,15 @@ export const PaymentSettingsView: React.FC<PaymentSettingsViewProps> = ({
   };
 
   // Simpan Pengaturan ke Backend
-  const handleSaveConfig = async () => {
-    if (!activeOutlet) return;
+  const persistPaymentConfig = async (
+    overrides?: {
+      bankTransferActive?: boolean;
+      requireReferenceNumber?: boolean;
+      bankAccounts?: BankAccountItem[];
+    },
+    successToastMsg = 'Pengaturan metode pembayaran berhasil disimpan!'
+  ) => {
+    if (!activeOutlet) return false;
     setIsSaving(true);
 
     try {
@@ -134,28 +193,43 @@ export const PaymentSettingsView: React.FC<PaymentSettingsViewProps> = ({
         defaultDueDays: Number(defaultDueDays) || 7,
       };
 
+      const updatedBankTransfer: BankTransferConfig = {
+        isActive: overrides?.bankTransferActive ?? bankTransferActive,
+        requireReferenceNumber: overrides?.requireReferenceNumber ?? requireReferenceNumber,
+        accounts: overrides?.bankAccounts ?? bankAccounts,
+      };
+
       const updatedPaymentConfig: PaymentConfig = {
         ...(activeOutlet.paymentConfig || {}),
         qris: updatedQris,
         customerDebt: updatedDebt,
+        bankTransfer: updatedBankTransfer,
       };
 
       const res = await api.updateOutletPaymentConfig(activeOutlet.id, updatedPaymentConfig);
 
       if (res.status === 'success') {
+        const savedConfig: PaymentConfig = res.data || updatedPaymentConfig;
+        if (savedConfig.bankTransfer) {
+          setBankTransferActive(savedConfig.bankTransfer.isActive ?? false);
+          setRequireReferenceNumber(savedConfig.bankTransfer.requireReferenceNumber ?? false);
+          setBankAccounts(Array.isArray(savedConfig.bankTransfer.accounts) ? savedConfig.bankTransfer.accounts : []);
+        }
         if (onOutletUpdated) {
           onOutletUpdated({
             ...activeOutlet,
-            paymentConfig: updatedPaymentConfig,
+            paymentConfig: savedConfig,
           });
         }
-        dialog.toast('Pengaturan metode pembayaran berhasil disimpan!', 'success');
+        dialog.toast(successToastMsg, 'success');
+        return true;
       } else {
         dialog.alert({
           title: 'Gagal Menyimpan',
           message: res.message || 'Terjadi kesalahan saat menyimpan pengaturan.',
           variant: 'danger',
         });
+        return false;
       }
     } catch (err: any) {
       dialog.alert({
@@ -163,8 +237,175 @@ export const PaymentSettingsView: React.FC<PaymentSettingsViewProps> = ({
         message: err.message || 'Gagal menghubungi server.',
         variant: 'danger',
       });
+      return false;
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleSaveConfig = async () => {
+    await persistPaymentConfig();
+  };
+
+  const openAddAccountForm = () => {
+    setEditingAccountId(null);
+    setFormBankSelect('BCA');
+    setFormCustomBankName('');
+    setFormAccountNumber('');
+    setFormAccountHolder('');
+    setFormAccountNotes('');
+    setFormAccountActive(true);
+    setFormAccountDefault(bankAccounts.filter((a) => a.isActive).length === 0);
+    setShowAccountForm(true);
+  };
+
+  const openEditAccountForm = (acc: BankAccountItem) => {
+    setEditingAccountId(acc.id);
+    const isPopular = POPULAR_BANKS.slice(0, -1).includes(acc.bankName);
+    setFormBankSelect(isPopular ? acc.bankName : 'Lainnya');
+    setFormCustomBankName(isPopular ? '' : acc.bankName);
+    setFormAccountNumber(acc.accountNumber);
+    setFormAccountHolder(acc.accountHolder);
+    setFormAccountNotes(acc.notes || '');
+    setFormAccountActive(acc.isActive);
+    setFormAccountDefault(acc.isDefault);
+    setShowAccountForm(true);
+  };
+
+  const handleSaveBankAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const resolvedBankName = (formBankSelect === 'Lainnya' ? formCustomBankName : formBankSelect).trim();
+    const cleanAccNum = formAccountNumber.trim();
+    const cleanHolder = formAccountHolder.trim();
+    const cleanNotes = formAccountNotes.trim();
+
+    if (!resolvedBankName || !cleanAccNum || !cleanHolder) {
+      dialog.alert({
+        title: 'Data Rekening Belum Lengkap',
+        message: 'Nama Bank, Nomor Rekening, dan Nama Pemilik Rekening wajib diisi.',
+        variant: 'warning',
+      });
+      return;
+    }
+
+    const nextId =
+      editingAccountId ||
+      (typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `bank_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+
+    const newItem: BankAccountItem = {
+      id: nextId,
+      bankName: resolvedBankName,
+      accountNumber: cleanAccNum,
+      accountHolder: cleanHolder,
+      isActive: formAccountActive,
+      isDefault: formAccountActive && formAccountDefault,
+      ...(cleanNotes ? { notes: cleanNotes } : {}),
+    };
+
+    let nextAccounts = editingAccountId
+      ? bankAccounts.map((a) => (a.id === editingAccountId ? newItem : a))
+      : [...bankAccounts, newItem];
+
+    if (newItem.isDefault) {
+      nextAccounts = nextAccounts.map((a) => ({
+        ...a,
+        isDefault: a.id === newItem.id,
+      }));
+    } else if (!nextAccounts.some((a) => a.isDefault && a.isActive)) {
+      const firstActive = nextAccounts.find((a) => a.isActive);
+      if (firstActive) {
+        nextAccounts = nextAccounts.map((a) => ({
+          ...a,
+          isDefault: a.id === firstActive.id,
+        }));
+      }
+    }
+
+    // Jika rekening aktif ditambahkan, otomatis aktifkan metode Transfer Bank jika sebelumnya masih nonaktif & baru pertama kali isi
+    const nextBtActive = bankAccounts.length === 0 && newItem.isActive ? true : bankTransferActive;
+    const ok = await persistPaymentConfig(
+      { bankAccounts: nextAccounts, bankTransferActive: nextBtActive },
+      editingAccountId ? 'Rekening transfer berhasil diperbarui!' : 'Rekening transfer baru berhasil ditambahkan!'
+    );
+    if (ok) {
+      setBankAccounts(nextAccounts);
+      setBankTransferActive(nextBtActive);
+      setShowAccountForm(false);
+      setEditingAccountId(null);
+    }
+  };
+
+  const handleSetDefaultAccount = async (accountId: string) => {
+    const nextAccounts = bankAccounts.map((a) => ({
+      ...a,
+      isDefault: a.id === accountId,
+      isActive: a.id === accountId ? true : a.isActive,
+    }));
+    const ok = await persistPaymentConfig(
+      { bankAccounts: nextAccounts },
+      'Rekening utama berhasil diperbarui!'
+    );
+    if (ok) {
+      setBankAccounts(nextAccounts);
+    }
+  };
+
+  const handleToggleAccountActive = async (accountId: string) => {
+    let nextAccounts = bankAccounts.map((a) =>
+      a.id === accountId
+        ? { ...a, isActive: !a.isActive, isDefault: !a.isActive ? a.isDefault : false }
+        : a
+    );
+    if (!nextAccounts.some((a) => a.isDefault && a.isActive)) {
+      const firstActive = nextAccounts.find((a) => a.isActive);
+      if (firstActive) {
+        nextAccounts = nextAccounts.map((a) => ({ ...a, isDefault: a.id === firstActive.id }));
+      }
+    }
+    const ok = await persistPaymentConfig(
+      { bankAccounts: nextAccounts },
+      'Status rekening berhasil diperbarui!'
+    );
+    if (ok) {
+      setBankAccounts(nextAccounts);
+    }
+  };
+
+  const handleDeleteBankAccount = async (acc: BankAccountItem) => {
+    const confirmed = await dialog.confirm({
+      title: 'Hapus Rekening Transfer',
+      message: `Hapus rekening ${acc.bankName} (${acc.accountNumber} a.n. ${acc.accountHolder})? Riwayat transaksi lama tetap aman karena menyimpan snapshot rekening.`,
+      variant: 'danger',
+      confirmText: 'Ya, Hapus',
+      cancelText: 'Batal',
+    });
+    if (!confirmed) return;
+
+    let nextAccounts = bankAccounts.filter((a) => a.id !== acc.id);
+    if (!nextAccounts.some((a) => a.isDefault && a.isActive)) {
+      const firstActive = nextAccounts.find((a) => a.isActive);
+      if (firstActive) {
+        nextAccounts = nextAccounts.map((a) => ({ ...a, isDefault: a.id === firstActive.id }));
+      }
+    }
+    const ok = await persistPaymentConfig(
+      { bankAccounts: nextAccounts },
+      'Rekening transfer berhasil dihapus.'
+    );
+    if (ok) {
+      setBankAccounts(nextAccounts);
+    }
+  };
+
+  const handleCopyAccount = async (acc: BankAccountItem) => {
+    try {
+      await navigator.clipboard.writeText(acc.accountNumber);
+      setCopiedAccId(acc.id);
+      setTimeout(() => setCopiedAccId((prev) => (prev === acc.id ? null : prev)), 2000);
+    } catch {
+      // Abaikan jika clipboard diblokir browser
     }
   };
 
@@ -174,7 +415,7 @@ export const PaymentSettingsView: React.FC<PaymentSettingsViewProps> = ({
         <Store className="w-12 h-12 text-slate-300 mb-3" />
         <h3 className="text-base font-bold text-slate-700">Pilih Toko Terlebih Dahulu</h3>
         <p className="text-xs text-slate-400 mt-1 max-w-sm">
-          Silakan pilih outlet toko di bilah atas untuk mengelola konfigurasi QRIS.
+          Silakan pilih Toko / Outlet di bilah atas untuk mengelola konfigurasi pembayaran.
         </p>
       </div>
     );
@@ -438,6 +679,365 @@ export const PaymentSettingsView: React.FC<PaymentSettingsViewProps> = ({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* KARTU PENGATURAN TRANSFER BANK (REKENING TUJUAN PER TOKO / OUTLET) */}
+      <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 shadow-xs space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="p-3 bg-sky-50 text-blue-900 rounded-2xl border border-sky-200/70 shrink-0">
+              <Landmark className="w-6 h-6" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h2 className="text-base font-black text-slate-900 tracking-tight">
+                  Rekening Transfer Bank Toko / Outlet
+                </h2>
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap shrink-0 ${
+                    bankTransferActive
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-slate-100 text-slate-600 border-slate-200'
+                  }`}
+                >
+                  {bankTransferActive ? (
+                    <>
+                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                      Aktif di Kasir
+                    </>
+                  ) : (
+                    'Nonaktif'
+                  )}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-1 max-w-2xl leading-relaxed font-medium">
+                Kelola daftar rekening bank tujuan untuk transaksi Transfer Bank di kasir, pelunasan serah terima, kurir COD, dan top-up wallet pelanggan pada Toko / Outlet ini.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 self-end sm:self-center shrink-0">
+            <span className="text-xs font-bold text-slate-700">
+              {bankTransferActive ? 'Aktifkan Transfer' : 'Nonaktifkan'}
+            </span>
+            <label className="relative inline-flex items-center cursor-pointer">
+              <input
+                type="checkbox"
+                checked={bankTransferActive}
+                onChange={(e) => setBankTransferActive(e.target.checked)}
+                className="sr-only peer"
+              />
+              <div className="w-11 h-6 bg-slate-200 peer-focus:outline-hidden rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-900"></div>
+            </label>
+          </div>
+        </div>
+
+        {/* Toggle Wajib Nomor Referensi + Tombol Tambah Rekening */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-4 rounded-2xl bg-slate-50/80 border border-slate-200/80">
+          <label className="flex items-start sm:items-center gap-3 cursor-pointer min-w-0">
+            <input
+              type="checkbox"
+              checked={requireReferenceNumber}
+              onChange={(e) => setRequireReferenceNumber(e.target.checked)}
+              className="mt-0.5 sm:mt-0 w-4 h-4 rounded border-slate-300 text-blue-900 focus:ring-blue-900 shrink-0"
+            />
+            <div className="min-w-0">
+              <span className="text-xs font-bold text-slate-800 block">
+                Wajibkan Nomor Referensi / Bukti Transfer saat Checkout
+              </span>
+              <span className="text-[11px] text-slate-500 block">
+                Jika aktif, kasir wajib mengisi kode referensi transfer (atau nama pengirim) sebelum menyelesaikan pembayaran Transfer Bank.
+              </span>
+            </div>
+          </label>
+
+          {!showAccountForm && (
+            <button
+              type="button"
+              onClick={openAddAccountForm}
+              className="h-10 px-4 bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold rounded-xl shadow-xs inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>Tambah Rekening</span>
+            </button>
+          )}
+        </div>
+
+        {/* Form Inline Tambah / Edit Rekening (Zero Stacked Modals Policy) */}
+        {showAccountForm && (
+          <form
+            onSubmit={handleSaveBankAccount}
+            className="p-4 sm:p-5 rounded-2xl bg-blue-50/40 border border-blue-200 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-blue-100">
+              <h3 className="text-sm font-black text-blue-950">
+                {editingAccountId ? 'Edit Rekening Transfer' : 'Tambah Rekening Transfer Baru'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAccountForm(false);
+                  setEditingAccountId(null);
+                }}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-white hover:text-slate-800 cursor-pointer"
+                aria-label="Tutup form rekening"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">
+                  Nama Bank <span className="text-rose-600">*</span>
+                </label>
+                <div className="relative">
+                  <select
+                    value={formBankSelect}
+                    onChange={(e) => setFormBankSelect(e.target.value)}
+                    className="w-full h-10 pl-3 pr-10 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900 appearance-none focus:outline-none focus:border-blue-900 cursor-pointer"
+                  >
+                    {POPULAR_BANKS.map((bank) => (
+                      <option key={bank} value={bank}>
+                        {bank}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
+                </div>
+              </div>
+
+              {formBankSelect === 'Lainnya' && (
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">
+                    Nama Bank Kustom <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={formCustomBankName}
+                    onChange={(e) => setFormCustomBankName(e.target.value)}
+                    placeholder="Contoh: Bank Jateng / Danamon"
+                    className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white text-xs font-medium text-slate-900 focus:outline-none focus:border-blue-900"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">
+                  Nomor Rekening <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={formAccountNumber}
+                  onChange={(e) => setFormAccountNumber(e.target.value)}
+                  placeholder="Contoh: 1234567890"
+                  className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white text-xs font-bold font-mono text-slate-900 focus:outline-none focus:border-blue-900"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">
+                  Atas Nama (Pemilik Rekening) <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={formAccountHolder}
+                  onChange={(e) => setFormAccountHolder(e.target.value)}
+                  placeholder="Contoh: PT Well Laundry Sejahtera"
+                  className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white text-xs font-medium text-slate-900 focus:outline-none focus:border-blue-900"
+                />
+              </div>
+
+              <div className={formBankSelect === 'Lainnya' ? 'sm:col-span-2' : ''}>
+                <label className="text-xs font-bold text-slate-700 block mb-1">
+                  Catatan / Kode Bank (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={formAccountNotes}
+                  onChange={(e) => setFormAccountNotes(e.target.value)}
+                  placeholder="Contoh: Konfirmasi bukti transfer ke WA admin"
+                  className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white text-xs font-medium text-slate-900 focus:outline-none focus:border-blue-900"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 pt-1">
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formAccountActive}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setFormAccountActive(checked);
+                    if (!checked) setFormAccountDefault(false);
+                  }}
+                  className="w-4 h-4 rounded border-slate-300 text-blue-900"
+                />
+                <span>Rekening Aktif</span>
+              </label>
+
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formAccountDefault}
+                  disabled={!formAccountActive}
+                  onChange={(e) => setFormAccountDefault(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-blue-900 disabled:opacity-50"
+                />
+                <span>Jadikan Rekening Utama (Default)</span>
+              </label>
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-blue-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAccountForm(false);
+                  setEditingAccountId(null);
+                }}
+                className="h-10 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={isSaving}
+                className="h-10 px-5 rounded-xl bg-blue-900 hover:bg-blue-800 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{editingAccountId ? 'Simpan Perubahan Rekening' : 'Simpan Rekening'}</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Daftar Rekening Bank Terdaftar */}
+        {bankAccounts.length === 0 ? (
+          <div className="p-6 rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 text-center space-y-2">
+            <Landmark className="w-8 h-8 text-slate-300 mx-auto" />
+            <p className="text-xs font-bold text-slate-600">
+              Belum ada rekening transfer bank pada Toko / Outlet ini
+            </p>
+            <p className="text-[11px] text-slate-500 max-w-md mx-auto">
+              Tambahkan minimal 1 rekening bank (BCA, Mandiri, BRI, BNI, BSI, dll) agar kasir dan halaman tracking pelanggan dapat menampilkan rekening tujuan Transfer Bank.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {bankAccounts.map((acc) => (
+              <div
+                key={acc.id}
+                className={`p-4 rounded-2xl border transition-all flex flex-col justify-between gap-3 ${
+                  acc.isActive
+                    ? acc.isDefault
+                      ? 'bg-blue-50/40 border-blue-300 shadow-2xs'
+                      : 'bg-white border-slate-200'
+                    : 'bg-slate-50/70 border-slate-200 opacity-75'
+                }`}
+              >
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                      <span className="text-sm font-black text-blue-950">{acc.bankName}</span>
+                      {acc.isDefault && acc.isActive && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-blue-900 text-white">
+                          <Star className="w-2.5 h-2.5 fill-current" />
+                          Utama
+                        </span>
+                      )}
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          acc.isActive
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-slate-100 text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        {acc.isActive ? 'Aktif' : 'Nonaktif'}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleCopyAccount(acc)}
+                      className="h-7 px-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[10px] font-bold text-slate-700 inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      {copiedAccId === acc.id ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-600" />
+                          <span className="text-emerald-700">Tersalin</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Salin</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="text-base font-black font-mono text-slate-900 tracking-wide break-all">
+                    {acc.accountNumber}
+                  </div>
+                  <div className="text-xs font-semibold text-slate-600 truncate">
+                    a.n. {acc.accountHolder}
+                  </div>
+                  {acc.notes && (
+                    <p className="text-[11px] text-slate-500 bg-white/80 border border-slate-200/70 rounded-lg px-2.5 py-1">
+                      {acc.notes}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-200/70 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {!acc.isDefault && acc.isActive && (
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => handleSetDefaultAccount(acc.id)}
+                        className="h-8 px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <Star className="w-3 h-3" />
+                        <span>Jadikan Utama</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => handleToggleAccountActive(acc.id)}
+                      className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {acc.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => openEditAccountForm(acc)}
+                      className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => handleDeleteBankAccount(acc)}
+                      className="h-8 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Hapus</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* KARTU PENGATURAN KASBON & PIUTANG PELANGGAN */}

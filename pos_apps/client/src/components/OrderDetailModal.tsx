@@ -16,10 +16,13 @@ import {
   RotateCcw,
   ChevronDown,
   Loader2,
+  Landmark,
+  CreditCard,
 } from 'lucide-react';
 import type { Order, OrderChannel } from '../types/order';
 import { ORDER_CHANNEL_LABELS } from '../types/order';
 import { api } from '../services/api';
+import { formatPaymentMethodLabel } from '../utils/paymentMethod';
 
 interface OrderDetailModalProps {
   isOpen: boolean;
@@ -458,8 +461,12 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                   <Clock className="w-4 h-4 text-amber-600" />
                 ) : paymentMethod === 'CASH' ? (
                   <Banknote className="w-4 h-4 text-emerald-600" />
-                ) : (
+                ) : ['BANK_TRANSFER', 'TRANSFER'].includes(String(paymentMethod || '').toUpperCase()) ? (
+                  <Landmark className="w-4 h-4 text-sky-700" />
+                ) : paymentMethod === 'QRIS' ? (
                   <QrCode className="w-4 h-4 text-indigo-600" />
+                ) : (
+                  <CreditCard className="w-4 h-4 text-slate-600" />
                 )}
                 <span>Informasi Pembayaran</span>
               </div>
@@ -467,7 +474,9 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
               <div className="space-y-1.5 text-xs text-slate-700">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Metode:</span>
-                  <span className={`font-bold uppercase ${isUnpaid ? 'text-amber-700' : 'text-slate-900'}`}>{paymentMethod}</span>
+                  <span className={`font-bold ${isUnpaid ? 'text-amber-700' : 'text-slate-900'}`}>
+                    {formatPaymentMethodLabel(paymentMethod, order.paymentStatus)}
+                  </span>
                 </div>
                 {isUnpaid && (
                   <div className="text-[11px] font-semibold text-amber-800 bg-amber-50 p-2 rounded-lg border border-amber-200 mt-1">
@@ -479,26 +488,43 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
 
                 {order.payments?.map((p: any, idx) => {
                   const m = p.method || p.paymentMethod || 'CASH';
+                  const mUpper = String(m).toUpperCase();
                   const amtPaid = Number(p.amountPaid || p.amount || order.grandTotal);
                   const chgGiven = Number(p.changeGiven || (order as any).changeAmount || 0);
+                  const bankSnap = p.metadata;
 
                   return (
                     <div key={idx} className="space-y-1 pt-1 border-t border-slate-200/60">
                       <div className="flex justify-between">
-                        <span className="text-slate-500">Nominal Bayar ({m}):</span>
+                        <span className="text-slate-500">Nominal Bayar ({formatPaymentMethodLabel(m, order.paymentStatus)}):</span>
                         <span className="font-bold text-slate-900">
                           Rp {amtPaid.toLocaleString('id-ID')}
                         </span>
                       </div>
-                      {m === 'CASH' && chgGiven > 0 && (
+                      {mUpper === 'CASH' && chgGiven > 0 && (
                         <div className="flex justify-between text-emerald-700 font-bold">
                           <span>Kembalian:</span>
                           <span>Rp {chgGiven.toLocaleString('id-ID')}</span>
                         </div>
                       )}
+                      {(mUpper === 'BANK_TRANSFER' || mUpper === 'TRANSFER') && bankSnap?.bankName && (
+                        <div className="flex justify-between text-[11px] text-slate-600">
+                          <span>Rekening Tujuan:</span>
+                          <span className="font-semibold text-right">
+                            {bankSnap.bankName}
+                            {bankSnap.accountNumber ? ` (${bankSnap.accountNumber})` : ''}
+                          </span>
+                        </div>
+                      )}
                       {p.referenceNumber && (
-                        <div className="flex justify-between text-[11px] text-slate-400 font-mono">
-                          <span>Ref QRIS:</span>
+                        <div className="flex justify-between text-[11px] text-slate-500 font-mono">
+                          <span>
+                            {mUpper === 'BANK_TRANSFER' || mUpper === 'TRANSFER'
+                              ? 'Ref Transfer:'
+                              : mUpper === 'QRIS'
+                              ? 'Ref QRIS:'
+                              : 'Ref Pembayaran:'}
+                          </span>
                           <span>{p.referenceNumber}</span>
                         </div>
                       )}

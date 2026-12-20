@@ -10,6 +10,7 @@ import {
   Wallet,
   Zap,
   CheckCircle2,
+  Landmark,
 } from 'lucide-react';
 import { api } from '../services/api';
 import type { XReportData } from '../types/shift';
@@ -324,6 +325,24 @@ export const XReportModal: React.FC<XReportModalProps> = ({ isOpen, onClose }) =
                     Rp {data.paymentSummary.qrisSales.toLocaleString('id-ID')}
                   </span>
                 </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-600 flex items-center gap-1">
+                    <Landmark className="w-3 h-3" /> Penjualan Transfer Bank:
+                  </span>
+                  <span className="font-semibold">
+                    Rp {Number(data.paymentSummary.transferSales || 0).toLocaleString('id-ID')}
+                  </span>
+                </div>
+                {Number(data.paymentSummary.otherNonCashSales || 0) > 0 && (
+                  <div className="flex justify-between items-center">
+                    <span className="text-slate-600 flex items-center gap-1">
+                      <CreditCard className="w-3 h-3" /> Non-Tunai Lainnya:
+                    </span>
+                    <span className="font-semibold">
+                      Rp {Number(data.paymentSummary.otherNonCashSales || 0).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between pt-1 border-t border-slate-200 font-black text-slate-900">
                   <span>Total Omset Bersih:</span>
                   <span className="text-sm text-blue-900">

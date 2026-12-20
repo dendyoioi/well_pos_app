@@ -8,6 +8,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { CurrencyInput } from '../ui/CurrencyInput';
+import { formatPaymentMethodLabel } from '../../utils/paymentMethod';
 
 interface ShiftReconciliationSummaryProps {
   startingCash: number;
@@ -153,12 +154,16 @@ export const ShiftReconciliationSummary: React.FC<ShiftReconciliationSummaryProp
                       </div>
                       <span
                         className={`text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded ${
-                          ord.paymentMethod === 'CASH'
+                          ord.paymentStatus === 'UNPAID'
+                            ? 'bg-amber-50 text-amber-800'
+                            : ord.paymentMethod === 'CASH'
                             ? 'bg-emerald-50 text-emerald-700'
+                            : ['BANK_TRANSFER', 'TRANSFER'].includes(String(ord.paymentMethod || '').toUpperCase())
+                            ? 'bg-sky-50 text-sky-800'
                             : 'bg-blue-50 text-blue-700'
                         }`}
                       >
-                        {ord.paymentMethod}
+                        {formatPaymentMethodLabel(ord.paymentMethod, ord.paymentStatus)}
                       </span>
                     </div>
                   </div>

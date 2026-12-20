@@ -56,6 +56,10 @@ export interface Shift {
     cashSalesCount: number;
     qrisSalesTotal: number;
     qrisSalesCount: number;
+    transferSalesTotal?: number;
+    transferSalesCount?: number;
+    otherNonCashSalesTotal?: number;
+    otherNonCashSalesCount?: number;
     totalRevenue: number;
     totalCashOut?: number;
     totalCashIn?: number;
@@ -93,6 +97,8 @@ export interface XReportData {
   paymentSummary: {
     cashSales: number;
     qrisSales: number;
+    transferSales?: number;
+    transferSalesCount?: number;
     otherNonCashSales?: number;
     nonCashSales?: number;
     netRevenue: number;
@@ -141,6 +147,8 @@ export interface ZReportData {
   cashMovements?: any[];
   nonCashSummary: {
     totalQrisSales: number;
+    totalTransferSales?: number;
+    transferSalesCount?: number;
     totalOtherNonCashSales?: number;
     totalNonCashSales?: number;
     totalRevenue: number;

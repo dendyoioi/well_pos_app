@@ -161,25 +161,31 @@ export const getCurrentShift = async (req: Request, res: Response) => {
     let cashSalesCount = 0;
     let qrisSalesTotal = 0;
     let qrisSalesCount = 0;
+    let transferSalesTotal = 0;
+    let transferSalesCount = 0;
     let otherNonCashSalesTotal = 0;
     let otherNonCashSalesCount = 0;
 
     paymentRows.forEach((p) => {
       const amt = Number(p.amount);
-      if (p.paymentMethod === 'CASH') {
+      const pm = String(p.paymentMethod || '').toUpperCase();
+      if (pm === 'CASH') {
         cashSalesTotal += amt;
         cashSalesCount += 1;
-      } else if (p.paymentMethod === 'QRIS') {
+      } else if (pm === 'QRIS') {
         qrisSalesTotal += amt;
         qrisSalesCount += 1;
+      } else if (pm === 'BANK_TRANSFER' || pm === 'TRANSFER') {
+        transferSalesTotal += amt;
+        transferSalesCount += 1;
       } else {
         otherNonCashSalesTotal += amt;
         otherNonCashSalesCount += 1;
       }
     });
 
-    const nonCashSalesTotal = qrisSalesTotal + otherNonCashSalesTotal;
-    const nonCashSalesCount = qrisSalesCount + otherNonCashSalesCount;
+    const nonCashSalesTotal = qrisSalesTotal + transferSalesTotal + otherNonCashSalesTotal;
+    const nonCashSalesCount = qrisSalesCount + transferSalesCount + otherNonCashSalesCount;
     const totalRevenue = cashSalesTotal + nonCashSalesTotal;
 
     const countRows = await prisma.$queryRawUnsafe<any[]>(
@@ -301,6 +307,8 @@ export const getCurrentShift = async (req: Request, res: Response) => {
           cashSalesCount,
           qrisSalesTotal,
           qrisSalesCount,
+          transferSalesTotal,
+          transferSalesCount,
           otherNonCashSalesTotal,
           otherNonCashSalesCount,
           nonCashSalesTotal,
@@ -384,6 +392,8 @@ export const getXReport = async (req: Request, res: Response) => {
     let totalService = 0;
     let totalCashSales = 0;
     let totalQrisSales = 0;
+    let totalTransferSales = 0;
+    let transferSalesCount = 0;
     let totalOtherNonCashSales = 0;
 
     shiftOrders.forEach((o) => {
@@ -395,16 +405,20 @@ export const getXReport = async (req: Request, res: Response) => {
 
     paymentRows.forEach((p) => {
       const amt = Number(p.amount || 0);
-      if (p.paymentMethod === 'CASH') {
+      const pm = String(p.paymentMethod || '').toUpperCase();
+      if (pm === 'CASH') {
         totalCashSales += amt;
-      } else if (p.paymentMethod === 'QRIS') {
+      } else if (pm === 'QRIS') {
         totalQrisSales += amt;
+      } else if (pm === 'BANK_TRANSFER' || pm === 'TRANSFER') {
+        totalTransferSales += amt;
+        transferSalesCount += 1;
       } else {
         totalOtherNonCashSales += amt;
       }
     });
 
-    const totalNonCashSales = totalQrisSales + totalOtherNonCashSales;
+    const totalNonCashSales = totalQrisSales + totalTransferSales + totalOtherNonCashSales;
     const netRevenue = totalCashSales + totalNonCashSales;
 
     const unpaidLaundryOrders = shiftOrders.filter(
@@ -514,6 +528,8 @@ export const getXReport = async (req: Request, res: Response) => {
         paymentSummary: {
           cashSales: totalCashSales,
           qrisSales: totalQrisSales,
+          transferSales: totalTransferSales,
+          transferSalesCount,
           otherNonCashSales: totalOtherNonCashSales,
           nonCashSales: totalNonCashSales,
           netRevenue,
@@ -633,20 +649,26 @@ export const closeShift = async (req: Request, res: Response) => {
 
     let totalCashSales = 0;
     let totalQrisSales = 0;
+    let totalTransferSales = 0;
+    let transferSalesCount = 0;
     let totalOtherNonCashSales = 0;
 
     paymentRows.forEach((p) => {
       const amt = Number(p.amount);
-      if (p.paymentMethod === 'CASH') {
+      const pm = String(p.paymentMethod || '').toUpperCase();
+      if (pm === 'CASH') {
         totalCashSales += amt;
-      } else if (p.paymentMethod === 'QRIS') {
+      } else if (pm === 'QRIS') {
         totalQrisSales += amt;
+      } else if (pm === 'BANK_TRANSFER' || pm === 'TRANSFER') {
+        totalTransferSales += amt;
+        transferSalesCount += 1;
       } else {
         totalOtherNonCashSales += amt;
       }
     });
 
-    const totalNonCashSales = totalQrisSales + totalOtherNonCashSales;
+    const totalNonCashSales = totalQrisSales + totalTransferSales + totalOtherNonCashSales;
     const totalRevenue = totalCashSales + totalNonCashSales;
 
     const countRows = await prisma.$queryRawUnsafe<any[]>(
@@ -844,6 +866,8 @@ export const closeShift = async (req: Request, res: Response) => {
         cashMovements,
         nonCashSummary: {
           totalQrisSales,
+          totalTransferSales,
+          transferSalesCount,
           totalOtherNonCashSales,
           totalNonCashSales,
           totalRevenue,
@@ -980,6 +1004,9 @@ export const getShiftById = async (req: Request, res: Response) => {
 
     let cashSales = 0;
     let qrisSales = 0;
+    let transferSales = 0;
+    let transferSalesCount = 0;
+    let otherNonCashSales = 0;
     let nonCashSales = 0;
     const paymentBreakdown: Record<string, number> = {};
     const orderSet = new Set<string>();
@@ -996,6 +1023,11 @@ export const getShiftById = async (req: Request, res: Response) => {
         nonCashSales += amt;
         if (method === 'QRIS') {
           qrisSales += amt;
+        } else if (method === 'BANK_TRANSFER' || method === 'TRANSFER') {
+          transferSales += amt;
+          transferSalesCount += 1;
+        } else {
+          otherNonCashSales += amt;
         }
       }
     });
@@ -1149,6 +1181,10 @@ export const getShiftById = async (req: Request, res: Response) => {
           totalOrders: formattedOrders.length,
           cashSales,
           qrisSales,
+          transferSales,
+          transferSalesTotal: transferSales,
+          transferSalesCount,
+          otherNonCashSales,
           nonCashSales,
           paymentBreakdown,
           totalRevenue: cashSales + nonCashSales,

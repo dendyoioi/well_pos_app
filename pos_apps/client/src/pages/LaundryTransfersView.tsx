@@ -28,6 +28,8 @@ import { CurrencyInput } from '../components/ui/CurrencyInput';
 import { FloatingToast } from '../components/ui';
 import { DriverAssignmentBoardPanel } from '../components/laundry/DriverAssignmentBoardPanel';
 import { NotificationAutomationModal } from '../components/laundry/NotificationAutomationModal';
+import { BankTransferSelector } from '../components/laundry/BankTransferSelector';
+import { getOutletBankTransferConfig, type BankAccountSnapshot } from '../utils/paymentMethod';
 import type {
   LaundryTransferManifest,
   AvailableOrderForManifest,
@@ -82,7 +84,14 @@ export const LaundryTransfersView: React.FC<LaundryTransfersViewProps> = ({ acti
   const [completeNotes, setCompleteNotes] = useState('');
   const [collectCodPayment, setCollectCodPayment] = useState(true);
   const [codPaymentMethod, setCodPaymentMethod] = useState<'CASH' | 'QRIS' | 'TRANSFER'>('CASH');
+  const [codBankAccountId, setCodBankAccountId] = useState<string>('');
+  const [codBankAccountSnapshot, setCodBankAccountSnapshot] = useState<BankAccountSnapshot | null>(null);
+  const [codTransferRef, setCodTransferRef] = useState<string>('');
   const [submittingComplete, setSubmittingComplete] = useState(false);
+
+  const bankTransferConfig = React.useMemo(() => getOutletBankTransferConfig(activeOutlet), [activeOutlet]);
+  const isTransferActive = bankTransferConfig ? bankTransferConfig.isActive !== false : true;
+  const isQrisActive = activeOutlet?.paymentConfig?.qris ? activeOutlet.paymentConfig.qris.isActive !== false : true;
   const [proofPhotoFile, setProofPhotoFile] = useState<File | null>(null);
   const [proofPhotoPreview, setProofPhotoPreview] = useState<string | null>(null);
   const [uploadingProof, setUploadingProof] = useState(false);
@@ -296,6 +305,18 @@ export const LaundryTransfersView: React.FC<LaundryTransfersViewProps> = ({ acti
     e.preventDefault();
     if (!taskToComplete) return;
 
+    const shouldCollectCod = collectCodPayment && taskToComplete.order.paymentStatus !== 'PAID';
+    if (shouldCollectCod && codPaymentMethod === 'TRANSFER') {
+      if (!navigator.onLine) {
+        showToast('Pelunasan COD via Transfer Bank membutuhkan koneksi internet aktif.', 'error');
+        return;
+      }
+      if (bankTransferConfig?.requireReferenceNumber && !codTransferRef.trim()) {
+        showToast('Nomor referensi transfer wajib diisi sesuai pengaturan Toko/Outlet.', 'error');
+        return;
+      }
+    }
+
     try {
       setSubmittingComplete(true);
       let proofPhotoUrl: string | undefined = undefined;
@@ -331,15 +352,23 @@ export const LaundryTransfersView: React.FC<LaundryTransfersViewProps> = ({ acti
         courierName: completeCourierName.trim() || undefined,
         deliveryProofPhotoUrl: proofPhotoUrl,
         deliveryNotes: completeNotes.trim() || undefined,
-        collectCodPayment: collectCodPayment && taskToComplete.order.paymentStatus !== 'PAID',
+        collectCodPayment: shouldCollectCod,
         codPaymentMethod,
+        ...(shouldCollectCod && codPaymentMethod === 'TRANSFER'
+          ? {
+              referenceNumber: codTransferRef.trim() || undefined,
+              bankAccountId: codBankAccountId || undefined,
+              bankAccountSnapshot: codBankAccountSnapshot || undefined,
+            }
+          : {}),
       });
 
       if (res.status === 'success') {
-        showToast('Pengantaran cucian selesai! ' + (collectCodPayment ? 'Pelunasan COD berhasil dicatat.' : ''));
+        showToast('Pengantaran cucian selesai! ' + (shouldCollectCod ? 'Pelunasan COD berhasil dicatat.' : ''));
         setTaskToComplete(null);
         setCompleteCourierName('');
         setCompleteNotes('');
+        setCodTransferRef('');
         setProofPhotoFile(null);
         setProofPhotoPreview(null);
         fetchDeliveries();
@@ -1460,11 +1489,26 @@ export const LaundryTransfersView: React.FC<LaundryTransfersViewProps> = ({ acti
                             className="w-full appearance-none pr-10 pl-3 py-2 bg-white border border-amber-300 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-900"
                           >
                             <option value="CASH">Tunai (Cash ke Kurir)</option>
-                            <option value="QRIS">QRIS / Non-Tunai</option>
-                            <option value="TRANSFER">Transfer Bank</option>
+                            {isQrisActive && <option value="QRIS">QRIS / Non-Tunai</option>}
+                            {isTransferActive && <option value="TRANSFER">Transfer Bank</option>}
                           </select>
                           <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
                         </div>
+                        {codPaymentMethod === 'TRANSFER' && (
+                          <div className="pt-1.5">
+                            <BankTransferSelector
+                              bankTransferConfig={bankTransferConfig}
+                              selectedAccountId={codBankAccountId}
+                              onSelectAccount={(id, snap) => {
+                                setCodBankAccountId(id);
+                                setCodBankAccountSnapshot(snap);
+                              }}
+                              referenceNumber={codTransferRef}
+                              onChangeReferenceNumber={setCodTransferRef}
+                              compact
+                            />
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

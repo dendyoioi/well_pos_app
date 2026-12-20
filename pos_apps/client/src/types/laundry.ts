@@ -154,6 +154,21 @@ export interface LaundryQueueOrder {
   grandTotal: number;
   paidAmount: number;
   paymentStatus: string;
+  paymentMethod?: string | null;
+  paymentReferenceNumber?: string | null;
+  paymentBankSnapshot?: {
+    bankAccountId?: string | null;
+    bankName?: string | null;
+    accountNumber?: string | null;
+    accountHolder?: string | null;
+    transferNotes?: string | null;
+  } | null;
+  payments?: Array<{
+    paymentMethod: string;
+    amount: number;
+    referenceNumber?: string | null;
+    metadata?: any;
+  }>;
   rackCode?: string | null;
   perfumeVariant: string;
   currentStage?: LaundryProductionStageKey;

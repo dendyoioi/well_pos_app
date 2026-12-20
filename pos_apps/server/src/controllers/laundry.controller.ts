@@ -58,6 +58,16 @@ const updateLaundryRackSchema = z.object({
   isActive: z.boolean().optional(),
 });
 
+const bankAccountSnapshotSchema = z
+  .object({
+    bankName: z.string().optional().nullable(),
+    accountNumber: z.string().optional().nullable(),
+    accountHolder: z.string().optional().nullable(),
+    notes: z.string().optional().nullable(),
+  })
+  .optional()
+  .nullable();
+
 const createLaundryOrderSchema = z.object({
   outletId: z.string().uuid('ID Outlet tidak valid'),
   customerId: z.string().uuid().optional().nullable(),
@@ -106,6 +116,10 @@ const createLaundryOrderSchema = z.object({
   promoCode: z.string().optional().nullable(),
   pointsToRedeem: z.number().int().min(0).optional().default(0),
   paymentMethod: z.enum(['CASH', 'QRIS', 'TRANSFER', 'UNPAID', 'CUSTOMER_DEPOSIT', 'LAUNDRY_QUOTA']).default('UNPAID'),
+  referenceNumber: z.string().optional().nullable(),
+  transferReferenceNumber: z.string().optional().nullable(),
+  bankAccountId: z.string().optional().nullable(),
+  bankAccountSnapshot: bankAccountSnapshotSchema,
   customerNotes: z.string().optional(),
 });
 
@@ -114,6 +128,10 @@ const updateLaundryStatusSchema = z.object({
   rackCode: z.string().optional().nullable(),
   pickedUpBy: z.string().optional().nullable(),
   paymentMethod: z.enum(['CASH', 'QRIS', 'TRANSFER']).optional().default('CASH'),
+  referenceNumber: z.string().optional().nullable(),
+  transferReferenceNumber: z.string().optional().nullable(),
+  bankAccountId: z.string().optional().nullable(),
+  bankAccountSnapshot: bankAccountSnapshotSchema,
   packageCount: z.coerce.number().int().min(1).max(99).optional(),
   packageNotes: z.string().optional().nullable(),
 });
@@ -1525,7 +1543,13 @@ export const getLaundryOrders = async (req: Request, res: Response) => {
               },
               payments: {
                 where: { status: { in: [PaymentTxStatus.CAPTURED, PaymentTxStatus.PENDING] } },
-                select: { paymentMethod: true },
+                orderBy: { createdAt: 'desc' },
+                select: {
+                  paymentMethod: true,
+                  amount: true,
+                  referenceNumber: true,
+                  metadata: true,
+                },
               },
               cashier: { select: { id: true, name: true } },
               laundryIncidents: {
@@ -1584,6 +1608,10 @@ export const getLaundryOrders = async (req: Request, res: Response) => {
       const walletBalance = Number(detail.order.customer?.laundryWallet?.balanceAmount || 0);
       const walletQuotaKg = Number(detail.order.customer?.laundryWallet?.quotaKg || 0);
       const orderPayments = detail.order.payments || [];
+      const primaryPayment = orderPayments[0] || null;
+      const primaryPaymentMethod =
+        primaryPayment?.paymentMethod ||
+        (detail.order.paymentStatus === PaymentStatus.UNPAID ? 'UNPAID' : null);
       const paidWithQuota = orderPayments.some((p) => p.paymentMethod === PaymentMethod.LAUNDRY_QUOTA);
       const paidWithBalance = orderPayments.some((p) => p.paymentMethod === PaymentMethod.CUSTOMER_DEPOSIT);
       const paidWithDeposit = paidWithQuota || paidWithBalance;
@@ -1601,6 +1629,15 @@ export const getLaundryOrders = async (req: Request, res: Response) => {
         invoiceNumber: detail.order.invoiceNumber,
         orderStatus: detail.order.orderStatus,
         status: (detail.order.orderStatus === OrderStatus.VOIDED || detail.order.orderStatus === OrderStatus.CANCELLED || detail.status === 'CANCELLED') ? 'CANCELLED' : detail.status,
+        paymentMethod: primaryPaymentMethod,
+        paymentReferenceNumber: primaryPayment?.referenceNumber || null,
+        paymentBankSnapshot: (primaryPayment?.metadata as any) || null,
+        payments: orderPayments.map((op) => ({
+          paymentMethod: op.paymentMethod,
+          amount: Number(op.amount || 0),
+          referenceNumber: op.referenceNumber || null,
+          metadata: (op.metadata as any) || null,
+        })),
         customerName: detail.order.customer?.name || 'Pelanggan Walk-In',
         customerPhone: detail.order.customer?.phone || null,
         customerAddress: detail.order.customer?.address || null,
@@ -1694,6 +1731,108 @@ class BusinessValidationError extends Error {
     this.name = 'BusinessValidationError';
     this.statusCode = 400;
   }
+}
+
+interface BankAccountSnapshotInput {
+  bankName?: string | null;
+  accountNumber?: string | null;
+  accountHolder?: string | null;
+  notes?: string | null;
+}
+
+/**
+ * Helper: Validasi & resolusi snapshot rekening Transfer Bank + nomor referensi (immutable auditability).
+ */
+function resolveBankTransferPaymentDetails(params: {
+  outletPaymentConfig: any;
+  paymentMethod?: string | null;
+  referenceNumber?: string | null;
+  transferReferenceNumber?: string | null;
+  bankAccountId?: string | null;
+  bankAccountSnapshot?: BankAccountSnapshotInput | null;
+  isPaidAction?: boolean;
+}): {
+  referenceNumber: string | null;
+  metadata: Prisma.InputJsonValue | undefined;
+  summaryNote: string | null;
+} {
+  const normMethod = String(params.paymentMethod || '').toUpperCase();
+  if (normMethod !== 'TRANSFER' && normMethod !== 'BANK_TRANSFER') {
+    return { referenceNumber: null, metadata: undefined, summaryNote: null };
+  }
+
+  const rawRef =
+    typeof params.referenceNumber === 'string' && params.referenceNumber.trim()
+      ? params.referenceNumber.trim()
+      : typeof params.transferReferenceNumber === 'string' && params.transferReferenceNumber.trim()
+      ? params.transferReferenceNumber.trim()
+      : null;
+
+  const btConfig = params.outletPaymentConfig?.bankTransfer;
+  const isPaidAction = params.isPaidAction !== false;
+
+  if (isPaidAction && btConfig?.requireReferenceNumber === true && !rawRef) {
+    throw new BusinessValidationError(
+      'Nomor referensi transfer bank wajib diisi sesuai pengaturan Toko/Outlet.'
+    );
+  }
+
+  const accounts: any[] = Array.isArray(btConfig?.accounts) ? btConfig.accounts : [];
+  const requestedId =
+    typeof params.bankAccountId === 'string' && params.bankAccountId.trim()
+      ? params.bankAccountId.trim()
+      : null;
+
+  const matchedAccount = requestedId
+    ? accounts.find((a) => a && a.id === requestedId) || null
+    : null;
+
+  const snap = params.bankAccountSnapshot || {};
+  const bankName =
+    (matchedAccount?.bankName && String(matchedAccount.bankName).trim()) ||
+    (typeof snap.bankName === 'string' && snap.bankName.trim()) ||
+    null;
+  const accountNumber =
+    (matchedAccount?.accountNumber && String(matchedAccount.accountNumber).trim()) ||
+    (typeof snap.accountNumber === 'string' && snap.accountNumber.trim()) ||
+    null;
+  const accountHolder =
+    (matchedAccount?.accountHolder && String(matchedAccount.accountHolder).trim()) ||
+    (typeof snap.accountHolder === 'string' && snap.accountHolder.trim()) ||
+    null;
+  const transferNotes =
+    (matchedAccount?.notes && String(matchedAccount.notes).trim()) ||
+    (typeof snap.notes === 'string' && snap.notes.trim()) ||
+    null;
+
+  const hasBankMeta = Boolean(requestedId || bankName || accountNumber || accountHolder);
+  const metadataObj = hasBankMeta
+    ? {
+        bankAccountId: matchedAccount?.id || requestedId || null,
+        bankName,
+        accountNumber,
+        accountHolder,
+        ...(transferNotes ? { transferNotes } : {}),
+      }
+    : undefined;
+
+  const parts: string[] = [];
+  if (bankName || accountNumber) {
+    const label = [bankName, accountNumber, accountHolder ? `a.n. ${accountHolder}` : null]
+      .filter(Boolean)
+      .join(' • ');
+    parts.push(`Transfer: ${label}`);
+  }
+  if (rawRef) {
+    parts.push(`Ref: ${rawRef}`);
+  }
+  const summaryNote = parts.length > 0 ? `[${parts.join(' | ')}]` : null;
+
+  return {
+    referenceNumber: rawRef,
+    metadata: metadataObj as Prisma.InputJsonValue | undefined,
+    summaryNote,
+  };
 }
 
 /**
@@ -1797,6 +1936,10 @@ export const createLaundryOrder = async (req: Request, res: Response) => {
       promoCode,
       pointsToRedeem,
       paymentMethod,
+      referenceNumber,
+      transferReferenceNumber,
+      bankAccountId,
+      bankAccountSnapshot,
       customerNotes,
     } = parseResult.data;
 
@@ -1897,7 +2040,7 @@ export const createLaundryOrder = async (req: Request, res: Response) => {
     // Ongkos Kirim Antar-Jemput
     const effectiveDeliveryFee = isDelivery ? Number(deliveryFee || 0) : 0;
 
-    // Ambil konfigurasi outlet, loyalitas, dan resi
+    // Ambil konfigurasi outlet, loyalitas, pembayaran, dan resi
     const outletRecord = await prisma.outlet.findFirst({
       where: { id: outletId, tenantId },
       select: {
@@ -1907,6 +2050,7 @@ export const createLaundryOrder = async (req: Request, res: Response) => {
         address: true,
         receiptConfig: true,
         loyaltyConfig: true,
+        paymentConfig: true,
         googleReviewUrl: true,
       },
     });
@@ -2001,6 +2145,19 @@ export const createLaundryOrder = async (req: Request, res: Response) => {
     );
     const grandTotal = Math.max(0, subtotal + effectiveDeliveryFee - effectiveDiscount);
     const paidAmount = paymentMethod === 'UNPAID' ? 0 : Math.min(grandTotal, depositAmount || grandTotal);
+
+    const bankTransferDetails =
+      paidAmount > 0 && paymentMethod === 'TRANSFER'
+        ? resolveBankTransferPaymentDetails({
+            outletPaymentConfig: outletRecord?.paymentConfig,
+            paymentMethod,
+            referenceNumber,
+            transferReferenceNumber,
+            bankAccountId,
+            bankAccountSnapshot,
+            isPaidAction: true,
+          })
+        : { referenceNumber: null, metadata: undefined, summaryNote: null };
 
     let initialDeliveryStatus: string | null = null;
     if (isDelivery) {
@@ -2306,6 +2463,8 @@ export const createLaundryOrder = async (req: Request, res: Response) => {
             cashierId: userId || null,
             paymentMethod: method,
             amount: paidAmount,
+            referenceNumber: method === PaymentMethod.BANK_TRANSFER ? bankTransferDetails.referenceNumber : null,
+            metadata: method === PaymentMethod.BANK_TRANSFER ? bankTransferDetails.metadata : undefined,
             status: PaymentTxStatus.CAPTURED,
           },
         });
@@ -2403,7 +2562,18 @@ export const updateLaundryStatus = async (req: Request, res: Response) => {
       });
     }
 
-    const { status, rackCode, pickedUpBy, paymentMethod, packageCount, packageNotes } = parseResult.data;
+    const {
+      status,
+      rackCode,
+      pickedUpBy,
+      paymentMethod,
+      referenceNumber,
+      transferReferenceNumber,
+      bankAccountId,
+      bankAccountSnapshot,
+      packageCount,
+      packageNotes,
+    } = parseResult.data;
 
     // Cari detail laundry berdasarkan id atau orderId
     const detail = await prisma.laundryOrderDetail.findFirst({
@@ -2411,7 +2581,10 @@ export const updateLaundryStatus = async (req: Request, res: Response) => {
         tenantId,
         OR: [{ id }, { orderId: id }],
       },
-      include: { order: true },
+      include: {
+        order: true,
+        outlet: { select: { paymentConfig: true } },
+      },
     });
 
     if (!detail) {
@@ -2498,6 +2671,19 @@ export const updateLaundryStatus = async (req: Request, res: Response) => {
                 ? PaymentMethod.BANK_TRANSFER
                 : PaymentMethod.CASH;
 
+            const handoverTransferDetails =
+              handoverMethod === PaymentMethod.BANK_TRANSFER
+                ? resolveBankTransferPaymentDetails({
+                    outletPaymentConfig: detail.outlet?.paymentConfig,
+                    paymentMethod,
+                    referenceNumber,
+                    transferReferenceNumber,
+                    bankAccountId,
+                    bankAccountSnapshot,
+                    isPaidAction: true,
+                  })
+                : { referenceNumber: null, metadata: undefined, summaryNote: null };
+
             await tx.paymentTransaction.create({
               data: {
                 tenantId,
@@ -2507,6 +2693,8 @@ export const updateLaundryStatus = async (req: Request, res: Response) => {
                 cashierId: userId || null,
                 paymentMethod: handoverMethod,
                 amount: remaining,
+                referenceNumber: handoverTransferDetails.referenceNumber,
+                metadata: handoverTransferDetails.metadata,
                 status: PaymentTxStatus.CAPTURED,
               },
             });
@@ -2534,7 +2722,13 @@ export const updateLaundryStatus = async (req: Request, res: Response) => {
                   shiftId: handoverShift?.id || null,
                   amount: remaining,
                   paymentMethod: handoverMethod,
-                  notes: 'Pelunasan saat serah terima pakaian di outlet',
+                  referenceNumber: handoverTransferDetails.referenceNumber,
+                  notes: [
+                    'Pelunasan saat serah terima pakaian di outlet',
+                    handoverTransferDetails.summaryNote,
+                  ]
+                    .filter(Boolean)
+                    .join(' '),
                 },
               });
             }
@@ -2597,6 +2791,9 @@ export const updateLaundryStatus = async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     console.error('Error updateLaundryStatus:', error);
+    if (error?.statusCode === 400 || error?.name === 'BusinessValidationError') {
+      return res.status(400).json({ status: 'error', message: error.message });
+    }
     return res.status(500).json({ status: 'error', message: 'Gagal memperbarui status laundry' });
   }
 };
@@ -3494,6 +3691,10 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
       rackCode,
       pickedUpBy,
       paymentMethod,
+      referenceNumber,
+      transferReferenceNumber,
+      bankAccountId,
+      bankAccountSnapshot,
       machineName,
       packageCount,
       packageNotes,
@@ -3548,6 +3749,7 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
       },
       include: {
         order: true,
+        outlet: { select: { paymentConfig: true } },
         stageLogs: { orderBy: { createdAt: 'desc' }, take: 1 },
       },
     });
@@ -3698,6 +3900,19 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
                 ? PaymentMethod.BANK_TRANSFER
                 : PaymentMethod.CASH;
 
+            const handoverTransferDetails =
+              handoverMethod === PaymentMethod.BANK_TRANSFER
+                ? resolveBankTransferPaymentDetails({
+                    outletPaymentConfig: detail.outlet?.paymentConfig,
+                    paymentMethod,
+                    referenceNumber,
+                    transferReferenceNumber,
+                    bankAccountId,
+                    bankAccountSnapshot,
+                    isPaidAction: true,
+                  })
+                : { referenceNumber: null, metadata: undefined, summaryNote: null };
+
             await tx.paymentTransaction.create({
               data: {
                 tenantId,
@@ -3707,6 +3922,8 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
                 cashierId: userId || null,
                 paymentMethod: handoverMethod,
                 amount: remaining,
+                referenceNumber: handoverTransferDetails.referenceNumber,
+                metadata: handoverTransferDetails.metadata,
                 status: PaymentTxStatus.CAPTURED,
               },
             });
@@ -3734,7 +3951,13 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
                   shiftId: handoverShift?.id || null,
                   amount: remaining,
                   paymentMethod: handoverMethod,
-                  notes: 'Pelunasan saat serah terima pakaian di outlet',
+                  referenceNumber: handoverTransferDetails.referenceNumber,
+                  notes: [
+                    'Pelunasan saat serah terima pakaian di outlet',
+                    handoverTransferDetails.summaryNote,
+                  ]
+                    .filter(Boolean)
+                    .join(' '),
                 },
               });
             }
@@ -3799,6 +4022,9 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     console.error('Error advanceLaundryStage:', error);
+    if (error?.statusCode === 400 || error?.name === 'BusinessValidationError') {
+      return res.status(400).json({ status: 'error', message: error.message });
+    }
     return res.status(500).json({ status: 'error', message: 'Gagal memperbarui tahapan produksi laundry' });
   }
 };
@@ -4173,7 +4399,13 @@ export const getPublicLaundryTracking = async (req: Request, res: Response) => {
         },
         payments: {
           where: { status: { in: [PaymentTxStatus.CAPTURED, PaymentTxStatus.PENDING] } },
-          select: { paymentMethod: true },
+          orderBy: { createdAt: 'desc' },
+          select: {
+            paymentMethod: true,
+            amount: true,
+            referenceNumber: true,
+            metadata: true,
+          },
         },
         outlet: {
           select: {
@@ -4182,6 +4414,7 @@ export const getPublicLaundryTracking = async (req: Request, res: Response) => {
             phone: true,
             address: true,
             receiptConfig: true,
+            paymentConfig: true,
             googleReviewUrl: true,
           },
         },
@@ -4226,6 +4459,46 @@ export const getPublicLaundryTracking = async (req: Request, res: Response) => {
         (p) => p.paymentMethod === PaymentMethod.CUSTOMER_DEPOSIT || p.paymentMethod === PaymentMethod.LAUNDRY_QUOTA
       );
 
+    const rawOutletPaymentConfig = (order.outlet as any)?.paymentConfig;
+    const rawBt = rawOutletPaymentConfig?.bankTransfer;
+    const activeBankAccounts =
+      rawBt?.isActive === true && Array.isArray(rawBt.accounts)
+        ? rawBt.accounts
+            .filter((a: any) => a && a.isActive !== false && a.bankName && a.accountNumber && a.accountHolder)
+            .map((a: any) => ({
+              id: a.id,
+              bankName: a.bankName,
+              accountNumber: a.accountNumber,
+              accountHolder: a.accountHolder,
+              isDefault: Boolean(a.isDefault),
+              notes: a.notes || null,
+            }))
+        : [];
+
+    const sanitizedPublicBankTransfer =
+      order.paymentStatus !== PaymentStatus.PAID && activeBankAccounts.length > 0
+        ? {
+            isActive: true,
+            accounts: activeBankAccounts,
+          }
+        : null;
+
+    const sanitizedOutlet = {
+      id: order.outlet.id,
+      name: order.outlet.name,
+      phone: order.outlet.phone,
+      address: order.outlet.address,
+      receiptConfig: order.outlet.receiptConfig,
+      googleReviewUrl: order.outlet.googleReviewUrl,
+    };
+
+    const trackingPayments = (order.payments || []).map((p) => ({
+      paymentMethod: p.paymentMethod,
+      amount: Number(p.amount || 0),
+      referenceNumber: p.referenceNumber || null,
+      bankName: (p.metadata as any)?.bankName || null,
+    }));
+
     return res.status(200).json({
       status: 'success',
       data: {
@@ -4238,7 +4511,12 @@ export const getPublicLaundryTracking = async (req: Request, res: Response) => {
         customerName: fullCustomerName,
         customerAddress: resolvedCustomerAddress,
         isDepositCustomer,
-        outlet: order.outlet,
+        outlet: sanitizedOutlet,
+        bankTransfer: sanitizedPublicBankTransfer,
+        payments: trackingPayments,
+        paymentMethod:
+          trackingPayments[0]?.paymentMethod ||
+          (order.paymentStatus === PaymentStatus.UNPAID ? 'UNPAID' : null),
         tenantName: tenant?.name || 'Well POS Laundry',
         createdAt: order.createdAt,
         estimatedReadyAt: order.laundryDetail.estimatedReadyAt,
@@ -4479,6 +4757,10 @@ export const topupCustomerLaundryWallet = async (req: Request, res: Response) =>
       quotaBonusKg, // bonus kuota kg tambahan (opsional dari paket deposit)
       pricePaid, // uang yang dibayar pelanggan
       paymentMethod = 'CASH', // 'CASH' | 'QRIS' | 'BANK_TRANSFER' | 'TRANSFER'
+      referenceNumber,
+      transferReferenceNumber,
+      bankAccountId,
+      bankAccountSnapshot,
       shiftId,
       outletId,
       notes,
@@ -4527,6 +4809,33 @@ export const topupCustomerLaundryWallet = async (req: Request, res: Response) =>
     const paidNominal = type === 'BALANCE'
       ? (pricePaid !== undefined && pricePaid !== null ? Number(pricePaid) : Number(amount))
       : Number(pricePaid || 0);
+
+    const normalizedWalletPayMethod =
+      String(paymentMethod || 'CASH').toUpperCase() === 'TRANSFER'
+        ? 'BANK_TRANSFER'
+        : String(paymentMethod || 'CASH').toUpperCase();
+
+    let walletTransferDetails: {
+      referenceNumber: string | null;
+      metadata: Prisma.InputJsonValue | undefined;
+      summaryNote: string | null;
+    } = { referenceNumber: null, metadata: undefined, summaryNote: null };
+
+    if (normalizedWalletPayMethod === 'BANK_TRANSFER') {
+      const outletForWallet = await prisma.outlet.findFirst({
+        where: { id: effectiveOutletId, tenantId },
+        select: { paymentConfig: true },
+      });
+      walletTransferDetails = resolveBankTransferPaymentDetails({
+        outletPaymentConfig: outletForWallet?.paymentConfig,
+        paymentMethod: 'TRANSFER',
+        referenceNumber,
+        transferReferenceNumber,
+        bankAccountId,
+        bankAccountSnapshot,
+        isPaidAction: true,
+      });
+    }
 
     // Cari shift kasir aktif jika ada
     const activeShift = shiftId
@@ -4621,6 +4930,11 @@ export const topupCustomerLaundryWallet = async (req: Request, res: Response) =>
       });
 
       // 2. Buat ledger immutable
+      const baseWalletNote =
+        (typeof notes === 'string' && notes.trim() ? notes.trim() : null) ||
+        `Top-up ${type === 'BALANCE' ? `saldo Rp ${deltaAmount.toLocaleString('id-ID')}` : `kuota ${deltaKg} Kg`}`;
+      const enrichedWalletNote = [baseWalletNote, walletTransferDetails.summaryNote].filter(Boolean).join(' ');
+
       const ledger = await tx.customerLaundryWalletLedger.create({
         data: {
           walletId: wallet.id,
@@ -4635,13 +4949,13 @@ export const topupCustomerLaundryWallet = async (req: Request, res: Response) =>
           deltaKg,
           kgBefore,
           kgAfter,
-          paymentMethod,
-          notes: notes || `Top-up ${type === 'BALANCE' ? `saldo Rp ${deltaAmount.toLocaleString('id-ID')}` : `kuota ${deltaKg} Kg`}`,
+          paymentMethod: normalizedWalletPayMethod,
+          notes: enrichedWalletNote,
         },
       });
 
       // 3. Jika bayar tunai (CASH) dan ada shift aktif, catat CashMovement agar kas fisik laci seimbang
-      if (paymentMethod === 'CASH' && paidNominal > 0 && activeShift) {
+      if (normalizedWalletPayMethod === 'CASH' && paidNominal > 0 && activeShift) {
         await tx.cashMovement.create({
           data: {
             tenantId,
@@ -4675,6 +4989,9 @@ export const topupCustomerLaundryWallet = async (req: Request, res: Response) =>
     });
   } catch (error: any) {
     console.error('Error topupCustomerLaundryWallet:', error);
+    if (error?.statusCode === 400 || error?.name === 'BusinessValidationError') {
+      return res.status(400).json({ status: 'error', message: error.message });
+    }
     return res.status(500).json({ status: 'error', message: error.message || 'Gagal memproses top-up saldo laundry' });
   }
 };
@@ -5152,6 +5469,10 @@ export const updateLaundryDeliveryStatus = async (req: Request, res: Response) =
       deliveryNotes,
       collectCodPayment,
       codPaymentMethod,
+      referenceNumber,
+      transferReferenceNumber,
+      bankAccountId,
+      bankAccountSnapshot,
     } = req.body;
 
     if (!deliveryStatus) {
@@ -5165,6 +5486,7 @@ export const updateLaundryDeliveryStatus = async (req: Request, res: Response) =
       },
       include: {
         order: true,
+        outlet: { select: { paymentConfig: true } },
       },
     });
 
@@ -5225,7 +5547,20 @@ export const updateLaundryDeliveryStatus = async (req: Request, res: Response) =
 
           let method: PaymentMethod = PaymentMethod.CASH;
           if (codPaymentMethod === 'QRIS') method = PaymentMethod.QRIS;
-          else if (codPaymentMethod === 'TRANSFER') method = PaymentMethod.BANK_TRANSFER;
+          else if (codPaymentMethod === 'TRANSFER' || codPaymentMethod === 'BANK_TRANSFER') method = PaymentMethod.BANK_TRANSFER;
+
+          const codTransferDetails =
+            method === PaymentMethod.BANK_TRANSFER
+              ? resolveBankTransferPaymentDetails({
+                  outletPaymentConfig: detail.outlet?.paymentConfig,
+                  paymentMethod: 'TRANSFER',
+                  referenceNumber,
+                  transferReferenceNumber,
+                  bankAccountId,
+                  bankAccountSnapshot,
+                  isPaidAction: true,
+                })
+              : { referenceNumber: null, metadata: undefined, summaryNote: null };
 
           await tx.paymentTransaction.create({
             data: {
@@ -5236,6 +5571,8 @@ export const updateLaundryDeliveryStatus = async (req: Request, res: Response) =
               cashierId: userId || null,
               paymentMethod: method,
               amount: remaining,
+              referenceNumber: codTransferDetails.referenceNumber,
+              metadata: codTransferDetails.metadata,
               status: PaymentTxStatus.CAPTURED,
             },
           });
@@ -5261,7 +5598,13 @@ export const updateLaundryDeliveryStatus = async (req: Request, res: Response) =
                 shiftId: activeShift?.id || null,
                 amount: remaining,
                 paymentMethod: method,
-                notes: 'Pelunasan COD oleh Kurir saat pengantaran selesai',
+                referenceNumber: codTransferDetails.referenceNumber,
+                notes: [
+                  'Pelunasan COD oleh Kurir saat pengantaran selesai',
+                  codTransferDetails.summaryNote,
+                ]
+                  .filter(Boolean)
+                  .join(' '),
               },
             });
           }
@@ -5311,6 +5654,9 @@ export const updateLaundryDeliveryStatus = async (req: Request, res: Response) =
     });
   } catch (error: any) {
     console.error('Error updateLaundryDeliveryStatus:', error);
+    if (error?.statusCode === 400 || error?.name === 'BusinessValidationError') {
+      return res.status(400).json({ status: 'error', message: error.message });
+    }
     return res.status(500).json({ status: 'error', message: 'Gagal memperbarui status delivery laundry' });
   }
 };

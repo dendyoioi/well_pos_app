@@ -62,6 +62,12 @@ import { WhatsAppInput, CurrencyInput, FloatingToast } from '../components/ui';
 import { setOfflineCache, getOfflineCache, formatCacheTime } from '../utils/offlineDataCache';
 import { calculateLaundryEstimatedReadyAt, normalizeOperatingHoursConfig } from '../utils/laundrySla';
 import { LaundryReceiptModal } from '../components/laundry/LaundryReceiptModal';
+import { BankTransferSelector } from '../components/laundry/BankTransferSelector';
+import {
+  getOutletBankTransferConfig,
+  formatPaymentMethodLabel,
+  type BankAccountSnapshot,
+} from '../utils/paymentMethod';
 import { CustomerPreferenceBadges } from '../components/laundry/CustomerPreferenceBadges';
 import { CustomerPreferenceModal } from '../components/laundry/CustomerPreferenceModal';
 import { StartShiftModal } from '../components/StartShiftModal';
@@ -174,6 +180,9 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
   const [regQuotaBonusKg, setRegQuotaBonusKg] = useState<number>(0);
   const [regPricePaid, setRegPricePaid] = useState<number>(100000);
   const [regPaymentMethod, setRegPaymentMethod] = useState<'CASH' | 'QRIS' | 'TRANSFER'>('CASH');
+  const [regBankAccountId, setRegBankAccountId] = useState<string>('');
+  const [regBankAccountSnapshot, setRegBankAccountSnapshot] = useState<BankAccountSnapshot | null>(null);
+  const [regTransferRef, setRegTransferRef] = useState<string>('');
   const [regValidityDays, setRegValidityDays] = useState<'30' | '60' | '90' | 'UNLIMITED'>('30');
 
   // Customer-First Guardrail: Pelanggan WAJIB diisi sebelum memilih layanan
@@ -197,6 +206,9 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
   const [depositAmount, setDepositAmount] = useState('0');
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'QRIS' | 'TRANSFER' | 'CUSTOMER_DEPOSIT' | 'LAUNDRY_QUOTA'>('CASH');
   const [cashReceived, setCashReceived] = useState<string>('');
+  const [bankAccountId, setBankAccountId] = useState<string>('');
+  const [bankAccountSnapshot, setBankAccountSnapshot] = useState<BankAccountSnapshot | null>(null);
+  const [transferRef, setTransferRef] = useState<string>('');
 
   // Dompet Laundry Pelanggan (Deposit & Kuota)
   const [customerWallet, setCustomerWallet] = useState<CustomerLaundryWallet | null>(null);
@@ -207,6 +219,9 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
   const [topupKg, setTopupKg] = useState('10');
   const [topupPricePaid, setTopupPricePaid] = useState('70000');
   const [topupPaymentMethod, setTopupPaymentMethod] = useState<'CASH' | 'QRIS' | 'TRANSFER'>('CASH');
+  const [topupBankAccountId, setTopupBankAccountId] = useState<string>('');
+  const [topupBankAccountSnapshot, setTopupBankAccountSnapshot] = useState<BankAccountSnapshot | null>(null);
+  const [topupTransferRef, setTopupTransferRef] = useState<string>('');
   const [topupValidityDays, setTopupValidityDays] = useState<'30' | '60' | '90' | 'UNLIMITED'>('30');
   const [topupBonusAmount, setTopupBonusAmount] = useState('0');
   const [topupQuotaBonusKg, setTopupQuotaBonusKg] = useState('0');
@@ -232,12 +247,14 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
   const pointValueIdr = outletLoyaltyConfig?.pointValueIdr ? Number(outletLoyaltyConfig.pointValueIdr) : 100;
   const minPointsToRedeem = outletLoyaltyConfig?.minPointsToRedeem ? Number(outletLoyaltyConfig.minPointsToRedeem) : 10;
 
-  // Konfigurasi QRIS Statis Toko (Pilar 1 - Gelombang 2)
+  // Konfigurasi QRIS Statis & Transfer Bank Toko (Pilar 1 - Gelombang 2)
   const qrisConfig = activeOutlet?.paymentConfig?.qris;
   const isQrisActive = qrisConfig ? qrisConfig.isActive !== false : true;
   const qrisImageUrl = qrisConfig?.imageUrl || null;
+  const bankTransferConfig = useMemo(() => getOutletBankTransferConfig(activeOutlet), [activeOutlet]);
+  const isTransferActive = bankTransferConfig ? bankTransferConfig.isActive !== false : true;
 
-  // Fallback otomatis jika metode QRIS dipilih padahal QRIS dinonaktifkan di pengaturan
+  // Fallback otomatis jika metode QRIS / Transfer dipilih padahal dinonaktifkan di pengaturan
   useEffect(() => {
     if (!isQrisActive && paymentMethod === 'QRIS') {
       setPaymentMethod('CASH');
@@ -245,7 +262,19 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
     if (!isQrisActive && topupPaymentMethod === 'QRIS') {
       setTopupPaymentMethod('CASH');
     }
-  }, [isQrisActive, paymentMethod, topupPaymentMethod]);
+    if (!isQrisActive && regPaymentMethod === 'QRIS') {
+      setRegPaymentMethod('CASH');
+    }
+    if (!isTransferActive && paymentMethod === 'TRANSFER') {
+      setPaymentMethod('CASH');
+    }
+    if (!isTransferActive && topupPaymentMethod === 'TRANSFER') {
+      setTopupPaymentMethod('CASH');
+    }
+    if (!isTransferActive && regPaymentMethod === 'TRANSFER') {
+      setRegPaymentMethod('CASH');
+    }
+  }, [isQrisActive, isTransferActive, paymentMethod, topupPaymentMethod, regPaymentMethod]);
 
   // Siklus Shift Kasir (Pilar 1)
   const [currentShift, setCurrentShift] = useState<Shift | null>(null);
@@ -674,6 +703,16 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
       dialog.toast('Nomor WhatsApp pelanggan wajib diisi untuk kirim e-receipt & notifikasi cucian', 'error');
       return;
     }
+    if (activateDepositOnRegister && regPaymentMethod === 'TRANSFER') {
+      if (!navigator.onLine) {
+        dialog.toast('Aktivasi deposit via Transfer Bank membutuhkan koneksi internet aktif.', 'error');
+        return;
+      }
+      if (bankTransferConfig?.requireReferenceNumber && !regTransferRef.trim()) {
+        dialog.toast('Nomor referensi transfer wajib diisi sesuai pengaturan Toko/Outlet.', 'error');
+        return;
+      }
+    }
 
     setSavingNewCustomer(true);
     try {
@@ -701,6 +740,9 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
               quotaBonusKg: regTopupType === 'QUOTA_KG' && Number(regQuotaBonusKg) > 0 ? Number(regQuotaBonusKg) : undefined,
               pricePaid: Number(regPricePaid),
               paymentMethod: regPaymentMethod,
+              referenceNumber: regPaymentMethod === 'TRANSFER' ? (regTransferRef.trim() || undefined) : undefined,
+              bankAccountId: regPaymentMethod === 'TRANSFER' ? (regBankAccountId || undefined) : undefined,
+              bankAccountSnapshot: regPaymentMethod === 'TRANSFER' ? (regBankAccountSnapshot || undefined) : undefined,
               outletId: activeOutlet.id,
               validityDays: regValidityDays !== 'UNLIMITED' ? Number(regValidityDays) : undefined,
               expiryPolicy: depositConfig.expiryPolicy,
@@ -723,6 +765,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
         setNewCustAddress('');
         setNewCustLandmark('');
         setActivateDepositOnRegister(false);
+        setRegTransferRef('');
         setFeedbackToast({
           message: `🎉 Pelanggan baru "${created.name}" berhasil didaftarkan${depositSuccessMsg}!`,
           type: 'success',
@@ -760,6 +803,16 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
       dialog.toast('Pelanggan dan outlet aktif wajib tersedia', 'error');
       return;
     }
+    if (topupPaymentMethod === 'TRANSFER') {
+      if (!navigator.onLine) {
+        dialog.toast('Top-up via Transfer Bank membutuhkan koneksi internet aktif.', 'error');
+        return;
+      }
+      if (bankTransferConfig?.requireReferenceNumber && !topupTransferRef.trim()) {
+        dialog.toast('Nomor referensi transfer wajib diisi sesuai pengaturan Toko/Outlet.', 'error');
+        return;
+      }
+    }
     setProcessingTopup(true);
     try {
       const res = await api.topupCustomerLaundryWallet(selectedCustomerId, {
@@ -770,6 +823,9 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
         quotaBonusKg: topupType === 'QUOTA_KG' && Number(topupQuotaBonusKg) > 0 ? Number(topupQuotaBonusKg) : undefined,
         pricePaid: topupType === 'QUOTA_KG' ? Number(topupPricePaid) : Number(topupPricePaid || topupAmount),
         paymentMethod: topupPaymentMethod,
+        referenceNumber: topupPaymentMethod === 'TRANSFER' ? (topupTransferRef.trim() || undefined) : undefined,
+        bankAccountId: topupPaymentMethod === 'TRANSFER' ? (topupBankAccountId || undefined) : undefined,
+        bankAccountSnapshot: topupPaymentMethod === 'TRANSFER' ? (topupBankAccountSnapshot || undefined) : undefined,
         outletId: activeOutlet.id,
         validityDays: topupValidityDays !== 'UNLIMITED' ? Number(topupValidityDays) : undefined,
         expiryPolicy: depositConfig.expiryPolicy,
@@ -784,6 +840,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
         }
         loadCurrentShift();
         setTopupModalOpen(false);
+        setTopupTransferRef('');
         setFeedbackToast({
           message: res.message || '🎉 Top-up berhasil dicatat!',
           type: 'success',
@@ -1205,6 +1262,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
     setDepositAmount('0');
     setPaymentChoice('PAID');
     setPaymentMethod('CASH');
+    setTransferRef('');
     setDiscountValue('0');
     setShowDiscountInput(false);
     setAppliedPromotion(null);
@@ -1329,6 +1387,16 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
       return;
     }
 
+    if (
+      paymentChoice !== 'UNPAID' &&
+      paymentMethod === 'TRANSFER' &&
+      bankTransferConfig?.requireReferenceNumber &&
+      !transferRef.trim()
+    ) {
+      dialog.toast('Nomor referensi transfer wajib diisi sesuai pengaturan Toko/Outlet.', 'error');
+      return;
+    }
+
     setProcessingOrder(true);
     const clientUuid = generateIdempotencyKey();
 
@@ -1371,6 +1439,13 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
       promoCode: appliedPromotion?.code,
       pointsToRedeem: cartTotals.safePointsToRedeem > 0 ? cartTotals.safePointsToRedeem : undefined,
       paymentMethod: paymentChoice === 'UNPAID' ? 'UNPAID' : paymentMethod,
+      ...(paymentChoice !== 'UNPAID' && paymentMethod === 'TRANSFER'
+        ? {
+            referenceNumber: transferRef.trim() || undefined,
+            bankAccountId: bankAccountId || undefined,
+            bankAccountSnapshot: bankAccountSnapshot || undefined,
+          }
+        : {}),
       customerNotes: fullNotes || undefined,
     };
 
@@ -1443,6 +1518,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
       setCashReceived('');
       setDepositAmount('0');
       setPaymentChoice('PAID');
+      setTransferRef('');
       setDiscountValue('0');
       setShowDiscountInput(false);
       setAppliedPromotion(null);
@@ -1493,6 +1569,9 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
           grandTotal: Number(orderData.totalAmount),
           paidAmount: Number(orderData.paidAmount || (paymentChoice === 'PAID' ? cartTotals.grandTotal : paymentChoice === 'PARTIAL' ? numDeposit : 0)),
           paymentStatus: orderData.paymentStatus,
+          paymentMethod: orderData.paymentMethod || (paymentChoice === 'UNPAID' ? 'UNPAID' : paymentMethod === 'TRANSFER' ? 'BANK_TRANSFER' : paymentMethod),
+          paymentReferenceNumber: paymentChoice !== 'UNPAID' && paymentMethod === 'TRANSFER' ? (transferRef.trim() || null) : null,
+          paymentBankSnapshot: paymentChoice !== 'UNPAID' && paymentMethod === 'TRANSFER' ? bankAccountSnapshot : null,
           createdAt: orderData.createdAt,
           estimatedReadyAt: orderData.laundryDetail?.estimatedReadyAt || cartTotals.readyDate.toISOString(),
           customerNotes: orderData.notes || fullNotes || null,
@@ -1517,6 +1596,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
         setCashReceived('');
         setDepositAmount('0');
         setPaymentChoice('PAID');
+        setTransferRef('');
         setDiscountValue('0');
         setShowDiscountInput(false);
         setAppliedPromotion(null);
@@ -1937,7 +2017,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
                   { key: 'QRIS', label: 'QRIS', icon: QrCode },
                   { key: 'TRANSFER', label: 'Transfer', icon: CreditCard },
                 ]
-                  .filter((m) => m.key !== 'QRIS' || isQrisActive)
+                  .filter((m) => (m.key !== 'QRIS' || isQrisActive) && (m.key !== 'TRANSFER' || isTransferActive))
                   .map((m) => {
                     const Icon = (m as any).icon;
                     return (
@@ -2076,6 +2156,21 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
                     </div>
                   )}
                 </div>
+              )}
+
+              {/* Kartu Pilihan Rekening Transfer Bank */}
+              {paymentMethod === 'TRANSFER' && (
+                <BankTransferSelector
+                  bankTransferConfig={bankTransferConfig}
+                  selectedAccountId={bankAccountId}
+                  onSelectAccount={(id, snap) => {
+                    setBankAccountId(id);
+                    setBankAccountSnapshot(snap);
+                  }}
+                  referenceNumber={transferRef}
+                  onChangeReferenceNumber={setTransferRef}
+                  compact
+                />
               )}
             </div>
           )}
@@ -3728,7 +3823,9 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
                       <div>
                         <label className="block text-[11px] font-bold text-slate-700 mb-1">Metode Bayar Top-up *</label>
                         <div className="grid grid-cols-3 gap-1.5">
-                          {(['CASH', 'QRIS', 'TRANSFER'] as const).map((m) => (
+                          {(['CASH', 'QRIS', 'TRANSFER'] as const)
+                            .filter((m) => (m !== 'QRIS' || isQrisActive) && (m !== 'TRANSFER' || isTransferActive))
+                            .map((m) => (
                             <button
                               key={m}
                               type="button"
@@ -3738,10 +3835,25 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
                                 : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                                 }`}
                             >
-                              {m === 'CASH' ? 'Tunai' : m}
+                              {formatPaymentMethodLabel(m)}
                             </button>
                           ))}
                         </div>
+                        {regPaymentMethod === 'TRANSFER' && (
+                          <div className="mt-2">
+                            <BankTransferSelector
+                              bankTransferConfig={bankTransferConfig}
+                              selectedAccountId={regBankAccountId}
+                              onSelectAccount={(id, snap) => {
+                                setRegBankAccountId(id);
+                                setRegBankAccountSnapshot(snap);
+                              }}
+                              referenceNumber={regTransferRef}
+                              onChangeReferenceNumber={setRegTransferRef}
+                              compact
+                            />
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -4061,7 +4173,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
                       { key: 'QRIS', label: 'QRIS', icon: QrCode },
                       { key: 'TRANSFER', label: 'Transfer', icon: CreditCard },
                     ]
-                      .filter((m) => m.key !== 'QRIS' || isQrisActive)
+                      .filter((m) => (m.key !== 'QRIS' || isQrisActive) && (m.key !== 'TRANSFER' || isTransferActive))
                       .map((m) => {
                         const Icon = (m as any).icon;
                         return (
@@ -4090,6 +4202,21 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
                     <p className="text-[10px] text-emerald-700 font-bold mt-1.5">
                       💵 Uang tunai otomatis masuk ke laci kasir shift berjalan dan menambah posisi kas drawer.
                     </p>
+                  )}
+                  {topupPaymentMethod === 'TRANSFER' && (
+                    <div className="mt-2.5">
+                      <BankTransferSelector
+                        bankTransferConfig={bankTransferConfig}
+                        selectedAccountId={topupBankAccountId}
+                        onSelectAccount={(id, snap) => {
+                          setTopupBankAccountId(id);
+                          setTopupBankAccountSnapshot(snap);
+                        }}
+                        referenceNumber={topupTransferRef}
+                        onChangeReferenceNumber={setTopupTransferRef}
+                        compact
+                      />
+                    </div>
                   )}
                 </div>
               </div>

@@ -4,6 +4,8 @@
  * (Epson, Panda, Goojprt, Iware, MPT-II, RPP02N, Xprinter, etc.)
  */
 
+import { formatPaymentMethodLabel } from './paymentMethod';
+
 export interface EscPosOptions {
   paperSize?: '58mm' | '80mm';
   showQueueNumber?: boolean;
@@ -277,20 +279,34 @@ export function buildReceiptEscPos(order: any, options: EscPosOptions = {}): Uin
   const payments = order.payments || [];
   if (payments.length > 0) {
     for (const p of payments) {
-      const method = p.method || p.paymentMethod || 'CASH';
+      const method = p.method || p.paymentMethod || '';
+      const upperM = String(method).toUpperCase();
       const paid = Number(p.amountPaid ?? p.amount ?? order.grandTotal ?? 0);
       const change = Number(p.changeGiven ?? p.cashChange ?? 0);
 
-      builder.twoColumns(`Bayar (${method}):`, `Rp ${paid.toLocaleString('id-ID')}`);
-      if (method === 'CASH' && change > 0) {
+      if (method) {
+        const methodLabel = formatPaymentMethodLabel(method, order.paymentStatus);
+        builder.twoColumns(`Bayar (${methodLabel}):`, `Rp ${paid.toLocaleString('id-ID')}`);
+      } else {
+        builder.twoColumns('Pembayaran:', `Rp ${paid.toLocaleString('id-ID')}`);
+      }
+      if (upperM === 'CASH' && change > 0) {
         builder.twoColumns('Kembalian:', `Rp ${change.toLocaleString('id-ID')}`);
+      }
+      const bankSnap = p.metadata || order.paymentBankSnapshot;
+      if ((upperM === 'BANK_TRANSFER' || upperM === 'TRANSFER') && bankSnap?.bankName) {
+        builder.line(`Bank: ${bankSnap.bankName}${bankSnap.accountNumber ? ` (${bankSnap.accountNumber})` : ''}`);
       }
       if (p.qrisReference) {
         builder.line(`Ref QRIS: ${p.qrisReference}`);
       }
+      const refNum = p.referenceNumber || order.paymentReferenceNumber;
+      if (refNum && refNum !== p.qrisReference) {
+        builder.line(`${upperM === 'BANK_TRANSFER' || upperM === 'TRANSFER' ? 'Ref Transfer' : 'Ref Bayar'}: ${refNum}`);
+      }
     }
   } else {
-    builder.twoColumns('Pembayaran:', 'LUNAS');
+    builder.twoColumns('Pembayaran:', order.paymentStatus === 'UNPAID' ? 'BELUM BAYAR' : 'LUNAS');
   }
 
   // 6.5. QR Code Tracking Publik (Khusus Mode Laundry)
@@ -486,6 +502,11 @@ export function buildXZReportEscPos(
     reportData.paymentSummary?.qrisSales ??
     0
   );
+  const transferSales = Number(
+    reportData.nonCashSummary?.totalTransferSales ??
+    reportData.paymentSummary?.transferSales ??
+    0
+  );
   const otherNonCash = Number(
     reportData.nonCashSummary?.totalOtherNonCashSales ??
     reportData.paymentSummary?.otherNonCashSales ??
@@ -494,11 +515,12 @@ export function buildXZReportEscPos(
   const totalRevenue = Number(
     reportData.nonCashSummary?.totalRevenue ??
     reportData.paymentSummary?.netRevenue ??
-    (cashSales + qrisSales + otherNonCash)
+    (cashSales + qrisSales + transferSales + otherNonCash)
   );
 
   builder.twoColumns('  Tunai (Cash):', `Rp ${cashSales.toLocaleString('id-ID')}`);
   builder.twoColumns('  QRIS:', `Rp ${qrisSales.toLocaleString('id-ID')}`);
+  builder.twoColumns('  Transfer Bank:', `Rp ${transferSales.toLocaleString('id-ID')}`);
   if (otherNonCash > 0) {
     builder.twoColumns('  Non-Tunai Lainnya:', `Rp ${otherNonCash.toLocaleString('id-ID')}`);
   }

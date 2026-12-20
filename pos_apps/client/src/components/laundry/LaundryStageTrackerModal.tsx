@@ -30,8 +30,11 @@ import type {
   LaundryMachine,
   ProductionStageDefinition,
 } from '../../types/laundry';
+import type { BankTransferConfig } from '../../types/outlet';
 import { LAUNDRY_11_STAGES } from '../../types/laundry';
 import { api } from '../../services/api';
+import { BankTransferSelector } from './BankTransferSelector';
+import type { BankAccountSnapshot } from '../../utils/paymentMethod';
 
 const TRACKER_STAGE_ALIAS: Record<string, string> = {
   TAGGING: 'LABEL',
@@ -56,6 +59,8 @@ interface LaundryStageTrackerModalProps {
   readOnly?: boolean;
   hideHandover?: boolean;
   onGoToProduction?: () => void;
+  bankTransferConfig?: BankTransferConfig | null;
+  isQrisActive?: boolean;
 }
 
 export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> = ({
@@ -66,6 +71,8 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
   readOnly = false,
   hideHandover = false,
   onGoToProduction,
+  bankTransferConfig,
+  isQrisActive = true,
 }) => {
   const [logs, setLogs] = useState<LaundryStageLog[]>([]);
   const [resolvedStages, setResolvedStages] = useState<ProductionStageDefinition[] | null>(null);
@@ -75,6 +82,9 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
   const [targetRackCode, setTargetRackCode] = useState('RAK-A1');
   const [pickedUpByName, setPickedUpByName] = useState('');
   const [handoverPaymentMethod, setHandoverPaymentMethod] = useState<'CASH' | 'QRIS' | 'TRANSFER'>('CASH');
+  const [handoverBankAccountId, setHandoverBankAccountId] = useState<string>('');
+  const [handoverBankAccountSnapshot, setHandoverBankAccountSnapshot] = useState<BankAccountSnapshot | null>(null);
+  const [handoverTransferRef, setHandoverTransferRef] = useState<string>('');
   const [machineName, setMachineName] = useState('');
   const [machines, setMachines] = useState<LaundryMachine[]>([]);
   const [packageCount, setPackageCount] = useState<number>(1);
@@ -119,6 +129,7 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
       setPackageCount(Math.max(1, Number(order.packageCount || 1)));
       setPackageNotes(order.packageNotes || '');
       setHandoverPkgConfirmed(false);
+      setHandoverTransferRef('');
       fetchStageLogs();
       api.getLaundryMachines()
         .then((res) => {
@@ -205,6 +216,17 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
       return;
     }
 
+    if (nextCanonKey === 'HANDOVER' && needPayment && handoverPaymentMethod === 'TRANSFER') {
+      if (!navigator.onLine) {
+        setErrorMsg('Pelunasan via Transfer Bank memerlukan koneksi internet aktif.');
+        return;
+      }
+      if (bankTransferConfig?.requireReferenceNumber && !handoverTransferRef.trim()) {
+        setErrorMsg('Nomor referensi transfer wajib diisi sesuai pengaturan Toko/Outlet.');
+        return;
+      }
+    }
+
     try {
       setAdvancing(true);
       setErrorMsg(null);
@@ -234,6 +256,11 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
         payload.pickedUpBy = pickedUpByName.trim() || order.customerName;
         if (needPayment) {
           payload.paymentMethod = handoverPaymentMethod;
+          if (handoverPaymentMethod === 'TRANSFER') {
+            payload.referenceNumber = handoverTransferRef.trim() || undefined;
+            payload.bankAccountId = handoverBankAccountId || undefined;
+            payload.bankAccountSnapshot = handoverBankAccountSnapshot || undefined;
+          }
         }
       }
 
@@ -643,12 +670,30 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                         className="w-full px-3 py-1.5 pr-10 text-xs rounded-xl border border-rose-300 bg-white text-slate-800 font-semibold focus:outline-none appearance-none cursor-pointer"
                       >
                         <option value="CASH">Tunai (Cash)</option>
-                        <option value="QRIS">QRIS Statis / Dinamis</option>
-                        <option value="TRANSFER">Transfer Bank</option>
+                        {isQrisActive && <option value="QRIS">QRIS Statis / Dinamis</option>}
+                        {(bankTransferConfig ? bankTransferConfig.isActive !== false : true) && (
+                          <option value="TRANSFER">Transfer Bank</option>
+                        )}
                       </select>
                       <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
                     </div>
                   </div>
+
+                  {handoverPaymentMethod === 'TRANSFER' && (
+                    <div className="pt-1">
+                      <BankTransferSelector
+                        bankTransferConfig={bankTransferConfig}
+                        selectedAccountId={handoverBankAccountId}
+                        onSelectAccount={(id, snap) => {
+                          setHandoverBankAccountId(id);
+                          setHandoverBankAccountSnapshot(snap);
+                        }}
+                        referenceNumber={handoverTransferRef}
+                        onChangeReferenceNumber={setHandoverTransferRef}
+                        compact
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 

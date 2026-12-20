@@ -2971,6 +2971,14 @@ export const api = {
       rackCode?: string | null;
       pickedUpBy?: string | null;
       paymentMethod?: 'CASH' | 'QRIS' | 'TRANSFER';
+      referenceNumber?: string | null;
+      bankAccountId?: string | null;
+      bankAccountSnapshot?: {
+        bankName?: string | null;
+        accountNumber?: string | null;
+        accountHolder?: string | null;
+        notes?: string | null;
+      } | null;
       packageCount?: number;
       packageNotes?: string | null;
     }
@@ -3068,6 +3076,14 @@ export const api = {
       rackCode?: string;
       pickedUpBy?: string;
       paymentMethod?: 'CASH' | 'QRIS' | 'TRANSFER';
+      referenceNumber?: string | null;
+      bankAccountId?: string | null;
+      bankAccountSnapshot?: {
+        bankName?: string | null;
+        accountNumber?: string | null;
+        accountHolder?: string | null;
+        notes?: string | null;
+      } | null;
       machineName?: string;
       packageCount?: number;
       packageNotes?: string | null;
@@ -3315,6 +3331,14 @@ export const api = {
       deliveryNotes?: string;
       collectCodPayment?: boolean;
       codPaymentMethod?: string;
+      referenceNumber?: string | null;
+      bankAccountId?: string | null;
+      bankAccountSnapshot?: {
+        bankName?: string | null;
+        accountNumber?: string | null;
+        accountHolder?: string | null;
+        notes?: string | null;
+      } | null;
     }
   ): Promise<any> => {
     const res = await fetch(`/api/laundry/deliveries/${orderId}/status`, {

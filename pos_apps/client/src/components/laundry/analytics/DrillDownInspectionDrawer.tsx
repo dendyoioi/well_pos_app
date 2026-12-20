@@ -17,6 +17,7 @@ import type { DrilldownResult, DrilldownType } from '../../../types/laundryAnaly
 import { fetchLaundryDrilldown } from '../../../services/laundryAnalyticsApi';
 import { TablePagination } from '../../TablePagination';
 import { formatRupiah } from '../../../utils/currency';
+import { formatPaymentMethodLabel } from '../../../utils/paymentMethod';
 
 interface DrillDownInspectionDrawerProps {
   isOpen: boolean;
@@ -155,7 +156,7 @@ export const DrillDownInspectionDrawer: React.FC<DrillDownInspectionDrawerProps>
         return {
           title: 'Rincian Transaksi Pembayaran',
           desc: contextParams?.paymentMethod
-            ? `Transaksi via metode pembayaran ${contextParams.paymentMethod}`
+            ? `Transaksi via metode pembayaran ${formatPaymentMethodLabel(contextParams.paymentMethod)}`
             : 'Daftar transaksi kas masuk',
         };
       case 'ORDERS_BY_HOUR':
@@ -406,7 +407,7 @@ export const DrillDownInspectionDrawer: React.FC<DrillDownInspectionDrawerProps>
                         <span>{item.customerName}</span>
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-slate-200 text-slate-700">
                           <CreditCard className="w-3 h-3" />
-                          {item.paymentMethod}
+                          {formatPaymentMethodLabel(item.paymentMethod)}
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-400 pt-1 border-t border-slate-200/50">

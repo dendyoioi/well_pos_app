@@ -44,6 +44,12 @@ import { LaundryLostAndFoundDrawer } from '../components/laundry/LaundryLostAndF
 import { LaundryItemTrackingModal } from '../components/laundry/LaundryItemTrackingModal';
 import { NotificationAutomationModal } from '../components/laundry/NotificationAutomationModal';
 import { WhatsAppSendPreviewModal, FloatingToast } from '../components/ui';
+import { BankTransferSelector } from '../components/laundry/BankTransferSelector';
+import {
+  getOutletBankTransferConfig,
+  formatPaymentMethodLabel,
+  type BankAccountSnapshot,
+} from '../utils/paymentMethod';
 
 interface LaundryQueueViewProps {
   activeOutlet: Outlet | null;
@@ -80,9 +86,16 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
   const [handoverModalOpen, setHandoverModalOpen] = useState(false);
   const [targetOrderForHandover, setTargetOrderForHandover] = useState<LaundryQueueOrder | null>(null);
   const [handoverPayMethod, setHandoverPayMethod] = useState<'CASH' | 'QRIS' | 'TRANSFER'>('CASH');
+  const [handoverBankAccountId, setHandoverBankAccountId] = useState<string>('');
+  const [handoverBankAccountSnapshot, setHandoverBankAccountSnapshot] = useState<BankAccountSnapshot | null>(null);
+  const [handoverTransferRef, setHandoverTransferRef] = useState<string>('');
   const [pickedUpByName, setPickedUpByName] = useState('');
   const [handoverPackageConfirmed, setHandoverPackageConfirmed] = useState<boolean>(false);
   const [processingHandover, setProcessingHandover] = useState(false);
+
+  const bankTransferConfig = useMemo(() => getOutletBankTransferConfig(activeOutlet), [activeOutlet]);
+  const isTransferActive = bankTransferConfig ? bankTransferConfig.isActive !== false : true;
+  const isQrisActive = activeOutlet?.paymentConfig?.qris ? activeOutlet.paymentConfig.qris.isActive !== false : true;
 
   // State Notifikasi Toast WhatsApp Manual (wa.me) & Modal Pratinjau WA
   const [waToast, setWaToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -219,20 +232,40 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
     setTargetOrderForHandover(order);
     setPickedUpByName(order.customerName);
     setHandoverPackageConfirmed(false);
+    setHandoverTransferRef('');
     setHandoverModalOpen(true);
   };
 
   const handleConfirmHandover = async () => {
     if (!targetOrderForHandover) return;
+    const remaining = Math.max(0, targetOrderForHandover.grandTotal - (targetOrderForHandover.paidAmount || 0));
+    if (remaining > 0 && handoverPayMethod === 'TRANSFER') {
+      if (!navigator.onLine) {
+        dialog.toast('Pelunasan via Transfer Bank membutuhkan koneksi internet aktif.', 'error');
+        return;
+      }
+      if (bankTransferConfig?.requireReferenceNumber && !handoverTransferRef.trim()) {
+        dialog.toast('Nomor referensi transfer wajib diisi sesuai pengaturan Toko/Outlet.', 'error');
+        return;
+      }
+    }
     try {
       setProcessingHandover(true);
       await api.updateLaundryOrderStatus(targetOrderForHandover.orderId, {
         status: 'COMPLETED',
         pickedUpBy: pickedUpByName.trim() || targetOrderForHandover.customerName,
         paymentMethod: handoverPayMethod,
+        ...(remaining > 0 && handoverPayMethod === 'TRANSFER'
+          ? {
+              referenceNumber: handoverTransferRef.trim() || undefined,
+              bankAccountId: handoverBankAccountId || undefined,
+              bankAccountSnapshot: handoverBankAccountSnapshot || undefined,
+            }
+          : {}),
       });
       setHandoverModalOpen(false);
       setTargetOrderForHandover(null);
+      setHandoverTransferRef('');
       fetchOrders();
       setWaToast({
         message: 'Cucian berhasil diserahkan kepada pelanggan!',
@@ -653,7 +686,11 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                                     : 'bg-rose-50 text-rose-800 border-rose-200'
                                   }`}
                               >
-                                {isPaid ? 'LUNAS' : isPartial ? 'DP' : 'BELUM BAYAR'}
+                                {isPaid
+                                  ? `LUNAS${item.paymentMethod && item.paymentMethod !== 'UNPAID' ? ` • ${formatPaymentMethodLabel(item.paymentMethod, item.paymentStatus)}` : ''}`
+                                  : isPartial
+                                    ? `DP${item.paymentMethod && item.paymentMethod !== 'UNPAID' ? ` • ${formatPaymentMethodLabel(item.paymentMethod, item.paymentStatus)}` : ''}`
+                                    : 'BELUM BAYAR'}
                               </span>
 
                               <button
@@ -1112,12 +1149,28 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                         className="w-full px-3 py-1.5 pr-10 text-xs rounded-xl border border-rose-300 bg-white text-slate-800 font-semibold focus:outline-none appearance-none"
                       >
                         <option value="CASH">Tunai (Cash)</option>
-                        <option value="QRIS">QRIS Statis / Dinamis</option>
-                        <option value="TRANSFER">Transfer Bank</option>
+                        {isQrisActive && <option value="QRIS">QRIS Statis / Dinamis</option>}
+                        {isTransferActive && <option value="TRANSFER">Transfer Bank</option>}
                       </select>
                       <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
                     </div>
                   </div>
+
+                  {handoverPayMethod === 'TRANSFER' && (
+                    <div className="pt-1">
+                      <BankTransferSelector
+                        bankTransferConfig={bankTransferConfig}
+                        selectedAccountId={handoverBankAccountId}
+                        onSelectAccount={(id, snap) => {
+                          setHandoverBankAccountId(id);
+                          setHandoverBankAccountSnapshot(snap);
+                        }}
+                        referenceNumber={handoverTransferRef}
+                        onChangeReferenceNumber={setHandoverTransferRef}
+                        compact
+                      />
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2 font-semibold">
@@ -1168,6 +1221,8 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
         onClose={() => setStageTrackerModalOpen(false)}
         order={selectedOrderForTracker}
         readOnly={true}
+        bankTransferConfig={bankTransferConfig}
+        isQrisActive={isQrisActive}
         onGoToProduction={() => {
           window.dispatchEvent(new CustomEvent('wellpos:navigate_tab', { detail: 'laundry_production' }));
         }}

@@ -696,39 +696,145 @@ export const updateOutletPaymentConfig = async (req: Request, res: Response) => 
     }
 
     const { paymentConfig } = req.body;
-    if (!paymentConfig || typeof paymentConfig !== 'object') {
+    if (!paymentConfig || typeof paymentConfig !== 'object' || Array.isArray(paymentConfig)) {
       return res.status(400).json({
         status: 'error',
         message: 'Format paymentConfig tidak valid',
       });
     }
 
+    const existingOutlet = await prisma.outlet.findFirst({
+      where: { id, tenantId },
+      select: { id: true, paymentConfig: true },
+    });
+
+    if (!existingOutlet) {
+      return res.status(404).json({
+        status: 'error',
+        message: 'Toko / Outlet tidak ditemukan pada tenant ini',
+      });
+    }
+
+    const prevConfig =
+      existingOutlet.paymentConfig && typeof existingOutlet.paymentConfig === 'object'
+        ? (existingOutlet.paymentConfig as Record<string, any>)
+        : {};
+
+    const nextPaymentConfig: Record<string, any> = {
+      ...prevConfig,
+      ...paymentConfig,
+    };
+
+    // Validasi dan sanitasi konfigurasi Transfer Bank (Rekening per Toko/Outlet)
+    if (paymentConfig.bankTransfer !== undefined && paymentConfig.bankTransfer !== null) {
+      if (typeof paymentConfig.bankTransfer !== 'object' || Array.isArray(paymentConfig.bankTransfer)) {
+        return res.status(400).json({
+          status: 'error',
+          message: 'Format konfigurasi Transfer Bank tidak valid',
+        });
+      }
+
+      const rawBt = paymentConfig.bankTransfer;
+      const rawAccounts = Array.isArray(rawBt.accounts) ? rawBt.accounts : [];
+      const seenIds = new Set<string>();
+      const sanitizedAccounts: Array<{
+        id: string;
+        bankName: string;
+        accountNumber: string;
+        accountHolder: string;
+        isActive: boolean;
+        isDefault: boolean;
+        notes?: string;
+      }> = [];
+
+      for (let i = 0; i < rawAccounts.length; i++) {
+        const acc = rawAccounts[i];
+        if (!acc || typeof acc !== 'object') {
+          return res.status(400).json({
+            status: 'error',
+            message: `Format data rekening transfer ke-${i + 1} tidak valid`,
+          });
+        }
+
+        const bankName = typeof acc.bankName === 'string' ? acc.bankName.trim() : '';
+        const accountNumber = typeof acc.accountNumber === 'string' ? acc.accountNumber.trim() : '';
+        const accountHolder = typeof acc.accountHolder === 'string' ? acc.accountHolder.trim() : '';
+        const notes = typeof acc.notes === 'string' && acc.notes.trim() ? acc.notes.trim() : undefined;
+
+        if (!bankName || !accountNumber || !accountHolder) {
+          return res.status(400).json({
+            status: 'error',
+            message: `Rekening transfer ke-${i + 1}: Nama Bank, Nomor Rekening, dan Nama Pemilik wajib diisi`,
+          });
+        }
+
+        let accId = typeof acc.id === 'string' && acc.id.trim() ? acc.id.trim() : randomUUID();
+        while (seenIds.has(accId)) {
+          accId = randomUUID();
+        }
+        seenIds.add(accId);
+
+        const accIsActive = acc.isActive !== false;
+        sanitizedAccounts.push({
+          id: accId,
+          bankName,
+          accountNumber,
+          accountHolder,
+          isActive: accIsActive,
+          isDefault: Boolean(acc.isDefault) && accIsActive,
+          ...(notes ? { notes } : {}),
+        });
+      }
+
+      // Pastikan maksimal 1 rekening default yang aktif; jika ada rekening aktif namun belum ada default, pilih yang pertama
+      let hasDefault = false;
+      for (const acc of sanitizedAccounts) {
+        if (acc.isDefault && acc.isActive && !hasDefault) {
+          hasDefault = true;
+        } else {
+          acc.isDefault = false;
+        }
+      }
+      if (!hasDefault) {
+        const firstActive = sanitizedAccounts.find((a) => a.isActive);
+        if (firstActive) {
+          firstActive.isDefault = true;
+        }
+      }
+
+      nextPaymentConfig.bankTransfer = {
+        isActive: Boolean(rawBt.isActive),
+        requireReferenceNumber: Boolean(rawBt.requireReferenceNumber),
+        accounts: sanitizedAccounts,
+      };
+    }
+
     // Konversi gambar QRIS jika berupa Base64 Data URL menjadi URL media tersimpan
-    if (paymentConfig.qrisImageUrl) {
-      paymentConfig.qrisImageUrl = await storageService.resolveDataUrlToStorage({
-        input: paymentConfig.qrisImageUrl,
+    if (nextPaymentConfig.qrisImageUrl) {
+      nextPaymentConfig.qrisImageUrl = await storageService.resolveDataUrlToStorage({
+        input: nextPaymentConfig.qrisImageUrl,
         tenantId,
         module: 'outlets',
       });
     }
-    if (paymentConfig.qrisImage) {
-      paymentConfig.qrisImage = await storageService.resolveDataUrlToStorage({
-        input: paymentConfig.qrisImage,
+    if (nextPaymentConfig.qrisImage) {
+      nextPaymentConfig.qrisImage = await storageService.resolveDataUrlToStorage({
+        input: nextPaymentConfig.qrisImage,
         tenantId,
         module: 'outlets',
       });
     }
-    if (paymentConfig.qris && typeof paymentConfig.qris === 'object') {
-      if (paymentConfig.qris.imageUrl) {
-        paymentConfig.qris.imageUrl = await storageService.resolveDataUrlToStorage({
-          input: paymentConfig.qris.imageUrl,
+    if (nextPaymentConfig.qris && typeof nextPaymentConfig.qris === 'object') {
+      if (nextPaymentConfig.qris.imageUrl) {
+        nextPaymentConfig.qris.imageUrl = await storageService.resolveDataUrlToStorage({
+          input: nextPaymentConfig.qris.imageUrl,
           tenantId,
           module: 'outlets',
         });
       }
-      if (paymentConfig.qris.qrisImage) {
-        paymentConfig.qris.qrisImage = await storageService.resolveDataUrlToStorage({
-          input: paymentConfig.qris.qrisImage,
+      if (nextPaymentConfig.qris.qrisImage) {
+        nextPaymentConfig.qris.qrisImage = await storageService.resolveDataUrlToStorage({
+          input: nextPaymentConfig.qris.qrisImage,
           tenantId,
           module: 'outlets',
         });
@@ -736,9 +842,10 @@ export const updateOutletPaymentConfig = async (req: Request, res: Response) => 
     }
 
     await prisma.$executeRawUnsafe(
-      `UPDATE "outlets" SET payment_config = $1::jsonb, updated_at = NOW() WHERE id = $2;`,
-      JSON.stringify(paymentConfig),
-      id
+      `UPDATE "outlets" SET payment_config = $1::jsonb, updated_at = NOW() WHERE id = $2 AND tenant_id = $3;`,
+      JSON.stringify(nextPaymentConfig),
+      id,
+      tenantId
     );
 
     invalidateOutletsCache(tenantId);
@@ -746,7 +853,7 @@ export const updateOutletPaymentConfig = async (req: Request, res: Response) => 
     return res.status(200).json({
       status: 'success',
       message: 'Pengaturan pembayaran berhasil diperbarui',
-      data: paymentConfig,
+      data: nextPaymentConfig,
     });
   } catch (error) {
     console.error('Error saat memperbarui pengaturan pembayaran outlet:', error);

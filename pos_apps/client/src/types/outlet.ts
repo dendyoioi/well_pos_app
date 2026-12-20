@@ -374,9 +374,26 @@ export interface CustomerDebtConfig {
   defaultDueDays?: number;
 }
 
+export interface BankAccountItem {
+  id: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  isActive: boolean;
+  isDefault: boolean;
+  notes?: string;
+}
+
+export interface BankTransferConfig {
+  isActive: boolean;
+  requireReferenceNumber?: boolean;
+  accounts: BankAccountItem[];
+}
+
 export interface PaymentConfig {
   qris?: QrisConfig | null;
   customerDebt?: CustomerDebtConfig | null;
+  bankTransfer?: BankTransferConfig | null;
 }
 
 export interface OutletLoyaltyConfig {

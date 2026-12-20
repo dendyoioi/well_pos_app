@@ -31,6 +31,7 @@ import { computePresetDateRange } from '../utils/date';
 import { checkIsLaundry } from '../utils/businessType';
 import { GlobalAuditTrailPanel } from '../components/enterprise/GlobalAuditTrailPanel';
 import { useDialog } from '../context/DialogContext';
+import { formatPaymentMethodLabel } from '../utils/paymentMethod';
 
 export const TARGET_ACCOUNTS_MAP: Record<string, string> = {
   KAS_BESAR: 'Kas Besar / Brankas Pusat',
@@ -1751,17 +1752,17 @@ export const ShiftsAuditView: React.FC<ShiftsAuditViewProps> = ({ activeOutlet, 
                       Rp {Number(selectedShift.stats?.nonCashSales ?? selectedShift.stats?.qrisSales ?? 0).toLocaleString('id-ID')}
                     </span>
                     {selectedShift.stats?.paymentBreakdown &&
-                      Object.keys(selectedShift.stats.paymentBreakdown).filter((k: string) => k !== 'CASH').length > 1 && (
+                      Object.keys(selectedShift.stats.paymentBreakdown).filter((k: string) => k !== 'CASH').length > 0 && (
                         <span
                           className="text-[9px] text-slate-500 font-medium font-mono block mt-0.5 truncate"
                           title={Object.entries(selectedShift.stats.paymentBreakdown)
                             .filter(([k]) => k !== 'CASH')
-                            .map(([k, v]) => `${k}: Rp ${Number(v).toLocaleString('id-ID')}`)
+                            .map(([k, v]) => `${formatPaymentMethodLabel(k)}: Rp ${Number(v).toLocaleString('id-ID')}`)
                             .join(' • ')}
                         >
                           {Object.entries(selectedShift.stats.paymentBreakdown)
                             .filter(([k]) => k !== 'CASH')
-                            .map(([k, v]) => `${k}: Rp ${Number(v).toLocaleString('id-ID')}`)
+                            .map(([k, v]) => `${formatPaymentMethodLabel(k)}: Rp ${Number(v).toLocaleString('id-ID')}`)
                             .join(' • ')}
                         </span>
                       )}
