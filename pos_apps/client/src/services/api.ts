@@ -30,6 +30,8 @@ import type {
   StaffPerformanceItem,
   PublicOrderComplaintData,
   SubmitPublicOrderComplaintPayload,
+  LaundrySortingConfig,
+  LaundryGarmentCountItem,
 } from '../types/laundry';
 import type {
   BusinessItem,
@@ -3219,10 +3221,26 @@ export const api = {
     return res.json();
   },
 
+  getLaundrySortingConfig: async (): Promise<any> => {
+    const res = await fetch('/api/laundry/sorting-config', {
+      headers: authHeader(),
+    });
+    return res.json();
+  },
+
+  updateLaundrySortingConfig: async (config: LaundrySortingConfig): Promise<any> => {
+    const res = await fetch('/api/laundry/sorting-config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...authHeader() },
+      body: JSON.stringify(config),
+    });
+    return res.json();
+  },
+
   saveLaundrySortingData: async (
     id: string,
     data: {
-      garmentCounts: { type: string; qty: number }[];
+      garmentCounts: LaundryGarmentCountItem[];
       defects?: string[];
       defectNotes?: string;
       conditionPhotos?: { url: string; caption?: string; stage?: string; uploadedBy?: string; uploadedAt?: string }[];

@@ -43,6 +43,8 @@ import { LaundryQcAndWeightModal } from '../components/laundry/LaundryQcAndWeigh
 import { SmartProductionQueuePanel } from '../components/laundry/SmartProductionQueuePanel';
 import { useDialog } from '../context/DialogContext';
 import { FloatingToast } from '../components/ui';
+import { getOutletBankTransferConfig } from '../utils/paymentMethod';
+import { summarizeGarmentUnits } from '../utils/laundrySorting';
 
 const PROD_STAGE_ALIAS: Record<string, string> = {
   TAGGING: 'LABEL',
@@ -954,8 +956,8 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
                   {order.isSorted ? (
                     <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-[11px] text-emerald-900 flex items-center justify-between">
                       <span className="font-bold flex items-center gap-1.5">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Sortir Selesai ({order.totalPieces} Helai)</span>
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span>Sortir Selesai ({summarizeGarmentUnits(order.garmentCounts, order.totalPieces).formatted})</span>
                       </span>
                       <button
                         type="button"
@@ -1338,6 +1340,8 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
         order={selectedOrderForTracker}
         readOnly={false}
         hideHandover={true}
+        bankTransferConfig={getOutletBankTransferConfig(activeOutlet)}
+        isQrisActive={activeOutlet?.paymentConfig?.qris ? activeOutlet.paymentConfig.qris.isActive !== false : true}
         onStageUpdated={() => fetchData()}
       />
 

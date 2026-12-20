@@ -29,7 +29,7 @@ import {
     Pin,
 } from 'lucide-react';
 import type { Outlet } from '../types/outlet';
-import { api } from '../services/api';
+import { api, authStorage } from '../services/api';
 import type { LaundryService, LaundryServiceCategory, ProductionStageDefinition, LaundryPerfume } from '../types/laundry';
 import { DEFAULT_PRODUCTION_STAGES } from '../types/laundry';
 import { TablePagination } from '../components/TablePagination';
@@ -38,6 +38,7 @@ import { LaundryCategoryManagerModal } from '../components/laundry/LaundryCatego
 import { LaundryServiceBomModal } from '../components/laundry/LaundryServiceBomModal';
 import { OutletServicePricingModal } from '../components/laundry/OutletServicePricingModal';
 import { ServicePriceHistoryModal } from '../components/laundry/ServicePriceHistoryModal';
+import { LaundrySortingConfigTab } from '../components/laundry/LaundrySortingConfigTab';
 import { CurrencyInput, FloatingToast } from '../components/ui';
 import { useDialog } from '../context/DialogContext';
 import type { RecipeInventoryItem } from '../types/recipe';
@@ -214,8 +215,13 @@ export const LaundryServicesView: React.FC<LaundryServicesViewProps> = ({ active
     const [priceHistoryModalOpen, setPriceHistoryModalOpen] = useState(false);
     const [priceHistoryTarget, setPriceHistoryTarget] = useState<{ id: string; name: string } | null>(null);
 
-    // Tab Utama: Layanan Utama vs Layanan Tambahan (Add-ons) vs Paket Deposit vs Parfum & Aroma
-    const [activeMainTab, setActiveMainTab] = useState<'SERVICES' | 'ADDONS' | 'DEPOSIT_PACKAGES' | 'PERFUMES'>('SERVICES');
+    const currentUser = authStorage.getUser();
+    const canManageSortingMaster = ['OWNER', 'ADMIN', 'SUPERVISOR', 'SUPERADMIN'].includes(
+        String(currentUser?.role || '').toUpperCase()
+    );
+
+    // Tab Utama: Layanan Utama vs Layanan Tambahan (Add-ons) vs Paket Deposit vs Parfum & Aroma vs Master Sortir & QC
+    const [activeMainTab, setActiveMainTab] = useState<'SERVICES' | 'ADDONS' | 'DEPOSIT_PACKAGES' | 'PERFUMES' | 'SORTING_MASTER'>('SERVICES');
 
     // Tab 4: Master Parfum & Aroma
     const [perfumes, setPerfumes] = useState<LaundryPerfume[]>([]);
@@ -984,7 +990,7 @@ export const LaundryServicesView: React.FC<LaundryServicesViewProps> = ({ active
                                 <span>Tambah Layanan Baru</span>
                             </button>
                         </>
-                    ) : (
+                    ) : activeMainTab === 'SORTING_MASTER' ? null : (
                         <button
                             type="button"
                             onClick={handleOpenAddAddon}
@@ -1057,6 +1063,21 @@ export const LaundryServicesView: React.FC<LaundryServicesViewProps> = ({ active
                 >
                     <Sparkles className="w-4 h-4 shrink-0 text-indigo-600" />
                     <span>Parfum &amp; Aroma ({perfumes.length})</span>
+                </button>
+
+                <button
+                    type="button"
+                    onClick={() => {
+                        setActiveMainTab('SORTING_MASTER');
+                        setSearchQuery('');
+                    }}
+                    className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${activeMainTab === 'SORTING_MASTER'
+                        ? 'bg-white text-blue-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                >
+                    <Layers className="w-4 h-4 shrink-0 text-blue-900" />
+                    <span>Master Item &amp; Grup Sortir</span>
                 </button>
             </div>
 
@@ -1684,7 +1705,7 @@ export const LaundryServicesView: React.FC<LaundryServicesViewProps> = ({ active
                         </div>
                     )}
                 </div>
-            ) : (
+            ) : activeMainTab === 'PERFUMES' ? (
                 /* ================= TAB 4: MASTER PARFUM & AROMA ================= */
                 <div className="space-y-4">
                     {/* Banner & Tombol Tambah Parfum */}
@@ -1840,7 +1861,9 @@ export const LaundryServicesView: React.FC<LaundryServicesViewProps> = ({ active
                         </div>
                     )}
                 </div>
-            )}
+            ) : activeMainTab === 'SORTING_MASTER' ? (
+                <LaundrySortingConfigTab canManage={canManageSortingMaster} />
+            ) : null}
 
             {/* Modal Form Tambah / Edit Paket Deposit */}
             {showPackageModal && (

@@ -20,6 +20,11 @@ import {
   buildActiveMasterStages,
   resolveOrderProductionStagesFromLookup,
 } from '../utils/laundryStages';
+import {
+  DEFAULT_LAUNDRY_SORTING_CONFIG,
+  LAUNDRY_SORTING_UNITS,
+  sanitizeLaundrySortingConfig,
+} from '../utils/laundrySorting';
 
 // ==========================================
 // 1. SCHEMAS
@@ -4286,13 +4291,87 @@ export const resetLaundryStageSettings = async (req: Request, res: Response) => 
 // 9. FORMULIR SORTIR PAKAIAN & QUALITY CONTROL (QC)
 // ==========================================
 
+export const getLaundrySortingConfig = async (req: Request, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId || req.tenantId;
+    if (!tenantId) {
+      return res.status(401).json({ status: 'error', message: 'Konteks tenant tidak ditemukan' });
+    }
+
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { laundrySortingConfig: true },
+    });
+
+    if (tenant?.laundrySortingConfig) {
+      const parsed = sanitizeLaundrySortingConfig(tenant.laundrySortingConfig);
+      if (parsed.valid && parsed.config) {
+        return res.status(200).json({
+          status: 'success',
+          data: parsed.config,
+          isDefault: false,
+        });
+      }
+    }
+
+    return res.status(200).json({
+      status: 'success',
+      data: DEFAULT_LAUNDRY_SORTING_CONFIG,
+      isDefault: true,
+    });
+  } catch (error: any) {
+    console.error('Error getLaundrySortingConfig:', error);
+    return res.status(500).json({ status: 'error', message: 'Gagal mengambil master sortir & QC laundry' });
+  }
+};
+
+export const updateLaundrySortingConfig = async (req: Request, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId || req.tenantId;
+    if (!tenantId) {
+      return res.status(401).json({ status: 'error', message: 'Konteks tenant tidak ditemukan' });
+    }
+
+    const role = String(req.user?.role || '').toUpperCase();
+    if (!['OWNER', 'ADMIN', 'SUPERVISOR', 'SUPERADMIN'].includes(role)) {
+      return res.status(403).json({
+        status: 'error',
+        message: 'Hanya Owner, Admin, atau Supervisor yang dapat mengubah master item & grup sortir',
+      });
+    }
+
+    const parsed = sanitizeLaundrySortingConfig(req.body);
+    if (!parsed.valid || !parsed.config) {
+      return res.status(400).json({
+        status: 'error',
+        message: parsed.error || 'Format konfigurasi master sortir tidak valid',
+      });
+    }
+
+    await prisma.tenant.update({
+      where: { id: tenantId },
+      data: {
+        laundrySortingConfig: parsed.config as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    return res.status(200).json({
+      status: 'success',
+      message: 'Master item, grup, dan kendala QC sortir berhasil disimpan',
+      data: parsed.config,
+    });
+  } catch (error: any) {
+    console.error('Error updateLaundrySortingConfig:', error);
+    return res.status(500).json({ status: 'error', message: 'Gagal menyimpan master sortir & QC laundry' });
+  }
+};
+
 export const saveLaundrySortingData = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId || req.tenantId;
-    const userId = req.user?.id;
     if (!tenantId) {
-      return res.status(400).json({ status: 'error', message: 'Tenant ID tidak ditemukan' });
+      return res.status(401).json({ status: 'error', message: 'Tenant ID tidak ditemukan' });
     }
 
     const { garmentCounts, defects, defectNotes, conditionPhotos, operatorName, advanceToNext } = req.body;
@@ -4309,10 +4388,56 @@ export const saveLaundrySortingData = async (req: Request, res: Response) => {
       return res.status(404).json({ status: 'error', message: 'Detail pesanan laundry tidak ditemukan' });
     }
 
-    // Hitung total pieces dari garmentCounts jika berupa array
-    let totalPieces = detail.totalPieces;
+    // Sanitasi snapshot garmentCounts (mendukung format baru multi-satuan & format lama { type, qty })
+    let normalizedGarmentCounts: Array<{
+      itemId?: string;
+      groupId?: string;
+      groupName?: string;
+      type: string;
+      unit: string;
+      qty: number;
+      materialTag?: string;
+      isSensitive?: boolean;
+    }> | undefined;
+
     if (Array.isArray(garmentCounts)) {
-      totalPieces = garmentCounts.reduce((acc: number, item: any) => acc + (Number(item?.qty) || 0), 0);
+      normalizedGarmentCounts = [];
+      for (const rawItem of garmentCounts) {
+        if (!rawItem || typeof rawItem !== 'object') continue;
+        const typeName = typeof rawItem.type === 'string' ? rawItem.type.trim() : '';
+        const qty = Math.max(0, Math.round(Number(rawItem.qty) || 0));
+        if (!typeName || qty <= 0) continue;
+
+        const rawUnit = typeof rawItem.unit === 'string' ? rawItem.unit.trim() : '';
+        const unit = LAUNDRY_SORTING_UNITS.includes(rawUnit as any)
+          ? rawUnit
+          : rawUnit || 'Pcs';
+
+        normalizedGarmentCounts.push({
+          ...(typeof rawItem.itemId === 'string' && rawItem.itemId.trim() ? { itemId: rawItem.itemId.trim() } : {}),
+          ...(typeof rawItem.groupId === 'string' && rawItem.groupId.trim() ? { groupId: rawItem.groupId.trim() } : {}),
+          ...(typeof rawItem.groupName === 'string' && rawItem.groupName.trim() ? { groupName: rawItem.groupName.trim() } : {}),
+          type: typeName,
+          unit,
+          qty,
+          ...(typeof rawItem.materialTag === 'string' && rawItem.materialTag.trim()
+            ? { materialTag: rawItem.materialTag.trim() }
+            : {}),
+          ...(rawItem.isSensitive !== undefined ? { isSensitive: Boolean(rawItem.isSensitive) } : {}),
+        });
+      }
+    }
+
+    // Kompatibilitas mundur totalPieces:
+    // Hitung total qty khusus item bersatuan 'Pcs' (fallback ke total qty keseluruhan hanya jika seluruh item non-Pcs)
+    // agar satuan berbeda (Pasang/Set/Lembar/m2) tidak tercampur dengan hitungan helai Pcs.
+    let totalPieces = detail.totalPieces;
+    if (Array.isArray(normalizedGarmentCounts)) {
+      const pcsOnlyTotal = normalizedGarmentCounts
+        .filter((it) => String(it.unit || 'Pcs').trim().toLowerCase() === 'pcs')
+        .reduce((acc, it) => acc + it.qty, 0);
+      const allQtyTotal = normalizedGarmentCounts.reduce((acc, it) => acc + it.qty, 0);
+      totalPieces = pcsOnlyTotal > 0 ? pcsOnlyTotal : allQtyTotal;
     }
 
     const now = new Date();
@@ -4329,7 +4454,10 @@ export const saveLaundrySortingData = async (req: Request, res: Response) => {
     const updated = await prisma.laundryOrderDetail.update({
       where: { id: detail.id },
       data: {
-        garmentCounts: garmentCounts ?? detail.garmentCounts,
+        garmentCounts:
+          normalizedGarmentCounts !== undefined
+            ? (normalizedGarmentCounts as unknown as Prisma.InputJsonValue)
+            : (detail.garmentCounts as any),
         defects: defects ?? detail.defects,
         defectNotes: defectNotes ?? detail.defectNotes,
         conditionPhotos: conditionPhotos ?? detail.conditionPhotos,

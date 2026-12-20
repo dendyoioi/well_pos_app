@@ -35,6 +35,7 @@ import { api, authStorage } from '../services/api';
 import { useDialog } from '../context/DialogContext';
 import type { LaundryQueueOrder } from '../types/laundry';
 import { LAUNDRY_11_STAGES } from '../types/laundry';
+import { summarizeGarmentUnits } from '../utils/laundrySorting';
 import { LaundryReceiptModal } from '../components/laundry/LaundryReceiptModal';
 import { LaundryStageTrackerModal } from '../components/laundry/LaundryStageTrackerModal';
 import { LaundryBarcodeScannerModal } from '../components/laundry/LaundryBarcodeScannerModal';
@@ -756,7 +757,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                               <div className="flex items-center gap-1 flex-wrap">
                                 {item.isSorted && (
                                   <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                    ✓ Sortir ({item.garmentCounts ? Object.values(item.garmentCounts).reduce((a: any, b: any) => Number(a) + Number(b), 0) : item.totalPieces} Pcs)
+                                    ✓ Sortir ({summarizeGarmentUnits(item.garmentCounts, item.totalPieces).formatted})
                                   </span>
                                 )}
                                 {item.rackCode && (

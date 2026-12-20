@@ -19,8 +19,11 @@ import {
   ChevronDown,
   ChevronRight,
   Package,
+  Landmark,
+  Copy,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { summarizeGarmentUnits } from '../utils/laundrySorting';
 
 const STAGE_ALIAS_MAP: Record<string, string> = {
   TAGGING: 'LABEL',
@@ -60,6 +63,7 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showStageDetails, setShowStageDetails] = useState(false);
+  const [copiedBankId, setCopiedBankId] = useState<string | null>(null);
 
   // State Rating & Komplain (Fase A Retensi)
   const [selectedRating, setSelectedRating] = useState<number>(0);
@@ -399,6 +403,92 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
                 </div>
               </a>
             )}
+
+            {/* Info Rekening Transfer Bank (Read-Only, khusus nota UNPAID / DP) */}
+            {(data.paymentStatus === 'UNPAID' || data.paymentStatus === 'PARTIALLY_PAID') &&
+              data.bankTransfer?.isActive &&
+              Array.isArray(data.bankTransfer?.accounts) &&
+              data.bankTransfer.accounts.length > 0 && (() => {
+                const totalAmt = Number(data.totalAmount || 0);
+                const paidAmt = Number(data.paidAmount || 0);
+                const remAmt = Math.max(0, totalAmt - paidAmt);
+                if (remAmt <= 0) return null;
+
+                return (
+                  <div className="bg-white p-5 rounded-3xl border border-sky-200 shadow-xs space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-black text-blue-950 text-xs flex items-center gap-1.5">
+                        <Landmark className="w-4 h-4 text-blue-900 shrink-0" />
+                        <span>Informasi Pembayaran Transfer Bank</span>
+                      </h3>
+                      <span className="text-[11px] font-black text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded-full">
+                        Sisa: Rp {remAmt.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <p className="text-[11.5px] text-slate-600 leading-relaxed">
+                      Anda dapat melakukan pelunasan melalui transfer ke salah satu rekening resmi toko berikut lalu konfirmasikan ke kasir/WhatsApp toko:
+                    </p>
+                    <div className="space-y-2">
+                      {data.bankTransfer.accounts.map((acc: any) => (
+                        <div
+                          key={acc.id || `${acc.bankName}-${acc.accountNumber}`}
+                          className="p-3 rounded-2xl bg-sky-50/70 border border-sky-200 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-black text-blue-950">{acc.bankName}</span>
+                              {acc.isDefault && (
+                                <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded bg-blue-900 text-white">
+                                  Utama
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-sm font-black font-mono text-slate-900 break-all">
+                              {acc.accountNumber}
+                            </div>
+                            <div className="text-[11px] font-semibold text-slate-600">
+                              a.n. {acc.accountHolder}
+                            </div>
+                            {acc.notes && (
+                              <div className="text-[10.5px] text-slate-500 italic">{acc.notes}</div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(acc.accountNumber);
+                                const key = acc.id || acc.accountNumber;
+                                setCopiedBankId(key);
+                                setTimeout(() => setCopiedBankId((prev) => (prev === key ? null : prev)), 2000);
+                              } catch {
+                                // ignore clipboard block
+                              }
+                            }}
+                            className={`h-8 px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 border shrink-0 transition-colors cursor-pointer ${
+                              copiedBankId === (acc.id || acc.accountNumber)
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                : 'bg-white border-sky-200 text-blue-900 hover:bg-sky-100'
+                            }`}
+                          >
+                            {copiedBankId === (acc.id || acc.accountNumber) ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Tersalin</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Salin</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
 
             {/* Multi-Layanan / Rincian Layanan Cucian */}
             {Array.isArray(data.items) && data.items.length > 0 && (
@@ -984,26 +1074,37 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
             )}
 
             {/* Hasil Sortir Helai Pakaian */}
-            {data.isSorted && Array.isArray(data.garmentCounts) && data.garmentCounts.length > 0 && (
+            {data.isSorted && Array.isArray(data.garmentCounts) && data.garmentCounts.length > 0 && (() => {
+              const unitSummary = summarizeGarmentUnits(data.garmentCounts, data.totalPieces);
+              return (
               <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-black text-slate-900 text-xs flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Rincian Helai Pakaian (Hasil Sortir)</span>
+                    <span>Rincian Item Pakaian (Hasil Sortir)</span>
                   </h3>
-                  <span className="font-mono text-xs font-black text-slate-700">
-                    Total: {data.totalPieces} Pcs
+                  <span className="font-mono text-xs font-black text-blue-950 bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200">
+                    Total: {unitSummary.formatted}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
                   {data.garmentCounts.map((gc: any, idx: number) => (
                     <div
                       key={idx}
-                      className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs"
+                      className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs"
                     >
-                      <span className="font-bold text-slate-700">{gc.type}</span>
-                      <span className="font-mono font-black text-blue-900">{gc.qty} pcs</span>
+                      <div className="min-w-0">
+                        <span className="font-bold text-slate-800 block truncate">{gc.type}</span>
+                        {(gc.materialTag || gc.isSensitive) && (
+                          <span className="text-[10px] text-purple-800 font-semibold block truncate">
+                            {gc.materialTag || (gc.isSensitive ? 'Bahan Sensitif' : '')}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono font-black text-blue-900 shrink-0">
+                        {gc.qty} {gc.unit || 'Pcs'}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -1023,7 +1124,8 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
                   </div>
                 )}
               </div>
-            )}
+              );
+            })()}
 
             {/* Bukti Foto Kondisi Pakaian Anti-Komplain */}
             {Array.isArray(data.conditionPhotos) && data.conditionPhotos.length > 0 && (

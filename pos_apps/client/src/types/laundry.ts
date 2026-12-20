@@ -135,6 +135,53 @@ export interface LaundryRack {
   }[];
 }
 
+export type LaundrySortingUnit = 'Pcs' | 'Pasang' | 'Set' | 'Lembar' | 'Meter' | 'm2';
+
+export type LaundrySortingDefectTone = 'rose' | 'amber' | 'purple' | 'orange' | 'blue' | 'slate';
+
+export interface LaundrySortingItem {
+  id: string;
+  name: string;
+  unit: LaundrySortingUnit;
+  icon?: string;
+  materialTag?: string;
+  isSensitive?: boolean;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export interface LaundrySortingGroup {
+  id: string;
+  name: string;
+  icon?: string;
+  sortOrder: number;
+  isActive: boolean;
+  items: LaundrySortingItem[];
+}
+
+export interface LaundrySortingDefectOption {
+  key: string;
+  label: string;
+  tone: LaundrySortingDefectTone;
+  isActive: boolean;
+}
+
+export interface LaundrySortingConfig {
+  groups: LaundrySortingGroup[];
+  defectOptions: LaundrySortingDefectOption[];
+}
+
+export interface LaundryGarmentCountItem {
+  itemId?: string;
+  groupId?: string;
+  groupName?: string;
+  type: string;
+  unit?: LaundrySortingUnit | string;
+  qty: number;
+  materialTag?: string;
+  isSensitive?: boolean;
+}
+
 export interface LaundryQueueOrder {
   id: string;
   orderId: string;
@@ -180,7 +227,7 @@ export interface LaundryQueueOrder {
   isSorted?: boolean;
   itemsCount?: number;
   serviceSummary?: string;
-  garmentCounts?: Array<{ type: string; qty: number }>;
+  garmentCounts?: LaundryGarmentCountItem[];
   defects?: string[];
   defectNotes?: string | null;
   conditionPhotos?: Array<{

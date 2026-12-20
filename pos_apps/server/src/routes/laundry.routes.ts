@@ -28,6 +28,8 @@ import {
   getLaundryStageSettings,
   updateLaundryStageSettings,
   resetLaundryStageSettings,
+  getLaundrySortingConfig,
+  updateLaundrySortingConfig,
   saveLaundrySortingData,
   getPublicLaundryTracking,
   uploadLaundryConditionPhoto,
@@ -107,6 +109,10 @@ router.get('/dashboard-summary', getLaundryDashboardSummary);
 router.get('/stage-settings', getLaundryStageSettings);
 router.put('/stage-settings', updateLaundryStageSettings);
 router.post('/stage-settings/reset', resetLaundryStageSettings);
+
+// --- Master Item, Grup, Satuan, & Kendala QC Sortir (Tenant-level) ---
+router.get('/sorting-config', getLaundrySortingConfig);
+router.put('/sorting-config', authorize(Role.OWNER, Role.ADMIN, Role.SUPERVISOR), updateLaundrySortingConfig);
 
 // --- Master Layanan & Tarif Laundry ---
 router.get('/categories', getLaundryCategories);

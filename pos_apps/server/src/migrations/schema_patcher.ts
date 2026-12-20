@@ -1580,6 +1580,13 @@ WHERE c.id = sub.customer_id AND (c.total_spent = 0 OR c.visit_count = 0 OR c.lo
       ALTER TABLE "laundry_order_details" ADD COLUMN IF NOT EXISTS "package_notes" TEXT;
     `,
   },
+  {
+    id: '2026_12_20_add_tenants_laundry_sorting_config',
+    description: 'Menambahkan kolom laundry_sorting_config pada tabel tenants untuk Master Item, Grup, Satuan, dan Kendala QC Sortir',
+    sql: `
+      ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "laundry_sorting_config" JSONB;
+    `,
+  },
 ];
 
 const SCHEMA_PATCHER_LOCK_KEY = 88442211;
