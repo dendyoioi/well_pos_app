@@ -1560,7 +1560,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
           deliveryDistanceKm: 0,
           deliveryFee: cartTotals.deliveryFee,
           status: orderData.laundryDetail?.status || 'RECEIVED',
-          currentStage: (orderData.laundryDetail as any)?.currentStage || 'DROP_OFF',
+          currentStage: (orderData.laundryDetail as any)?.currentStage || 'SORTING',
           serviceName: cartItems[0]?.name || 'Layanan Laundry',
           totalWeightKg: orderData.laundryDetail?.totalWeightKg ? Number(orderData.laundryDetail.totalWeightKg) : cartTotals.totalKg,
           totalPieces: orderData.laundryDetail?.totalPieces || cartTotals.totalPcs,

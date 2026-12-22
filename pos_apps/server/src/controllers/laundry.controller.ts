@@ -2274,14 +2274,14 @@ export const createLaundryOrder = async (req: Request, res: Response) => {
         },
       });
 
-      // Buat detail khusus laundry
+      // Buat detail khusus laundry (DROP_OFF timbang kasir langsung selesai, antrean masuk Sortir & QC)
       const laundryDetail = await tx.laundryOrderDetail.create({
         data: {
           orderId: order.id,
           tenantId,
           outletId,
           status: 'RECEIVED',
-          currentStage: 'DROP_OFF',
+          currentStage: 'SORTING',
           totalWeightKg: totalWeightKg > 0 ? totalWeightKg : null,
           initialWeightKg: totalWeightKg > 0 ? totalWeightKg : null,
           totalPieces,
@@ -2339,20 +2339,22 @@ export const createLaundryOrder = async (req: Request, res: Response) => {
         );
       }
 
-      // Catat log stage awal (1. DROP_OFF) untuk audit trail produksi & KPI kasir
+      // Catat log stage awal (1. DROP_OFF) otomatis selesai untuk audit trail produksi & KPI kasir
+      const dropOffNow = new Date();
       await tx.laundryStageLog.create({
         data: {
           tenantId,
           orderId: order.id,
           laundryDetailId: laundryDetail.id,
           stage: 'DROP_OFF',
-          operatorId: userId,
+          operatorId: userId || null,
           operatorName: (req.user as any)?.name || 'Kasir Drop-off',
           weightKg: totalWeightKg > 0 ? totalWeightKg : null,
           piecesCount: totalPieces,
-          completedAt: new Date(),
+          startedAt: dropOffNow,
+          completedAt: dropOffNow,
           durationMinutes: 0,
-          notes: 'Penerimaan pakaian & penimbangan awal di kasir',
+          notes: 'Diterima & ditimbang oleh kasir',
         },
       });
 
@@ -4446,7 +4448,10 @@ export const saveLaundrySortingData = async (req: Request, res: Response) => {
     // Tentukan currentStage baru jika advanceToNext
     let newStage = detail.currentStage;
     let newStatus = detail.status;
-    if (advanceToNext && (detail.currentStage === 'DROP_OFF' || detail.currentStage === 'SORTING' || detail.currentStage === 'TAGGING')) {
+    if (
+      advanceToNext &&
+      ['DROP_OFF', 'SORTING', 'SORTIR', 'TAGGING', 'LABEL'].includes(String(detail.currentStage || '').toUpperCase())
+    ) {
       newStage = 'WASHING';
       newStatus = 'WASHING_DRYING';
     }
@@ -10879,7 +10884,7 @@ export const voidLaundryOrder = async (req: Request, res: Response) => {
       const detail = order.laundryDetail;
       const isPreProduction =
         detail.status === 'RECEIVED' &&
-        detail.currentStage === 'DROP_OFF' &&
+        ['DROP_OFF', 'SORTING', 'SORTIR'].includes(String(detail.currentStage || '').toUpperCase()) &&
         detail.isSorted === false &&
         detail.isBomDeducted === false &&
         (!detail.transferStatus || detail.transferStatus === 'AT_OUTLET') &&

@@ -18,6 +18,7 @@ import {
   Search,
   ShieldAlert,
   Info,
+  Tag,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { compressImage } from '../utils/imageCompressor';
@@ -44,6 +45,7 @@ interface LaundrySortingModalProps {
   storePhone?: string;
   onSorted?: () => void;
   onSaved?: () => void;
+  onPrintTag?: (order: LaundryQueueOrder) => void;
 }
 
 interface SortingEntryState {
@@ -69,6 +71,7 @@ export const LaundrySortingModal: React.FC<LaundrySortingModalProps> = ({
   storePhone = '-',
   onSorted,
   onSaved,
+  onPrintTag,
 }) => {
   const [sortingConfig, setSortingConfig] = useState<LaundrySortingConfig>(() =>
     normalizeSortingConfig(DEFAULT_LAUNDRY_SORTING_CONFIG)
@@ -1015,13 +1018,26 @@ export const LaundrySortingModal: React.FC<LaundrySortingModalProps> = ({
 
         {/* Sticky Action Footer */}
         <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 flex flex-wrap items-center justify-between gap-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold hover:bg-slate-200 transition-all text-xs cursor-pointer"
-          >
-            Batal
-          </button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold hover:bg-slate-200 transition-all text-xs cursor-pointer"
+            >
+              Batal
+            </button>
+            {onPrintTag && (
+              <button
+                type="button"
+                onClick={() => onPrintTag(order)}
+                title="Cetak Tag Produksi (Keranjang) via Thermal Bluetooth/USB, RawBT Android, atau Cetak Sistem"
+                className="px-3.5 py-2.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 font-extrabold text-xs transition-all flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <Tag className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                <span>Cetak Tag</span>
+              </button>
+            )}
+          </div>
 
           <div className="flex items-center gap-2">
             <button

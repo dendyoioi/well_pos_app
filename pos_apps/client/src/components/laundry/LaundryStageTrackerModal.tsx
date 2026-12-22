@@ -59,6 +59,7 @@ interface LaundryStageTrackerModalProps {
   readOnly?: boolean;
   hideHandover?: boolean;
   onGoToProduction?: () => void;
+  onPrintTag?: (order: LaundryQueueOrder) => void;
   bankTransferConfig?: BankTransferConfig | null;
   isQrisActive?: boolean;
 }
@@ -71,6 +72,7 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
   readOnly = false,
   hideHandover = false,
   onGoToProduction,
+  onPrintTag,
   bankTransferConfig,
   isQrisActive = true,
 }) => {
@@ -435,19 +437,32 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                   <strong className="text-slate-900">Mode Pantau (Read-Only):</strong> Eksekusi perpindahan tahap produksi dilakukan di menu <strong className="text-blue-900">Stasiun Produksi (Workshop)</strong>.
                 </p>
               </div>
-              {onGoToProduction && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onGoToProduction();
-                  }}
-                  className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors"
-                >
-                  <span>Buka Stasiun Produksi</span>
-                  <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                </button>
-              )}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+                {onPrintTag && ['DROP_OFF', 'LABEL', 'SORTIR'].includes(canonicalCurrent) && (
+                  <button
+                    type="button"
+                    onClick={() => onPrintTag(order)}
+                    title="Cetak Tag Produksi via thermal Bluetooth/USB, RawBT Android, atau cetak sistem"
+                    className="w-full sm:w-auto px-3.5 py-2 min-h-[38px] rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-xs font-extrabold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                  >
+                    <Tag className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                    <span>Cetak Tag Produksi</span>
+                  </button>
+                )}
+                {onGoToProduction && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onGoToProduction();
+                    }}
+                    className="w-full sm:w-auto px-3.5 py-2 min-h-[38px] rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                  >
+                    <span>Buka Stasiun Produksi</span>
+                    <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                  </button>
+                )}
+              </div>
             </div>
           ) : !isCompleted && nextStage && hideHandover && nextCanonKey === 'HANDOVER' ? (
             <div className="bg-blue-50/70 border border-blue-200 rounded-2xl p-3.5 sm:p-4 flex items-start gap-2.5">
@@ -726,7 +741,29 @@ export const LaundryStageTrackerModal: React.FC<LaundryStageTrackerModalProps> =
                 </div>
               )}
 
-              <div className="flex items-center justify-end pt-2">
+              {onPrintTag && (nextCanonKey === 'LABEL' || ['DROP_OFF', 'LABEL', 'SORTIR'].includes(canonicalCurrent)) && (
+                <div className="p-3 rounded-xl bg-amber-50/90 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-extrabold text-amber-950">
+                      Siap Cetak Tag Keranjang Produksi
+                    </div>
+                    <p className="text-[11px] text-amber-900/90 leading-snug mt-0.5">
+                      Cetak label QR nota via printer thermal Bluetooth/USB, RawBT Android, atau cetak sistem.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onPrintTag(order)}
+                    title="Cetak Tag Produksi via thermal Bluetooth/USB, RawBT Android, atau cetak sistem"
+                    className="w-full sm:w-auto px-4 py-2 min-h-[38px] rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-xs font-extrabold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer shadow-2xs transition-colors"
+                  >
+                    <Tag className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                    <span>Cetak Tag Produksi</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-2">
                 <button
                   type="submit"
                   disabled={advancing || (requiresHandoverPkgCheck && !handoverPkgConfirmed)}

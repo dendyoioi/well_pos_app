@@ -82,6 +82,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
   // State Modal Struk Thermal
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [selectedOrderForReceipt, setSelectedOrderForReceipt] = useState<LaundryQueueOrder | null>(null);
+  const [receiptInitialTab, setReceiptInitialTab] = useState<'RECEIPT' | 'PRODUCTION_TAG'>('RECEIPT');
 
   // State Modal Penyerahan Cucian (Handover & Pelunasan)
   const [handoverModalOpen, setHandoverModalOpen] = useState(false);
@@ -137,9 +138,10 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
   const [voidError, setVoidError] = useState<string | null>(null);
 
   const canVoidOrder = (item: LaundryQueueOrder): boolean => {
+    const stageKey = String(item.currentStage || '').toUpperCase();
     return (
       item.status === 'RECEIVED' &&
-      (!item.currentStage || item.currentStage === 'DROP_OFF') &&
+      (!stageKey || stageKey === 'DROP_OFF' || stageKey === 'SORTING' || stageKey === 'SORTIR') &&
       !item.isSorted &&
       (!item.transferStatus || item.transferStatus === 'AT_OUTLET')
     );
@@ -698,6 +700,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                                 type="button"
                                 onClick={() => {
                                   setSelectedOrderForReceipt(item);
+                                  setReceiptInitialTab('RECEIPT');
                                   setReceiptModalOpen(true);
                                 }}
                                 className="text-slate-400 hover:text-blue-900 transition-colors p-1 cursor-pointer"
@@ -740,10 +743,30 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                             <div className="flex items-center gap-1.5 min-w-0">
                               <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
                               <span className="truncate">
-                                {item.resolvedStages?.find((s) => s.key === item.currentStage)?.name ||
-                                  LAUNDRY_11_STAGES.find((s) => s.key === item.currentStage)?.label ||
-                                  item.currentStage ||
-                                  '1. Drop-off'}
+                                {(() => {
+                                  const rawStg = String(item.currentStage || 'SORTING').toUpperCase();
+                                  const aliasMap: Record<string, string> = {
+                                    TAGGING: 'LABEL',
+                                    SORTING: 'SORTIR',
+                                    WASHING: 'CUCI',
+                                    DRYING: 'KERING',
+                                    IRONING: 'SETRIKA',
+                                    FOLDING: 'LIPAT',
+                                    PACKING: 'PENGEMASAN',
+                                  };
+                                  const canonStg = aliasMap[rawStg] || rawStg;
+                                  return (
+                                    item.resolvedStages?.find((s) => {
+                                      const k = String(s.key || '').toUpperCase();
+                                      return k === rawStg || (aliasMap[k] || k) === canonStg;
+                                    })?.name ||
+                                    LAUNDRY_11_STAGES.find((s) => {
+                                      const k = String(s.key || '').toUpperCase();
+                                      return k === rawStg || (aliasMap[k] || k) === canonStg;
+                                    })?.label ||
+                                    (canonStg === 'SORTIR' ? 'Sortir & QC Helai' : item.currentStage || 'Sortir & QC Helai')
+                                  );
+                                })()}
                               </span>
                             </div>
                             <span className="text-[9px] text-blue-700 font-extrabold uppercase shrink-0">Detail</span>
@@ -968,6 +991,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                   const target = actionMenuOrder;
                   setActionMenuOrder(null);
                   setSelectedOrderForReceipt(target);
+                  setReceiptInitialTab('RECEIPT');
                   setReceiptModalOpen(true);
                 }}
                 className="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-bold flex items-center justify-between transition-colors cursor-pointer"
@@ -1069,6 +1093,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
           }}
           order={selectedOrderForReceipt}
           outlet={activeOutlet}
+          initialTab={receiptInitialTab}
         />
       )}
 
@@ -1224,6 +1249,13 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
         readOnly={true}
         bankTransferConfig={bankTransferConfig}
         isQrisActive={isQrisActive}
+        onPrintTag={(targetOrder) => {
+          setStageTrackerModalOpen(false);
+          setSelectedOrderForTracker(null);
+          setSelectedOrderForReceipt(targetOrder);
+          setReceiptInitialTab('PRODUCTION_TAG');
+          setReceiptModalOpen(true);
+        }}
         onGoToProduction={() => {
           window.dispatchEvent(new CustomEvent('wellpos:navigate_tab', { detail: 'laundry_production' }));
         }}

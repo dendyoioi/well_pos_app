@@ -98,10 +98,12 @@ export const LaundryReceiptModal: React.FC<LaundryReceiptModalProps> = ({
   }, [isOpen, order?.invoiceNumber, trackingUrl]);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (isOpen) {
+      setActiveTab(initialTab);
+    } else {
       setActionMenuOpen(false);
     }
-  }, [isOpen]);
+  }, [isOpen, initialTab]);
 
   useEffect(() => {
     if (!actionMenuOpen) return;

@@ -40,6 +40,7 @@ import { LaundryTagScannerModal } from '../components/laundry/LaundryTagScannerM
 import { LaundryItemTrackingModal } from '../components/laundry/LaundryItemTrackingModal';
 import { LaundryStageTrackerModal } from '../components/laundry/LaundryStageTrackerModal';
 import { LaundryQcAndWeightModal } from '../components/laundry/LaundryQcAndWeightModal';
+import { LaundryReceiptModal } from '../components/laundry/LaundryReceiptModal';
 import { SmartProductionQueuePanel } from '../components/laundry/SmartProductionQueuePanel';
 import { useDialog } from '../context/DialogContext';
 import { FloatingToast } from '../components/ui';
@@ -102,6 +103,9 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
   const [racks, setRacks] = useState<LaundryRack[]>([]);
   const [stageTrackerModalOpen, setStageTrackerModalOpen] = useState(false);
   const [selectedOrderForTracker, setSelectedOrderForTracker] = useState<LaundryQueueOrder | null>(null);
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
+  const [selectedOrderForReceipt, setSelectedOrderForReceipt] = useState<LaundryQueueOrder | null>(null);
+  const [receiptInitialTab, setReceiptInitialTab] = useState<'RECEIPT' | 'PRODUCTION_TAG'>('PRODUCTION_TAG');
   const [qcModalOpen, setQcModalOpen] = useState(false);
   const [selectedOrderForQc, setSelectedOrderForQc] = useState<LaundryQueueOrder | null>(null);
   const [feedback, setFeedback] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -838,8 +842,11 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
             const resolvedBadgeName =
               order.resolvedStages?.find((st) => normalizeProdStage(st.key) === canonStage)?.name ||
               stages.find((st) => normalizeProdStage(st.key) === canonStage || st.id === currentStage)?.name ||
-              order.currentStage ||
-              'Drop-off';
+              (canonStage === 'SORTIR'
+                ? 'Sortir & QC Helai'
+                : canonStage === 'LABEL'
+                ? 'Label & Tagging'
+                : order.currentStage || 'Sortir & QC Helai');
 
             return (
               <div
@@ -1137,6 +1144,24 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
                       <span>Detail SOP</span>
                     </button>
 
+                    {(canonStage === 'DROP_OFF' || canonStage === 'LABEL' || canonStage === 'SORTIR') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStageTrackerModalOpen(false);
+                          setSelectedOrderForTracker(null);
+                          setSelectedOrderForReceipt(order);
+                          setReceiptInitialTab('PRODUCTION_TAG');
+                          setReceiptModalOpen(true);
+                        }}
+                        className="h-9 min-h-[36px] px-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer transition-colors shrink-0"
+                        title="Cetak Tag Produksi (Keranjang) via Thermal Bluetooth/USB, RawBT Android, atau Cetak Sistem"
+                      >
+                        <Tag className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                        <span>Cetak Tag</span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => {
@@ -1271,6 +1296,12 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
             fetchData();
             setSelectedOrderForSorting(null);
           }}
+          onPrintTag={(targetOrder) => {
+            setSelectedOrderForSorting(null);
+            setSelectedOrderForReceipt(targetOrder);
+            setReceiptInitialTab('PRODUCTION_TAG');
+            setReceiptModalOpen(true);
+          }}
         />
       )}
 
@@ -1342,7 +1373,26 @@ export const LaundryProductionView: React.FC<LaundryProductionViewProps> = ({ ac
         hideHandover={true}
         bankTransferConfig={getOutletBankTransferConfig(activeOutlet)}
         isQrisActive={activeOutlet?.paymentConfig?.qris ? activeOutlet.paymentConfig.qris.isActive !== false : true}
+        onPrintTag={(targetOrder) => {
+          setStageTrackerModalOpen(false);
+          setSelectedOrderForTracker(null);
+          setSelectedOrderForReceipt(targetOrder);
+          setReceiptInitialTab('PRODUCTION_TAG');
+          setReceiptModalOpen(true);
+        }}
         onStageUpdated={() => fetchData()}
+      />
+
+      {/* Modal Cetak Tag Produksi & Struk Thermal */}
+      <LaundryReceiptModal
+        isOpen={receiptModalOpen}
+        onClose={() => {
+          setReceiptModalOpen(false);
+          setSelectedOrderForReceipt(null);
+        }}
+        order={selectedOrderForReceipt}
+        outlet={activeOutlet}
+        initialTab={receiptInitialTab}
       />
 
       {/* Modal QC Checklist & Berat Final Pasca-Cuci */}

@@ -2489,7 +2489,7 @@ export const voidOrder = async (req: Request, res: Response) => {
       const ld = order.laundryDetail;
       const isPreProduction =
         ld.status === 'RECEIVED' &&
-        ld.currentStage === 'DROP_OFF' &&
+        ['DROP_OFF', 'SORTING', 'SORTIR'].includes(String(ld.currentStage || '').toUpperCase()) &&
         ld.isSorted === false &&
         ld.isBomDeducted === false &&
         (!ld.transferStatus || ld.transferStatus === 'AT_OUTLET') &&
