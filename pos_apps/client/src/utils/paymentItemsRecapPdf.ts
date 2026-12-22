@@ -23,6 +23,8 @@ export interface GeneratePaymentItemsPdfOptions {
   dateRangeText?: string;
   totalRevenue: number;
   includeCostAndProfit?: boolean;
+  sortMode?: 'BY_MENU' | 'BY_VARIANT_QTY';
+  isLaundryMode?: boolean;
 }
 
 /**
@@ -38,6 +40,8 @@ export const generatePaymentItemsRecapPdf = (options: GeneratePaymentItemsPdfOpt
     dateRangeText = 'Periode Aktif',
     totalRevenue,
     includeCostAndProfit = false,
+    sortMode = 'BY_MENU',
+    isLaundryMode = false,
   } = options;
 
   // Standar A4 Landscape: 297mm x 210mm memberikan ruang horizontal lega (+87mm dibanding portrait)
@@ -70,8 +74,9 @@ export const generatePaymentItemsRecapPdf = (options: GeneratePaymentItemsPdfOpt
   y += 4.5;
 
   const filterKasirText = cashierName && cashierName !== 'ALL' ? cashierName : 'Semua Kasir';
+  const sortModeText = sortMode === 'BY_MENU' ? 'Per Menu (Berurutan)' : 'Per Varian (Terlaris)';
   doc.text(
-    `Metode Pembayaran: ${methodLabel}  |  Kasir: ${filterKasirText}  |  Periode: ${dateRangeText}`,
+    `Metode Pembayaran: ${methodLabel}  |  Kasir: ${filterKasirText}  |  Urutan: ${sortModeText}  |  Periode: ${dateRangeText}`,
     margin,
     y
   );
@@ -83,15 +88,40 @@ export const generatePaymentItemsRecapPdf = (options: GeneratePaymentItemsPdfOpt
   doc.line(margin, y, pageWidth - margin, y);
   y += 6;
 
+  // Hitung agregasi grup menu induk untuk header grup PDF (saat sortMode === 'BY_MENU')
+  const menuGroupTotals = new Map<
+    string,
+    { label: string; totalQty: number; totalRevenue: number; variantCount: number }
+  >();
+  items.forEach((it) => {
+    const rawName = (it.productName || it.name || 'Produk').trim();
+    const key = rawName.toLowerCase();
+    const cur = menuGroupTotals.get(key) || {
+      label: rawName,
+      totalQty: 0,
+      totalRevenue: 0,
+      variantCount: 0,
+    };
+    cur.totalQty += Number(it.quantity || 0);
+    cur.totalRevenue += Number(it.revenue || 0);
+    cur.variantCount += 1;
+    menuGroupTotals.set(key, cur);
+  });
+
   // Ringkasan Statistik 4 Kotak Berjajar Lega di Landscape (Lebar total 269mm)
   const totalQty = items.reduce((sum, it) => sum + Number(it.quantity || 0), 0);
   const totalUnique = items.length;
+  const totalUniqueMenus = menuGroupTotals.size;
 
   const boxWidth = (pageWidth - margin * 2 - 9) / 4; // ~65mm
   const boxHeight = 16;
 
   const metrics = [
-    { label: 'TOTAL MENU TERJUAL', val: `${totalUnique} Item Menu`, sub: 'Produk/varian aktif' },
+    {
+      label: isLaundryMode ? 'TOTAL LAYANAN TERJUAL' : 'TOTAL MENU TERJUAL',
+      val: `${totalUniqueMenus} ${isLaundryMode ? 'Layanan' : 'Menu'} (${totalUnique} Varian)`,
+      sub: 'Menu induk & varian aktif',
+    },
     {
       label: 'TOTAL KUANTITAS TERJUAL',
       val: `${totalQty % 1 === 0 ? totalQty : totalQty.toFixed(1)} Porsi / Pcs`,
@@ -210,12 +240,52 @@ export const generatePaymentItemsRecapPdf = (options: GeneratePaymentItemsPdfOpt
       rowHeight = 10.5;
     }
 
-    // Auto-Pagination jika baris melebihi batas bawah halaman
-    if (y + rowHeight > pageHeight - 16) {
+    const curMenuKey = (prodName || 'Produk').trim().toLowerCase();
+    const prevMenuKey =
+      index > 0 ? (items[index - 1].productName || items[index - 1].name || 'Produk').trim().toLowerCase() : '';
+    const curMenuGroup = menuGroupTotals.get(curMenuKey);
+    const shouldDrawGroupBanner =
+      sortMode === 'BY_MENU' &&
+      Boolean(curMenuGroup && curMenuGroup.variantCount > 1) &&
+      (index === 0 || prevMenuKey !== curMenuKey);
+    const groupBannerHeight = shouldDrawGroupBanner ? 6 : 0;
+
+    // Auto-Pagination (pastikan group banner tidak terpisah dari baris pertama variannya)
+    if (y + groupBannerHeight + rowHeight > pageHeight - 16) {
       doc.addPage();
       y = 14;
       drawTableHeader(y);
       y += 7;
+    }
+
+    if (shouldDrawGroupBanner && curMenuGroup) {
+      doc.setFillColor(239, 246, 255); // blue-50
+      doc.rect(margin, y, pageWidth - margin * 2, groupBannerHeight, 'F');
+      doc.setDrawColor(191, 219, 254); // blue-200
+      doc.setLineWidth(0.3);
+      doc.line(margin, y + groupBannerHeight, pageWidth - margin, y + groupBannerHeight);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.3);
+      doc.setTextColor(30, 58, 138); // blue-900
+      doc.text(
+        `${curMenuGroup.label}  (${curMenuGroup.variantCount} varian)`,
+        margin + 2.5,
+        y + 4.1
+      );
+
+      const grpQtyStr =
+        curMenuGroup.totalQty % 1 === 0
+          ? String(curMenuGroup.totalQty)
+          : curMenuGroup.totalQty.toFixed(1);
+      const grpOmsetStr = `Rp ${Math.round(curMenuGroup.totalRevenue).toLocaleString('id-ID')}`;
+      doc.text(
+        `Total Menu: ${grpQtyStr} ${isLaundryMode ? 'Qty' : 'Porsi'}  •  ${grpOmsetStr}`,
+        pageWidth - margin - 2.5,
+        y + 4.1,
+        { align: 'right' }
+      );
+      y += groupBannerHeight;
     }
 
     // Zebra striping

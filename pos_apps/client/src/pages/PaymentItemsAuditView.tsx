@@ -17,6 +17,8 @@ import {
   BookOpen,
   TrendingUp,
   Shirt,
+  ListOrdered,
+  FolderKanban,
 } from 'lucide-react';
 import { api } from '../services/api';
 import type { Order } from '../types/order';
@@ -108,6 +110,7 @@ export const PaymentItemsAuditView: React.FC<PaymentItemsAuditViewProps> = ({
   const [internalOrders, setInternalOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [sortMode, setSortMode] = useState<'BY_MENU' | 'BY_VARIANT_QTY'>('BY_MENU');
   const [showCostAndProfit, setShowCostAndProfit] = useState(false);
 
   const isLaundryMode = useMemo(() => {
@@ -566,10 +569,22 @@ export const PaymentItemsAuditView: React.FC<PaymentItemsAuditViewProps> = ({
     return selectedMethod;
   }, [selectedMethod, selectedSubMethod, itemAggregationByMethod]);
 
-  // Ambil list item untuk metode yang sedang aktif
-  const currentItemsList = useMemo(() => {
+  // Helper normalisasi nama menu induk untuk pengelompokan laporan per menu
+  const getMenuGroupKey = (item: Pick<PaymentItemRecapRow, 'productName' | 'name'>): string =>
+    (item.productName || item.name || 'Produk').trim().toLowerCase();
+
+  // Ambil list item + agregasi grup menu induk untuk metode yang sedang aktif
+  const { currentItemsList, menuGroupTotals } = useMemo(() => {
     const selectedObj = itemAggregationByMethod[activeMethodKey] || itemAggregationByMethod.ALL;
-    if (!selectedObj) return [];
+    if (!selectedObj) {
+      return {
+        currentItemsList: [] as PaymentItemRecapRow[],
+        menuGroupTotals: {} as Record<
+          string,
+          { label: string; totalQty: number; totalRevenue: number; variantCount: number }
+        >,
+      };
+    }
 
     let list = Object.values(selectedObj.itemsMap);
 
@@ -586,14 +601,53 @@ export const PaymentItemsAuditView: React.FC<PaymentItemsAuditViewProps> = ({
       );
     }
 
-    // Sort default: kuantitas terbanyak
-    return list.sort((a, b) => b.quantity - a.quantity || b.revenue - a.revenue);
-  }, [itemAggregationByMethod, activeMethodKey, searchTerm]);
+    // Agregasi total porsi & omset per nama menu induk
+    const groupMap: Record<
+      string,
+      { label: string; totalQty: number; totalRevenue: number; variantCount: number }
+    > = {};
+    for (const it of list) {
+      const gKey = getMenuGroupKey(it);
+      if (!groupMap[gKey]) {
+        groupMap[gKey] = {
+          label: (it.productName || it.name || 'Produk').trim(),
+          totalQty: 0,
+          totalRevenue: 0,
+          variantCount: 0,
+        };
+      }
+      groupMap[gKey].totalQty += Number(it.quantity || 0);
+      groupMap[gKey].totalRevenue += Number(it.revenue || 0);
+      groupMap[gKey].variantCount += 1;
+    }
 
-  // Reset page saat ganti metode atau search
+    const sorted = [...list].sort((a, b) => {
+      if (sortMode === 'BY_MENU') {
+        const gKeyA = getMenuGroupKey(a);
+        const gKeyB = getMenuGroupKey(b);
+        if (gKeyA !== gKeyB) {
+          const gA = groupMap[gKeyA];
+          const gB = groupMap[gKeyB];
+          if (gB.totalQty !== gA.totalQty) return gB.totalQty - gA.totalQty;
+          if (gB.totalRevenue !== gA.totalRevenue) return gB.totalRevenue - gA.totalRevenue;
+          return gKeyA.localeCompare(gKeyB, 'id');
+        }
+      }
+      if (b.quantity !== a.quantity) return b.quantity - a.quantity;
+      if (b.revenue !== a.revenue) return b.revenue - a.revenue;
+      return a.key.localeCompare(b.key, 'id');
+    });
+
+    return {
+      currentItemsList: sorted,
+      menuGroupTotals: groupMap,
+    };
+  }, [itemAggregationByMethod, activeMethodKey, searchTerm, sortMode]);
+
+  // Reset page saat ganti metode, mode urutan, atau search
   useEffect(() => {
     setCurrentPage(1);
-  }, [selectedMethod, selectedSubMethod, searchTerm]);
+  }, [selectedMethod, selectedSubMethod, searchTerm, sortMode]);
 
   // Paging item
   const totalPages = Math.max(1, Math.ceil(currentItemsList.length / pageSize));
@@ -618,18 +672,21 @@ export const PaymentItemsAuditView: React.FC<PaymentItemsAuditViewProps> = ({
     const nowStr = new Date().toLocaleString('id-ID', { dateStyle: 'full', timeStyle: 'short' });
     const totalQty = currentItemsList.reduce((sum, it) => sum + Number(it.quantity || 0), 0);
 
+    const sortLabel = sortMode === 'BY_MENU' ? 'Per Menu (Berurutan)' : 'Per Varian (Terlaris)';
+
     // Kop Dokumen Resmi di Bagian Atas CSV (Excel Friendly)
     const headerBanner = [
       [`"REKAPITULASI PENJUALAN ${isLaundryMode ? 'LAYANAN LAUNDRY' : 'ITEM MENU'} PER METODE PEMBAYARAN"`],
       [`"Toko / Outlet: ${outletLabel.replace(/"/g, '""')}"`, `"Metode Pembayaran: ${methodLabel.replace(/"/g, '""')}"`],
       [`"Kasir Operasional: ${cashierLabel.replace(/"/g, '""')}"`, `"Periode Tanggal: ${rangeLabel.replace(/"/g, '""')}"`],
-      [`"Waktu Ekspor: ${nowStr}"`],
-      [`"Ringkasan: ${currentItemsList.length} ${isLaundryMode ? 'Layanan Unik' : 'Item Menu Unik'} | ${totalQty % 1 === 0 ? totalQty : totalQty.toFixed(1)} ${isLaundryMode ? 'Qty (Kg/Pcs)' : 'Porsi / Pcs'} Terjual | Total Omset: Rp ${Math.round(currentMethodTotalRevenue).toLocaleString('id-ID')}"`],
+      [`"Mode Urutan: ${sortLabel}"`, `"Waktu Ekspor: ${nowStr}"`],
+      [`"Ringkasan: ${Object.keys(menuGroupTotals).length} ${isLaundryMode ? 'Layanan Induk' : 'Menu Induk'} (${currentItemsList.length} Varian) | ${totalQty % 1 === 0 ? totalQty : totalQty.toFixed(1)} ${isLaundryMode ? 'Qty (Kg/Pcs)' : 'Porsi / Pcs'} Terjual | Total Omset: Rp ${Math.round(currentMethodTotalRevenue).toLocaleString('id-ID')}"`],
       ['""'], // Baris kosong pemisah
     ];
 
     const headers = [
       'No',
+      ...(sortMode === 'BY_MENU' ? [isLaundryMode ? 'Layanan Induk' : 'Menu Induk'] : []),
       isLaundryMode ? 'Nama Layanan / Paket' : 'Nama Menu / Produk',
       'Varian',
       isLaundryMode ? 'Add-on / Treatment' : 'Modifier / Topping',
@@ -638,6 +695,12 @@ export const PaymentItemsAuditView: React.FC<PaymentItemsAuditViewProps> = ({
       isLaundryMode ? 'Jumlah Terjual (Kg/Pcs)' : 'Jumlah Terjual (Porsi/Pcs)',
       'Total Omset Penjualan (Rp)',
       'Kontribusi Omset (%)',
+      ...(sortMode === 'BY_MENU'
+        ? [
+            isLaundryMode ? 'Total Qty Layanan Induk' : 'Total Qty Menu Induk',
+            isLaundryMode ? 'Total Omset Layanan Induk (Rp)' : 'Total Omset Menu Induk (Rp)',
+          ]
+        : []),
       ...(includeHpp ? ['Total HPP (Rp)', 'Laba Kotor (Rp)', 'Margin (%)'] : []),
       'Keterangan Alokasi',
     ];
@@ -664,8 +727,25 @@ export const PaymentItemsAuditView: React.FC<PaymentItemsAuditViewProps> = ({
           : '-';
       const notesText = it.notes || '-';
 
+      const gKey = getMenuGroupKey(it);
+      const isFirstInMenuGroup = idx === 0 || getMenuGroupKey(currentItemsList[idx - 1]) !== gKey;
+      const groupSummary = menuGroupTotals[gKey];
+      const menuTotalQtyCell =
+        sortMode === 'BY_MENU' && isFirstInMenuGroup && groupSummary
+          ? groupSummary.totalQty % 1 === 0
+            ? groupSummary.totalQty
+            : groupSummary.totalQty.toFixed(2)
+          : '';
+      const menuTotalRevCell =
+        sortMode === 'BY_MENU' && isFirstInMenuGroup && groupSummary
+          ? Math.round(groupSummary.totalRevenue)
+          : '';
+
       return [
         idx + 1,
+        ...(sortMode === 'BY_MENU'
+          ? [`"${(groupSummary?.label || it.productName || it.name).replace(/"/g, '""')}"`]
+          : []),
         `"${(it.productName || it.name).replace(/"/g, '""')}"`,
         `"${variantText.replace(/"/g, '""')}"`,
         `"${modsText.replace(/"/g, '""')}"`,
@@ -674,6 +754,7 @@ export const PaymentItemsAuditView: React.FC<PaymentItemsAuditViewProps> = ({
         it.quantity % 1 === 0 ? it.quantity : it.quantity.toFixed(2),
         Math.round(it.revenue),
         `${pct}%`,
+        ...(sortMode === 'BY_MENU' ? [menuTotalQtyCell, menuTotalRevCell] : []),
         ...(includeHpp ? [Math.round(itemCost), Math.round(profit), margin] : []),
         it.hasSplitAllocation ? 'Pro-Rata Split Payment' : 'Reguler',
       ];
@@ -721,6 +802,8 @@ export const PaymentItemsAuditView: React.FC<PaymentItemsAuditViewProps> = ({
       dateRangeText: dateRangeText || 'Periode Aktif',
       totalRevenue: currentMethodTotalRevenue,
       includeCostAndProfit: showCostAndProfit && isPrivileged,
+      sortMode,
+      isLaundryMode,
     });
   };
 
@@ -1006,11 +1089,46 @@ export const PaymentItemsAuditView: React.FC<PaymentItemsAuditViewProps> = ({
               <strong className="text-emerald-700">
                 Rp {currentMethodTotalRevenue.toLocaleString('id-ID')}
               </strong>{' '}
-              ({currentItemsList.length} {isLaundryMode ? 'varian layanan' : 'varian menu'})
+              ({Object.keys(menuGroupTotals).length} {isLaundryMode ? 'layanan' : 'menu'} • {currentItemsList.length}{' '}
+              {isLaundryMode ? 'varian layanan' : 'varian menu'})
             </span>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto flex-wrap justify-end">
+            {/* Toggle Mode Pengurutan: Per Menu (Berurutan) vs Per Varian (Terlaris) */}
+            <div
+              className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 self-start sm:self-auto shrink-0"
+              role="group"
+              aria-label="Mode urutan tabel"
+            >
+              <button
+                type="button"
+                onClick={() => setSortMode('BY_MENU')}
+                className={`h-8 px-2.5 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  sortMode === 'BY_MENU'
+                    ? 'bg-blue-900 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Kelompokkan & urutkan varian menu secara berurutan di bawah menu induknya"
+              >
+                <FolderKanban className="w-3.5 h-3.5 shrink-0" />
+                <span>Per Menu</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSortMode('BY_VARIANT_QTY')}
+                className={`h-8 px-2.5 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  sortMode === 'BY_VARIANT_QTY'
+                    ? 'bg-blue-900 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Urutkan murni berdasarkan jumlah terjual terbanyak per varian/topping"
+              >
+                <ListOrdered className="w-3.5 h-3.5 shrink-0" />
+                <span>Per Varian</span>
+              </button>
+            </div>
+
             {/* Search menu */}
             <div className="relative w-full sm:w-64">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1125,9 +1243,47 @@ export const PaymentItemsAuditView: React.FC<PaymentItemsAuditViewProps> = ({
                       currentMethodTotalRevenue > 0
                         ? ((item.revenue / currentMethodTotalRevenue) * 100).toFixed(1)
                         : '0.0';
+                    const colSpanCount = showCostAndProfit && isPrivileged ? 10 : 7;
+                    const curMenuKey = getMenuGroupKey(item);
+                    const prevMenuKey = idx > 0 ? getMenuGroupKey(paginatedItems[idx - 1]) : '';
+                    const menuGroup = menuGroupTotals[curMenuKey];
+                    const showGroupHeader =
+                      sortMode === 'BY_MENU' &&
+                      Boolean(menuGroup && menuGroup.variantCount > 1) &&
+                      (idx === 0 || prevMenuKey !== curMenuKey);
 
                     return (
-                      <tr key={item.key || `${item.name}-${idx}`} className="hover:bg-blue-50/30 transition-colors">
+                      <React.Fragment key={item.key || `${item.name}-${idx}`}>
+                        {showGroupHeader && menuGroup && (
+                          <tr className="bg-blue-50/70 border-y border-blue-200/80">
+                            <td colSpan={colSpanCount} className="py-2 px-4">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="text-xs font-black text-blue-950 truncate">
+                                    {menuGroup.label}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-white text-blue-900 border border-blue-200 shrink-0">
+                                    {menuGroup.variantCount} varian
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2 text-[11px] font-extrabold text-blue-950 shrink-0">
+                                  <span>
+                                    Total:{' '}
+                                    {menuGroup.totalQty % 1 === 0
+                                      ? menuGroup.totalQty
+                                      : menuGroup.totalQty.toFixed(1)}{' '}
+                                    {isLaundryMode ? 'Qty' : 'porsi'}
+                                  </span>
+                                  <span className="text-blue-300">•</span>
+                                  <span className="font-mono text-emerald-800">
+                                    Rp {Math.round(menuGroup.totalRevenue).toLocaleString('id-ID')}
+                                  </span>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                        <tr className="hover:bg-blue-50/30 transition-colors">
                         <td className="py-3 px-4 text-center text-slate-400 text-xs font-mono whitespace-nowrap align-top">
                           {rowNumber}
                         </td>
@@ -1221,6 +1377,7 @@ export const PaymentItemsAuditView: React.FC<PaymentItemsAuditViewProps> = ({
                           )}
                         </td>
                       </tr>
+                    </React.Fragment>
                     );
                   })}
                 </tbody>
