@@ -213,10 +213,10 @@ export const ProductCatalogGrid: React.FC<ProductCatalogGridProps> = ({
     );
   }
 
-  // Grid View (Default) - Proportional Grid Layout
+  // Grid View (Default) - Proportional 1:1 Square Grid Layout (Auto-Fill anti-gepeng)
   return (
     <div className="flex-1 overflow-y-auto pr-1">
-      <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5 sm:gap-3.5">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,145px),1fr))] gap-2.5 sm:gap-3.5">
         {products.map((product) => {
           const price = product.price || product.basePrice || 0;
           const itemPromo = activeItemDiscounts?.find((d) => d.productId === product.id && !d.variantId);
@@ -253,7 +253,7 @@ export const ProductCatalogGrid: React.FC<ProductCatalogGridProps> = ({
               }`}
             >
               {/* Product Visual / Image */}
-              <div className="w-full h-28 sm:h-32 rounded-xl bg-slate-100 flex items-center justify-center overflow-hidden relative border border-slate-200/70 shrink-0">
+              <div className="w-full aspect-square rounded-xl bg-slate-100 flex items-center justify-center overflow-hidden relative border border-slate-200/70 shrink-0">
                 {product.imageUrl ? (
                   <img
                     src={product.imageUrl}

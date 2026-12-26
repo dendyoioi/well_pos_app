@@ -708,17 +708,16 @@ export const CustomerQrMenuView: React.FC<CustomerQrMenuViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Kanan: foto produk */}
-                  <div className="w-28 shrink-0 self-stretch">
+                  {/* Kanan: foto produk (rasio 1:1 kotak agar tidak terpotong) */}
+                  <div className="w-28 h-28 sm:w-32 sm:h-32 shrink-0 self-center m-2.5 sm:m-3 rounded-xl overflow-hidden border border-slate-100 bg-slate-50">
                     {product.imageUrl ? (
                       <img
                         src={product.imageUrl}
                         alt={product.name}
                         className="w-full h-full object-cover"
-                        style={{ minHeight: '100px', maxHeight: '140px' }}
                       />
                     ) : (
-                      <div className="w-full h-full bg-gradient-to-br from-blue-50 to-slate-100 flex items-center justify-center" style={{ minHeight: '100px' }}>
+                      <div className="w-full h-full bg-gradient-to-br from-blue-50 to-slate-100 flex items-center justify-center">
                         <Utensils className="w-8 h-8 text-blue-200" />
                       </div>
                     )}

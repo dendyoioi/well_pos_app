@@ -572,7 +572,7 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                   )}
 
                   {/* Thumbnail Image */}
-                  <div className="w-full h-24 rounded-xl bg-slate-100 flex items-center justify-center overflow-hidden relative mb-2">
+                  <div className="w-full aspect-square rounded-xl bg-slate-100 flex items-center justify-center overflow-hidden relative mb-2">
                     {product.imageUrl ? (
                       <img
                         src={product.imageUrl}

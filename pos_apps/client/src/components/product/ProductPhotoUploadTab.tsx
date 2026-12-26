@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Image as ImageIcon, Upload, Trash2, Loader2 } from 'lucide-react';
+import { Image as ImageIcon, Upload, Trash2, Loader2, Info } from 'lucide-react';
 import { compressImage } from '../../utils/imageCompressor';
 
 export const PRESET_IMAGES = [
@@ -51,9 +51,9 @@ export const ProductPhotoUploadTab: React.FC<ProductPhotoUploadTabProps> = ({
 
     try {
       const result = await compressImage(file, {
-        maxWidth: 400,
-        maxHeight: 400,
-        quality: 0.75,
+        maxWidth: 600,
+        maxHeight: 600,
+        quality: 0.8,
         mimeType: 'image/webp',
       });
       setImageUrl(result.dataUrl);
@@ -69,39 +69,44 @@ export const ProductPhotoUploadTab: React.FC<ProductPhotoUploadTabProps> = ({
 
   return (
     <div className="bg-slate-50/70 border border-slate-200 p-4 sm:p-5 rounded-2xl space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
           <ImageIcon className="w-4 h-4 text-blue-900" />
-          <span>Foto Produk</span>
+          <span>{isLaundryMode ? 'Foto Layanan' : 'Foto Menu / Produk'}</span>
         </label>
-        <span className="text-[11px] text-slate-400">Pilih template foto atau upload mandiri</span>
+        <span className="text-[11px] font-semibold text-blue-900 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+          Rekomendasi: 1:1 Kotak (600×600 px)
+        </span>
       </div>
 
       <div className="flex flex-col sm:flex-row gap-4 items-start">
         {/* Preview Box */}
-        <div className="relative w-28 h-28 rounded-2xl border-2 border-dashed border-slate-300 bg-white flex items-center justify-center overflow-hidden flex-shrink-0 shadow-inner group">
-          {imageUrl ? (
-            <>
-              <img
-                src={imageUrl}
-                alt="Preview"
-                className="w-full h-full object-cover"
-                onError={() => setImageUrl('')}
-              />
-              <button
-                type="button"
-                onClick={() => setImageUrl('')}
-                className="absolute inset-0 bg-slate-900/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold gap-1 cursor-pointer"
-              >
-                <Trash2 className="w-4 h-4 text-rose-300" /> Hapus
-              </button>
-            </>
-          ) : (
-            <div className="text-center p-2 text-slate-400">
-              <ImageIcon className="w-8 h-8 mx-auto mb-1 opacity-40" />
-              <span className="text-[10px] leading-tight block">Belum ada foto</span>
-            </div>
-          )}
+        <div className="flex flex-col items-center gap-1.5 shrink-0">
+          <div className="relative w-28 h-28 rounded-2xl border-2 border-dashed border-slate-300 bg-white flex items-center justify-center overflow-hidden shadow-inner group">
+            {imageUrl ? (
+              <>
+                <img
+                  src={imageUrl}
+                  alt="Preview"
+                  className="w-full h-full object-cover"
+                  onError={() => setImageUrl('')}
+                />
+                <button
+                  type="button"
+                  onClick={() => setImageUrl('')}
+                  className="absolute inset-0 bg-slate-900/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4 text-rose-300" /> Hapus
+                </button>
+              </>
+            ) : (
+              <div className="text-center p-2 text-slate-400">
+                <ImageIcon className="w-8 h-8 mx-auto mb-1 opacity-40" />
+                <span className="text-[10px] leading-tight block">Belum ada foto</span>
+              </div>
+            )}
+          </div>
+          <span className="text-[10px] font-semibold text-slate-500">Pratinjau 1:1 (Kotak)</span>
         </div>
 
         {/* Upload & Presets */}
@@ -139,6 +144,14 @@ export const ProductPhotoUploadTab: React.FC<ProductPhotoUploadTabProps> = ({
                 </>
               )}
             </button>
+          </div>
+
+          <div className="flex items-start gap-2 p-2.5 rounded-xl bg-blue-50/80 border border-blue-200/80 text-[11px] text-blue-950">
+            <Info className="w-3.5 h-3.5 text-blue-900 shrink-0 mt-0.5" />
+            <span className="leading-relaxed">
+              Gunakan foto berbentuk <strong>kotak (rasio 1:1)</strong> agar menu tidak terpotong di layar kasir &amp; QR Menu.
+              Ukuran ideal <strong>600×600 px</strong> atau <strong>800×800 px</strong> (minimal 400×400 px), format JPG/PNG/WebP maks. 15 MB.
+            </span>
           </div>
 
           {/* Preset Chips (Khusus F&B — Disembunyikan pada Mode Laundry) */}
