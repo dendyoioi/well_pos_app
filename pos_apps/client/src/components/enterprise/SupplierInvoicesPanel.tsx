@@ -18,6 +18,7 @@ import type { User } from '../../types/auth';
 import type { Supplier } from '../../types/supplier';
 import type { PurchaseOrder } from '../../types/purchasing';
 import { formatRupiah } from '../../utils/currency';
+import { CurrencyInput } from '../ui';
 
 interface SupplierInvoicesPanelProps {
   activeOutlet?: Outlet | null;
@@ -42,10 +43,14 @@ export const SupplierInvoicesPanel: React.FC<SupplierInvoicesPanelProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [outletFilter, setOutletFilter] = useState<string>(
+    isManager ? 'ALL' : activeOutlet?.id || 'ALL'
+  );
 
   // Supporting options
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
+  const [outlets, setOutlets] = useState<Outlet[]>([]);
 
   // Modal: Create Supplier Invoice
   const [createModalOpen, setCreateModalOpen] = useState<boolean>(false);
@@ -78,7 +83,7 @@ export const SupplierInvoicesPanel: React.FC<SupplierInvoicesPanelProps> = ({
     try {
       setLoading(true);
       const res = await enterpriseCore4Api.getSupplierInvoices({
-        outletId: activeOutlet?.id,
+        outletId: outletFilter === 'ALL' ? undefined : outletFilter,
         status: statusFilter,
         search: searchQuery.trim() || undefined,
       });
@@ -93,28 +98,33 @@ export const SupplierInvoicesPanel: React.FC<SupplierInvoicesPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [activeOutlet?.id, statusFilter, searchQuery]);
+  }, [outletFilter, statusFilter, searchQuery]);
 
   useEffect(() => {
     fetchInvoices();
   }, [fetchInvoices]);
 
-  // Load suppliers & POs
+  // Load suppliers, outlets & POs
   useEffect(() => {
     const loadPrerequisites = async () => {
       try {
-        const [supRes, poRes] = await Promise.all([
+        const [supRes, poRes, outRes] = await Promise.all([
           api.getSuppliers({ isActive: true }),
-          api.getPurchaseOrders({ outletId: activeOutlet?.id, limit: 50 }),
+          api.getPurchaseOrders({
+            outletId: outletFilter === 'ALL' ? undefined : outletFilter,
+            limit: 50,
+          }),
+          api.getOutlets(),
         ]);
         if (supRes.status === 'success' && supRes.data) setSuppliers(supRes.data);
         if (poRes.status === 'success' && poRes.data) setPurchaseOrders(poRes.data);
+        if (outRes.status === 'success' && outRes.data) setOutlets(outRes.data);
       } catch (err) {
         console.error('Gagal memuat data supplier/PO:', err);
       }
     };
     loadPrerequisites();
-  }, [activeOutlet?.id]);
+  }, [outletFilter]);
 
   // When PO is selected in create modal, auto-fill supplier & subtotal
   const handleSelectPO = (poId: string) => {
@@ -225,76 +235,92 @@ export const SupplierInvoicesPanel: React.FC<SupplierInvoicesPanelProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-          <div>
-            <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Tagihan AP</p>
-            <p className="text-xl font-bold text-slate-900 mt-1">{formatRupiah(summary.totalAmount)}</p>
+    <div className="space-y-4">
+      {/* KPI Strip Kompak */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="px-4 py-3 bg-white rounded-2xl border border-slate-200 flex items-center justify-between gap-2 min-w-0">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-slate-500 truncate">Total Tagihan AP</p>
+            <p className="text-lg font-black font-mono text-slate-900 leading-tight mt-0.5 truncate">{formatRupiah(summary.totalAmount)}</p>
           </div>
-          <div className="p-3 bg-slate-50 rounded-xl text-slate-700">
-            <CreditCard className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-          <div>
-            <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Sudah Dibayar</p>
-            <p className="text-xl font-bold text-emerald-600 mt-1">{formatRupiah(summary.totalPaid)}</p>
-          </div>
-          <div className="p-3 bg-emerald-50 rounded-xl text-emerald-600">
-            <CheckCircle2 className="w-5 h-5" />
+          <div className="w-8 h-8 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+            <CreditCard className="w-4 h-4" />
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-          <div>
-            <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Sisa Hutang Usaha</p>
-            <p className="text-xl font-bold text-blue-900 mt-1">{formatRupiah(summary.totalRemaining)}</p>
+        <div className="px-4 py-3 bg-white rounded-2xl border border-slate-200 flex items-center justify-between gap-2 min-w-0">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-slate-500 truncate">Sudah Dibayar</p>
+            <p className="text-lg font-black font-mono text-emerald-700 leading-tight mt-0.5 truncate">{formatRupiah(summary.totalPaid)}</p>
           </div>
-          <div className="p-3 bg-blue-50 rounded-xl text-blue-900">
-            <DollarSign className="w-5 h-5" />
+          <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-4 h-4" />
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-          <div>
-            <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Lewat Jatuh Tempo</p>
-            <p className="text-2xl font-bold text-red-600 mt-1">{summary.overdueCount}</p>
+        <div className="px-4 py-3 bg-white rounded-2xl border border-slate-200 flex items-center justify-between gap-2 min-w-0">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-slate-500 truncate">Sisa Hutang</p>
+            <p className="text-lg font-black font-mono text-blue-900 leading-tight mt-0.5 truncate">{formatRupiah(summary.totalRemaining)}</p>
           </div>
-          <div className="p-3 bg-red-50 rounded-xl text-red-600">
-            <AlertTriangle className="w-5 h-5" />
+          <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-900 flex items-center justify-center shrink-0">
+            <DollarSign className="w-4 h-4" />
+          </div>
+        </div>
+
+        <div className="px-4 py-3 bg-white rounded-2xl border border-slate-200 flex items-center justify-between gap-2 min-w-0">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-slate-500 truncate">Jatuh Tempo</p>
+            <p className="text-xl font-black font-mono text-rose-600 leading-tight mt-0.5">{summary.overdueCount}</p>
+          </div>
+          <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-4 h-4" />
           </div>
         </div>
       </div>
 
-      {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-        <div className="flex flex-1 flex-col sm:flex-row items-stretch sm:items-center gap-3">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+      {/* Toolbar Ringkas */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-white p-3 sm:px-4 rounded-2xl border border-slate-200 shadow-xs">
+        <div className="flex flex-1 flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <div className="relative flex-1 max-w-sm">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Cari nomor tagihan, supplier, atau catatan..."
+              placeholder="Cari nomor tagihan, supplier, catatan..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-900 focus:bg-white transition"
+              className="w-full h-9 pl-9 pr-3 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-blue-900/15 focus:border-blue-900 focus:bg-white transition"
             />
           </div>
 
-          <div className="relative min-w-[160px]">
+          <div className="relative">
+            <select
+              value={outletFilter}
+              onChange={(e) => setOutletFilter(e.target.value)}
+              className="w-full sm:w-auto h-9 appearance-none pl-3 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:border-blue-900 cursor-pointer"
+            >
+              <option value="ALL">Semua Lokasi</option>
+              {outlets.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name} {o.isWarehouse ? '(Gudang)' : ''}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+          </div>
+
+          <div className="relative">
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="w-full appearance-none pl-3 pr-10 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-900 transition"
+              className="w-full sm:w-auto h-9 appearance-none pl-3 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:border-blue-900 cursor-pointer"
             >
               <option value="ALL">Semua Status</option>
               <option value="UNPAID">Belum Bayar</option>
               <option value="PARTIAL">Sebagian</option>
               <option value="PAID">Lunas</option>
             </select>
-            <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
           </div>
         </div>
 
@@ -382,8 +408,18 @@ export const SupplierInvoicesPanel: React.FC<SupplierInvoicesPanelProps> = ({
                     </div>
 
                     {inv.purchaseOrder && (
-                      <p className="text-xs text-slate-400">
-                        Rujukan PO: <span className="font-mono text-slate-600 font-medium">#{inv.purchaseOrder.poNumber}</span>
+                      <p className="text-xs text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span>
+                          Rujukan PO: <span className="font-mono text-slate-600 font-medium">#{inv.purchaseOrder.poNumber}</span>
+                        </span>
+                        {inv.purchaseOrder.convertedFromRequests && inv.purchaseOrder.convertedFromRequests.length > 0 && (
+                          <span>
+                            • Asal PR:{' '}
+                            <span className="font-mono text-blue-900 font-semibold">
+                              {inv.purchaseOrder.convertedFromRequests.map((pr) => pr.prNumber).join(', ')}
+                            </span>
+                          </span>
+                        )}
                       </p>
                     )}
                   </div>
@@ -514,23 +550,23 @@ export const SupplierInvoicesPanel: React.FC<SupplierInvoicesPanelProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-slate-50 rounded-2xl border border-slate-100">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">Subtotal Tagihan (Rp)</label>
-                    <input
-                      type="number"
-                      min="0"
+                    <CurrencyInput
+                      min={0}
                       value={formSubtotal}
-                      onChange={(e) => setFormSubtotal(Number(e.target.value))}
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
+                      onChange={(val) => setFormSubtotal(val)}
+                      placeholder="0"
+                      inputClassName="py-2 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:border-blue-900 focus:ring-2 focus:ring-blue-900/15"
                     />
                   </div>
 
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">Pajak / PPN (Rp)</label>
-                    <input
-                      type="number"
-                      min="0"
+                    <CurrencyInput
+                      min={0}
                       value={formTax}
-                      onChange={(e) => setFormTax(Number(e.target.value))}
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
+                      onChange={(val) => setFormTax(val)}
+                      placeholder="0"
+                      inputClassName="py-2 bg-white border-slate-200 rounded-xl text-xs font-semibold text-slate-900 focus:border-blue-900 focus:ring-2 focus:ring-blue-900/15"
                     />
                   </div>
 
@@ -615,13 +651,13 @@ export const SupplierInvoicesPanel: React.FC<SupplierInvoicesPanelProps> = ({
 
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">Nominal Pembayaran (Rp)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max={Number(payingInvoice.remainingAmount)}
+                  <CurrencyInput
+                    min={0}
+                    max={Math.floor(Number(payingInvoice.remainingAmount))}
                     value={payAmount}
-                    onChange={(e) => setPayAmount(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
+                    onChange={(val) => setPayAmount(val)}
+                    placeholder="0"
+                    inputClassName="py-2 bg-slate-50 border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:border-blue-900 focus:ring-2 focus:ring-blue-900/15"
                   />
                 </div>
 

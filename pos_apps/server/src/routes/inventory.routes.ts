@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import { Role } from '@prisma/client';
 import {
   recordStockIn,
   recordStockOut,
@@ -13,7 +12,7 @@ import {
   getLowStockProducts,
   getExpiryAlerts,
 } from '../controllers/inventory.controller';
-import { authenticate, authorize } from '../middlewares/auth.middleware';
+import { authenticate, requirePermission } from '../middlewares/auth.middleware';
 
 export const inventoryRouter = Router();
 
@@ -25,14 +24,14 @@ inventoryRouter.get('/movements', getStockMovements);
 inventoryRouter.get('/low-stock', getLowStockProducts);
 inventoryRouter.get('/expiry-alerts', getExpiryAlerts);
 
-// Operasi Penyesuaian, Opname, dan Barang Masuk (Khusus Owner, Admin, Supervisor, dan Staf Gudang)
-inventoryRouter.post('/stock-in', authorize(Role.OWNER, Role.ADMIN, Role.SUPERVISOR, Role.WAREHOUSE), recordStockIn);
-inventoryRouter.post('/bulk-stock-in', authorize(Role.OWNER, Role.ADMIN, Role.SUPERVISOR, Role.WAREHOUSE), recordBulkStockIn);
-inventoryRouter.post('/stock-out', authorize(Role.OWNER, Role.ADMIN, Role.SUPERVISOR, Role.WAREHOUSE), recordStockOut);
-inventoryRouter.post('/bulk-stock-out', authorize(Role.OWNER, Role.ADMIN, Role.SUPERVISOR, Role.WAREHOUSE), recordBulkStockOut);
-inventoryRouter.post('/adjustment', authorize(Role.OWNER, Role.ADMIN, Role.SUPERVISOR, Role.WAREHOUSE), recordStockAdjustment);
-inventoryRouter.post('/bulk-adjustment', authorize(Role.OWNER, Role.ADMIN, Role.SUPERVISOR, Role.WAREHOUSE), recordBulkStockAdjustment);
-inventoryRouter.post('/transfer', authorize(Role.OWNER, Role.ADMIN, Role.SUPERVISOR, Role.WAREHOUSE), transferStock);
-inventoryRouter.post('/bulk-transfer', authorize(Role.OWNER, Role.ADMIN, Role.SUPERVISOR, Role.WAREHOUSE), recordBulkTransfer);
+// Operasi Penyesuaian, Opname, Transfer, dan Barang Masuk (RBAC granular Manajemen Staf)
+inventoryRouter.post('/stock-in', requirePermission('stock_in'), recordStockIn);
+inventoryRouter.post('/bulk-stock-in', requirePermission('stock_in'), recordBulkStockIn);
+inventoryRouter.post('/stock-out', requirePermission('stock_adjustment'), recordStockOut);
+inventoryRouter.post('/bulk-stock-out', requirePermission('stock_adjustment'), recordBulkStockOut);
+inventoryRouter.post('/adjustment', requirePermission('stock_adjustment'), recordStockAdjustment);
+inventoryRouter.post('/bulk-adjustment', requirePermission('stock_adjustment'), recordBulkStockAdjustment);
+inventoryRouter.post('/transfer', requirePermission('stock_transfer'), transferStock);
+inventoryRouter.post('/bulk-transfer', requirePermission('stock_transfer'), recordBulkTransfer);
 
 

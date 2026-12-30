@@ -128,6 +128,8 @@ model Tenant {
   notificationDispatchLogs     NotificationDispatchLog[]
   purchaseRequests             PurchaseRequest[]
   purchaseRequestItems         PurchaseRequestItem[]
+  approvalFlowRules            ApprovalFlowRule[]
+  purchaseRequestApprovalSteps PurchaseRequestApprovalStep[]
   supplierInvoices             SupplierInvoice[]
   supplierInvoicePayments      SupplierInvoicePayment[]
   staffOvertimeRequests        StaffOvertimeRequest[]
@@ -246,7 +248,7 @@ model User {
   id           String    @id @default(uuid())
   tenantId     String    @map("tenant_id")
   outletId     String?   @map("outlet_id") // NULL = Tenant-wide; Non-NULL = Branch-restricted
-  userCode     String    @map("user_code") // e.g. "KSR001"
+  userCode     String    @map("user_code") // Standar 5 digit angka: "00001" (OWNER/ADMIN), "10001" (CASHIER), "50001" (Staf lain)
   name         String
   firstName    String?   @map("first_name")
   lastName     String?   @map("last_name")
@@ -302,6 +304,9 @@ model User {
   updatedNotificationAutomationRules NotificationAutomationRule[] @relation("RuleUpdatedBy")
   requestedPurchaseRequests    PurchaseRequest[]              @relation("PurchaseRequestRequestedBy")
   approvedPurchaseRequests     PurchaseRequest[]              @relation("PurchaseRequestApprovedBy")
+  assignedApprovalRules        ApprovalFlowRule[]             @relation("ApprovalRuleUser")
+  assignedPrApprovalSteps      PurchaseRequestApprovalStep[]  @relation("PrApprovalStepAssignee")
+  decidedPrApprovalSteps       PurchaseRequestApprovalStep[]  @relation("PrApprovalStepDecider")
   createdSupplierInvoices      SupplierInvoice[]              @relation("SupplierInvoiceCreatedBy")
   paidSupplierInvoicePayments  SupplierInvoicePayment[]       @relation("SupplierInvoicePaidBy")
   staffOvertimeRequests        StaffOvertimeRequest[]         @relation("StaffOvertimeUser")
@@ -705,6 +710,7 @@ model InventoryItem {
   allowNegativeStock Boolean? @map("allow_negative_stock") // Nullable override
   isBatched          Boolean  @default(false) @map("is_batched")
   isActive           Boolean  @default(true) @map("is_active")
+  usageType          String   @default("RAW_MATERIAL") @map("usage_type") // RAW_MATERIAL | FINISHED_GOOD | BOTH | SUPPLY
   createdAt          DateTime @default(now()) @map("created_at")
   updatedAt          DateTime @updatedAt @map("updated_at")
 
@@ -723,6 +729,7 @@ model InventoryItem {
 
   @@unique([tenantId, itemCode])
   @@index([tenantId, isActive])
+  @@index([tenantId, usageType])
   @@map("inventory_items")
 }
 
@@ -2616,6 +2623,7 @@ model PurchaseRequest {
   approvedBy      User?            @relation("PurchaseRequestApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
   convertedPo     PurchaseOrder?   @relation(fields: [convertedPoId], references: [id], onDelete: SetNull)
   items           PurchaseRequestItem[]
+  approvalSteps   PurchaseRequestApprovalStep[]
 
   @@unique([tenantId, prNumber])
   @@index([tenantId, outletId, status])
@@ -2638,6 +2646,51 @@ model PurchaseRequestItem {
 
   @@index([tenantId, purchaseRequestId])
   @@map("purchase_request_items")
+}
+
+model ApprovalFlowRule {
+  id             String   @id @default(uuid())
+  tenantId       String   @map("tenant_id")
+  module         String   @default("PURCHASE_REQUEST")
+  stepOrder      Int      @map("step_order")
+  stepName       String   @map("step_name")
+  approverRole   String?  @map("approver_role")
+  approverUserId String?  @map("approver_user_id")
+  minAmount      Decimal  @default(0) @map("min_amount") @db.Decimal(15, 2)
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  tenant       Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  approverUser User?  @relation("ApprovalRuleUser", fields: [approverUserId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, module, isActive, stepOrder])
+  @@map("approval_flow_rules")
+}
+
+model PurchaseRequestApprovalStep {
+  id                String    @id @default(uuid())
+  tenantId          String    @map("tenant_id")
+  purchaseRequestId String    @map("purchase_request_id")
+  stepOrder         Int       @map("step_order")
+  stepName          String    @map("step_name")
+  approverRole      String?   @map("approver_role")
+  approverUserId    String?   @map("approver_user_id")
+  status            String    @default("PENDING") // PENDING | APPROVED | REJECTED | SKIPPED
+  decidedById       String?   @map("decided_by_id")
+  decidedByName     String?   @map("decided_by_name")
+  decidedAt         DateTime? @map("decided_at")
+  notes             String?   @db.Text
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  purchaseRequest PurchaseRequest @relation(fields: [purchaseRequestId], references: [id], onDelete: Cascade)
+  approverUser    User?           @relation("PrApprovalStepAssignee", fields: [approverUserId], references: [id], onDelete: SetNull)
+  decidedBy       User?           @relation("PrApprovalStepDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, purchaseRequestId, stepOrder])
+  @@map("purchase_request_approval_steps")
 }
 
 model SupplierInvoice {

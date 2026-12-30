@@ -54,6 +54,24 @@ export interface PurchaseOrder {
     id: string;
     name: string;
   } | null;
+  convertedFromRequests?: Array<{
+    id: string;
+    prNumber: string;
+    status: string;
+    requestedByName?: string;
+    createdAt?: string;
+  }>;
+  supplierInvoices?: Array<{
+    id: string;
+    invoiceNumber: string;
+    supplierInvoiceRef?: string | null;
+    status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'CANCELLED' | string;
+    totalAmount: number | string;
+    paidAmount: number | string;
+    remainingAmount: number | string;
+    dueDate?: string | null;
+    createdAt?: string;
+  }>;
   items?: PurchaseOrderItem[];
   _count?: {
     items: number;
@@ -156,6 +174,11 @@ export interface CreateStockTransferInput {
     unitCost?: number;
     inventoryBatchId?: string;
   }[];
+}
+
+export interface ReceiveStockTransferItemInput {
+  transferItemId: string;
+  quantityReceived: number;
 }
 
 export interface ExpiryAlertBatch {

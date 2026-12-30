@@ -6,12 +6,14 @@ import {
   updateSupplier,
   deleteSupplier,
 } from '../controllers/supplier.controller';
-import { authenticate } from '../middlewares/auth.middleware';
+import { authenticate, requirePermission } from '../middlewares/auth.middleware';
 
 export const supplierRouter = Router();
 
-supplierRouter.get('/', authenticate, getSuppliers);
-supplierRouter.get('/:id', authenticate, getSupplierById);
-supplierRouter.post('/', authenticate, createSupplier);
-supplierRouter.put('/:id', authenticate, updateSupplier);
-supplierRouter.delete('/:id', authenticate, deleteSupplier);
+supplierRouter.use(authenticate);
+
+supplierRouter.get('/', requirePermission('po_view'), getSuppliers);
+supplierRouter.get('/:id', requirePermission('po_view'), getSupplierById);
+supplierRouter.post('/', requirePermission('po_create'), createSupplier);
+supplierRouter.put('/:id', requirePermission('po_create'), updateSupplier);
+supplierRouter.delete('/:id', requirePermission('po_create'), deleteSupplier);

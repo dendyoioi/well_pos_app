@@ -19,7 +19,9 @@ import type { Outlet } from '../../types/outlet';
 import type { User } from '../../types/auth';
 import type { Supplier } from '../../types/supplier';
 import type { RecipeInventoryItem } from '../../types/recipe';
+import { INVENTORY_USAGE_LABELS } from '../../types/recipe';
 import { formatRupiah } from '../../utils/currency';
+import { CurrencyInput } from '../ui';
 
 interface ProcurementRequestsPanelProps {
   activeOutlet?: Outlet | null;
@@ -30,7 +32,10 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
   activeOutlet,
   currentUser,
 }) => {
-  const isManager = currentUser?.role === 'OWNER' || currentUser?.role === 'ADMIN';
+  const isManager =
+    currentUser?.role === 'OWNER' ||
+    currentUser?.role === 'ADMIN' ||
+    currentUser?.role === 'SUPERVISOR';
 
   // Data states
   const [requests, setRequests] = useState<PurchaseRequestRecord[]>([]);
@@ -42,6 +47,11 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
     total: 0,
   });
   const [loading, setLoading] = useState<boolean>(true);
+  const canViewAllOutlets =
+    currentUser?.role === 'OWNER' || currentUser?.role === 'ADMIN';
+  const [outletFilter, setOutletFilter] = useState<string>(
+    canViewAllOutlets ? 'ALL' : activeOutlet?.id || 'ALL'
+  );
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
@@ -53,6 +63,7 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
   // Modal: Create PR
   const [createModalOpen, setCreateModalOpen] = useState<boolean>(false);
   const [submittingPR, setSubmittingPR] = useState<boolean>(false);
+  const [loadingItems, setLoadingItems] = useState<boolean>(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [formOutletId, setFormOutletId] = useState<string>(activeOutlet?.id || '');
   const [formPriority, setFormPriority] = useState<'NORMAL' | 'URGENT'>('NORMAL');
@@ -92,7 +103,7 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
     try {
       setLoading(true);
       const res = await enterpriseCore4Api.getPurchaseRequests({
-        outletId: activeOutlet?.id,
+        outletId: outletFilter === 'ALL' ? undefined : outletFilter,
         status: statusFilter,
         search: searchQuery.trim() || undefined,
       });
@@ -107,7 +118,7 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
     } finally {
       setLoading(false);
     }
-  }, [activeOutlet?.id, statusFilter, searchQuery]);
+  }, [outletFilter, statusFilter, searchQuery]);
 
   useEffect(() => {
     fetchRequests();
@@ -122,7 +133,7 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
           api.getSuppliers({ isActive: true }),
           api.getOutlets(),
           targetOutlet
-            ? api.getRecipeInventoryItems(targetOutlet, 'all')
+            ? api.getRecipeInventoryItems(targetOutlet, 'all', 'exclude_composite')
             : Promise.resolve({ status: 'success', data: [] as RecipeInventoryItem[] }),
         ]);
         if (supRes.status === 'success' && supRes.data) setSuppliers(supRes.data);
@@ -142,14 +153,15 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
     loadPrerequisites();
   }, [activeOutlet?.id, formOutletId]);
 
-  // Load inventory items when Create PR modal opens
+  // Load inventory items (bahan baku + produk retail STANDARD) when Create PR modal opens
   useEffect(() => {
     if (!createModalOpen) return;
     const targetOutlet = formOutletId || activeOutlet?.id;
     if (!targetOutlet) return;
     const loadItems = async () => {
+      setLoadingItems(true);
       try {
-        const res = await api.getRecipeInventoryItems(targetOutlet, 'all');
+        const res = await api.getRecipeInventoryItems(targetOutlet, 'all', 'exclude_composite');
         if (res.status === 'success' && res.data) {
           setInventoryItems(res.data);
           if (res.data.length > 0) {
@@ -168,10 +180,14 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
               }
               return prev;
             });
+          } else {
+            setFormItems([]);
           }
         }
       } catch (err) {
         console.error('Gagal memuat item inventori:', err);
+      } finally {
+        setLoadingItems(false);
       }
     };
     loadItems();
@@ -179,10 +195,17 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
 
   // Handler: Add Item to PR form
   const handleAddItem = () => {
+    if (inventoryItems.length === 0) {
+      setCreateError(
+        'Belum ada bahan baku atau produk retail yang terdaftar untuk diajukan PR. Tambahkan terlebih dahulu di menu Stok & Opname atau Menu & Produk.'
+      );
+      return;
+    }
+    setCreateError(null);
     setFormItems((prev) => [
       ...prev,
       {
-        inventoryItemId: inventoryItems[0]?.id || '',
+        inventoryItemId: inventoryItems[0].id,
         quantityRequested: 1,
         estimatedUnitCost: Number((inventoryItems[0] as any)?.costPrice || inventoryItems[0]?.averageCost || 0),
         notes: '',
@@ -266,17 +289,32 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
     }
   };
 
+  const [actionFeedback, setActionFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
   // Handler: Approve PR
   const handleApprovePR = async (pr: PurchaseRequestRecord) => {
+    setActionFeedback(null);
     try {
       const res = await enterpriseCore4Api.reviewPurchaseRequest(pr.id, {
         status: 'APPROVED',
       });
       if (res.status === 'success') {
+        setActionFeedback({
+          type: 'success',
+          message: res.message || `PR #${pr.prNumber || pr.code} berhasil disetujui.`,
+        });
         fetchRequests();
+      } else {
+        setActionFeedback({
+          type: 'error',
+          message: res.message || 'Gagal menyetujui PR.',
+        });
       }
     } catch (err: any) {
-      console.error('Gagal menyetujui PR:', err);
+      setActionFeedback({
+        type: 'error',
+        message: err.message || 'Gagal menyetujui PR.',
+      });
     }
   };
 
@@ -338,69 +376,111 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
   };
 
   return (
-    <div className="space-y-6">
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+    <div className="space-y-4">
+      {/* KPI Strip Kompak */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="px-4 py-3 bg-white rounded-2xl border border-slate-200 flex items-center justify-between gap-2">
           <div>
-            <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Menunggu Approval</p>
-            <p className="text-2xl font-bold text-amber-600 mt-1">{summary.submitted}</p>
+            <p className="text-[11px] font-semibold text-slate-500">Menunggu Approval</p>
+            <p className="text-xl font-black font-mono text-amber-600 leading-tight mt-0.5">{summary.submitted}</p>
           </div>
-          <div className="p-3 bg-amber-50 rounded-xl text-amber-600">
-            <Clock className="w-5 h-5" />
+          <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+            <Clock className="w-4 h-4" />
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div className="px-4 py-3 bg-white rounded-2xl border border-slate-200 flex items-center justify-between gap-2">
           <div>
-            <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Disetujui</p>
-            <p className="text-2xl font-bold text-emerald-600 mt-1">{summary.approved}</p>
+            <p className="text-[11px] font-semibold text-slate-500">Disetujui</p>
+            <p className="text-xl font-black font-mono text-emerald-700 leading-tight mt-0.5">{summary.approved}</p>
           </div>
-          <div className="p-3 bg-emerald-50 rounded-xl text-emerald-600">
-            <CheckCircle2 className="w-5 h-5" />
+          <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-4 h-4" />
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div className="px-4 py-3 bg-white rounded-2xl border border-slate-200 flex items-center justify-between gap-2">
           <div>
-            <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Dikonversi ke PO</p>
-            <p className="text-2xl font-bold text-blue-900 mt-1">{summary.converted}</p>
+            <p className="text-[11px] font-semibold text-slate-500">Dikonversi ke PO</p>
+            <p className="text-xl font-black font-mono text-blue-900 leading-tight mt-0.5">{summary.converted}</p>
           </div>
-          <div className="p-3 bg-blue-50 rounded-xl text-blue-900">
-            <ArrowRight className="w-5 h-5" />
+          <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-900 flex items-center justify-center shrink-0">
+            <ArrowRight className="w-4 h-4" />
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div className="px-4 py-3 bg-white rounded-2xl border border-slate-200 flex items-center justify-between gap-2">
           <div>
-            <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Ditolak</p>
-            <p className="text-2xl font-bold text-red-600 mt-1">{summary.rejected}</p>
+            <p className="text-[11px] font-semibold text-slate-500">Ditolak</p>
+            <p className="text-xl font-black font-mono text-rose-600 leading-tight mt-0.5">{summary.rejected}</p>
           </div>
-          <div className="p-3 bg-red-50 rounded-xl text-red-600">
-            <XCircle className="w-5 h-5" />
+          <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+            <XCircle className="w-4 h-4" />
           </div>
         </div>
       </div>
 
-      {/* Toolbar: Search, Filter, Create */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-        <div className="flex flex-1 flex-col sm:flex-row items-stretch sm:items-center gap-3">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+      {actionFeedback && (
+        <div
+          className={`p-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 ${
+            actionFeedback.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {actionFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            )}
+            {actionFeedback.message}
+          </span>
+          <button
+            type="button"
+            onClick={() => setActionFeedback(null)}
+            className="p-1 rounded-lg hover:bg-black/5 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Toolbar Ringkas */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-white p-3 sm:px-4 rounded-2xl border border-slate-200 shadow-xs">
+        <div className="flex flex-1 flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <div className="relative flex-1 max-w-sm">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Cari nomor PR, pengaju, atau catatan..."
+              placeholder="Cari nomor PR, pengaju, catatan..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-900 focus:bg-white transition"
+              className="w-full h-9 pl-9 pr-3 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-blue-900/15 focus:border-blue-900 focus:bg-white transition"
             />
           </div>
 
-          <div className="relative min-w-[160px]">
+          <div className="relative">
+            <select
+              value={outletFilter}
+              onChange={(e) => setOutletFilter(e.target.value)}
+              className="w-full sm:w-auto h-9 appearance-none pl-3 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:border-blue-900 cursor-pointer"
+            >
+              <option value="ALL">Semua Lokasi</option>
+              {outlets.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name} {o.isWarehouse ? '(Gudang)' : ''}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+          </div>
+
+          <div className="relative">
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="w-full appearance-none pl-3 pr-10 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-900 transition"
+              className="w-full sm:w-auto h-9 appearance-none pl-3 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:border-blue-900 cursor-pointer"
             >
               <option value="ALL">Semua Status</option>
               <option value="PENDING">Menunggu Approval</option>
@@ -408,7 +488,7 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
               <option value="CONVERTED_TO_PO">Dikonversi ke PO</option>
               <option value="REJECTED">Ditolak</option>
             </select>
-            <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
           </div>
         </div>
 
@@ -485,7 +565,11 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
                       {(pr.status === 'PENDING' || pr.status === 'SUBMITTED') && (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
                           <Clock className="w-3 h-3 mr-1" />
-                          Menunggu Approval
+                          {pr.approvalSteps && pr.approvalSteps.length > 0 ? (() => {
+                            const done = pr.approvalSteps.filter((s) => s.status === 'APPROVED').length;
+                            const total = pr.approvalSteps.length;
+                            return `Tahap ${Math.min(done + 1, total)}/${total}`;
+                          })() : 'Menunggu Approval'}
                         </span>
                       )}
                       {pr.status === 'CONVERTED_TO_PO' && (
@@ -513,6 +597,12 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
                     {pr.rejectionReason && (
                       <p className="text-xs text-red-600 bg-red-50 p-2 rounded-lg inline-block">
                         Alasan Ditolak: {pr.rejectionReason}
+                      </p>
+                    )}
+                    {pr.convertedPo && (
+                      <p className="text-xs text-blue-900 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 font-mono font-bold">
+                        <span>PO Tujuan: #{pr.convertedPo.poNumber}</span>
+                        <span className="font-sans text-[10px] font-semibold text-blue-700">({pr.convertedPo.status})</span>
                       </p>
                     )}
                   </div>
@@ -662,12 +752,29 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
                     <button
                       type="button"
                       onClick={handleAddItem}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-900 hover:underline"
+                      disabled={loadingItems}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-900 hover:underline disabled:opacity-50 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       Tambah Item
                     </button>
                   </div>
+
+                  {loadingItems ? (
+                    <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-center text-xs text-slate-500">
+                      Memuat daftar bahan baku &amp; produk retail...
+                    </div>
+                  ) : inventoryItems.length === 0 ? (
+                    <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-2.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <div className="space-y-0.5 leading-relaxed">
+                        <p className="font-bold">Belum Ada Item Tersedia untuk PR</p>
+                        <p>
+                          Outlet ini belum memiliki <strong>bahan baku</strong> maupun <strong>produk retail (STANDARD)</strong>. Silakan tambahkan item terlebih dahulu di menu <strong>Persediaan (Inventory) → Stok &amp; Opname</strong> atau <strong>Menu &amp; Produk</strong>.
+                        </p>
+                      </div>
+                    </div>
+                  ) : null}
 
                   <div className="space-y-3">
                     {formItems.map((item, idx) => (
@@ -688,13 +795,18 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
                             <select
                               value={item.inventoryItemId}
                               onChange={(e) => handleItemChange(idx, 'inventoryItemId', e.target.value)}
-                              className="w-full appearance-none pl-3 pr-10 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                              disabled={inventoryItems.length === 0}
+                              className="w-full appearance-none pl-3 pr-10 py-1.5 bg-white border border-slate-200 rounded-lg text-xs disabled:opacity-60"
                             >
-                              {inventoryItems.map((inv) => (
-                                <option key={inv.id} value={inv.id}>
-                                  {inv.name} ({inv.itemCode || (inv as any).sku || 'ITEM'})
-                                </option>
-                              ))}
+                              {inventoryItems.length === 0 ? (
+                                <option value="">— Belum ada item tersedia —</option>
+                              ) : (
+                                inventoryItems.map((inv) => (
+                                  <option key={inv.id} value={inv.id}>
+                                    {inv.name} ({inv.itemCode || (inv as any).sku || 'ITEM'}) — {INVENTORY_USAGE_LABELS[inv.usageType || 'RAW_MATERIAL']}
+                                  </option>
+                                ))
+                              )}
                             </select>
                             <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
                           </div>
@@ -712,13 +824,13 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          <input
-                            type="number"
-                            min="0"
+                          <CurrencyInput
+                            min={0}
                             placeholder="Est. Harga Satuan"
                             value={item.estimatedUnitCost}
-                            onChange={(e) => handleItemChange(idx, 'estimatedUnitCost', Number(e.target.value))}
-                            className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                            onChange={(val) => handleItemChange(idx, 'estimatedUnitCost', val)}
+                            inputClassName="pl-12 pr-3 py-1.5 bg-white border-slate-200 rounded-lg text-xs font-semibold text-slate-900"
+                            prefixClassName="left-2 px-1.5 py-0.5 text-[10px]"
                           />
                           <input
                             type="text"
@@ -827,6 +939,80 @@ export const ProcurementRequestsPanel: React.FC<ProcurementRequestsPanelProps> =
                 <div>
                   <p className="text-slate-400">Catatan:</p>
                   <p className="p-2 bg-slate-50 rounded-lg text-slate-700 mt-1">{selectedPR.notes}</p>
+                </div>
+              )}
+
+              {/* Timeline Persetujuan Bertingkat (Approval Line) */}
+              {selectedPR.approvalSteps && selectedPR.approvalSteps.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <p className="text-xs font-bold text-slate-800">Timeline Persetujuan (Approval Line)</p>
+                  <div className="space-y-2">
+                    {selectedPR.approvalSteps.map((step) => {
+                      const isDone = step.status === 'APPROVED';
+                      const isRejected = step.status === 'REJECTED';
+                      const isSkipped = step.status === 'SKIPPED';
+                      const dotCls = isDone
+                        ? 'bg-emerald-600 text-white'
+                        : isRejected
+                        ? 'bg-rose-600 text-white'
+                        : isSkipped
+                        ? 'bg-slate-300 text-slate-600'
+                        : 'bg-amber-500 text-white';
+                      const label = isDone
+                        ? 'Disetujui'
+                        : isRejected
+                        ? 'Ditolak'
+                        : isSkipped
+                        ? 'Dilewati'
+                        : 'Menunggu';
+
+                      return (
+                        <div
+                          key={step.id}
+                          className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-start gap-3"
+                        >
+                          <span className={`w-6 h-6 rounded-full text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5 ${dotCls}`}>
+                            {step.stepOrder}
+                          </span>
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-bold text-slate-900">{step.stepName}</span>
+                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                isDone
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : isRejected
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : isSkipped
+                                  ? 'bg-slate-200 text-slate-600'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}>
+                                {label}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500">
+                              Target: <strong>{step.approverUser?.name || step.approverRole || 'Manajemen'}</strong>
+                              {step.decidedByName && (
+                                <>
+                                  {' '}• Diputuskan oleh <strong className="text-slate-700">{step.decidedByName}</strong>
+                                  {step.decidedAt && ` (${new Date(step.decidedAt).toLocaleString('id-ID')})`}
+                                </>
+                              )}
+                            </p>
+                            {step.notes && (
+                              <p className="text-[11px] text-rose-700 italic">"{step.notes}"</p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {selectedPR.convertedPo && (
+                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between">
+                  <span className="text-xs font-semibold text-blue-900">Dikonversi menjadi Purchase Order:</span>
+                  <span className="font-mono font-extrabold text-blue-950">#{selectedPR.convertedPo.poNumber}</span>
                 </div>
               )}
             </div>

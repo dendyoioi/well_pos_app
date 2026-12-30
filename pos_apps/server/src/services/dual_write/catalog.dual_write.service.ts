@@ -143,11 +143,11 @@ export class CatalogDualWriteService extends BaseDualWriteService {
         tx,
         `INSERT INTO "inventory_items" (
           "id", "tenant_id", "item_code", "name", "description", "canonical_uom", "purchase_uom",
-          "reorder_point", "target_level", "average_cost", "allow_negative_stock", "is_batched", "is_active",
+          "reorder_point", "target_level", "average_cost", "allow_negative_stock", "is_batched", "is_active", "usage_type",
           "created_at", "updated_at"
         ) VALUES (
           $1, $2, $3, $4, $5, $6, null,
-          $7, 0, $8, null, false, true,
+          $7, 0, $8, null, false, true, 'FINISHED_GOOD',
           CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
         )
         ON CONFLICT ("id") DO UPDATE SET

@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { Role } from '@prisma/client';
 import { prisma } from '../config/prisma';
 import { AuthUserPayload } from '../types/auth';
+import { roleService } from '../services/role.service';
 
 interface JwtPayloadDecoded {
   userId: string;
@@ -18,6 +19,7 @@ interface CachedUserAuth {
     email: string | null;
     name: string;
     role: Role;
+    customRoleId: string | null;
     outletId: string | null;
     tenantId: string;
     isActive: boolean;
@@ -91,6 +93,7 @@ export const authenticate = async (
           email: true,
           name: true,
           role: true,
+          customRoleId: true,
           outletId: true,
           tenantId: true,
           isActive: true,
@@ -134,6 +137,7 @@ export const authenticate = async (
       email: user.email,
       name: user.name,
       role: user.role,
+      customRoleId: user.customRoleId,
       outletId: user.outletId,
       tenantId: user.tenantId,
     };
@@ -144,6 +148,55 @@ export const authenticate = async (
     return res.status(500).json({
       status: 'error',
       message: 'Terjadi kesalahan saat memverifikasi otentikasi',
+    });
+  }
+};
+
+/**
+ * Middleware khusus untuk endpoint GET /api/auth/paired-cashiers:
+ * Menerima Bearer JWT sesi login (untuk Backoffice seperti OrdersView) ATAU
+ * header X-Pairing-Token yang diterbitkan oleh POST /api/auth/pair-device (untuk layar PIN LoginPage).
+ */
+export const authenticatePairedCashiers = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    return authenticate(req, res, next);
+  }
+
+  const pairingToken = req.headers['x-pairing-token'];
+  if (!pairingToken || typeof pairingToken !== 'string') {
+    return res.status(401).json({
+      status: 'error',
+      message: 'Akses ditolak: Token otentikasi tidak ditemukan',
+    });
+  }
+
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    return res.status(500).json({ status: 'error', message: 'Konfigurasi keamanan server tidak valid' });
+  }
+
+  try {
+    const decoded = jwt.verify(pairingToken, secret) as {
+      purpose?: string;
+      tenantId?: string;
+    };
+    if (decoded.purpose !== 'PAIRED_DEVICE_CASHIERS' || !decoded.tenantId) {
+      return res.status(401).json({
+        status: 'error',
+        message: 'Token pairing perangkat tidak valid',
+      });
+    }
+    (req as any).tenantId = decoded.tenantId;
+    return next();
+  } catch {
+    return res.status(401).json({
+      status: 'error',
+      message: 'Token pairing perangkat telah kadaluarsa. Silakan hubungkan ulang perangkat.',
     });
   }
 };
@@ -165,6 +218,45 @@ export const authorize = (...allowedRoles: Role[]) => {
       return res.status(403).json({
         status: 'error',
         message: `Akses dilarang: Role '${req.user.role}' tidak memiliki izin untuk tindakan ini`,
+      });
+    }
+
+    next();
+  };
+};
+
+/**
+ * Middleware RBAC granular berdasarkan permission ID di Manajemen Staf (roleService).
+ * OWNER & ADMIN selalu lolos. Role lain dicek dari customRoleId / role default tenant.
+ */
+export const requirePermission = (permissionId: string) => {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!req.user) {
+      return res.status(401).json({
+        status: 'error',
+        message: 'Pengguna belum terautentikasi',
+      });
+    }
+
+    const tenantId = req.user.tenantId || req.tenantId;
+    if (!tenantId) {
+      return res.status(401).json({
+        status: 'error',
+        message: 'Konteks tenant tidak ditemukan',
+      });
+    }
+
+    const allowed = roleService.userHasPermission(
+      tenantId,
+      req.user.role,
+      req.user.customRoleId,
+      permissionId
+    );
+
+    if (!allowed) {
+      return res.status(403).json({
+        status: 'error',
+        message: `Akses ditolak: Anda tidak memiliki izin '${permissionId}'. Hubungi Owner untuk mengatur hak akses di Manajemen Staf.`,
       });
     }
 

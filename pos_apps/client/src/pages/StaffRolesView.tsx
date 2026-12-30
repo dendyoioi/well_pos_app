@@ -153,6 +153,79 @@ export const SYSTEM_PERMISSIONS_FALLBACK: PermissionDefinition[] = [
     description: 'Mengirim dan menerima mutasi bahan baku antar lokasi toko',
     category: 'INVENTORY_STOCK',
   },
+  // Granular Procurement (PR -> PO -> AP) & Approval Line
+  {
+    id: 'pr_view',
+    label: 'Lihat Daftar Purchase Request (PR)',
+    description: 'Melihat daftar pengajuan pembelian internal beserta status dan riwayat konversinya',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'pr_create',
+    label: 'Ajukan Purchase Request (PR)',
+    description: 'Membuat pengajuan kebutuhan pembelian barang dari toko / gudang',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'pr_approve',
+    label: 'Setujui / Tolak Purchase Request (PR)',
+    description: 'Berwenang menyetujui atau menolak pengajuan pembelian internal (PR)',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'pr_convert_po',
+    label: 'Konversi PR ke Purchase Order (PO)',
+    description: 'Mengonversi PR yang sudah disetujui menjadi dokumen Purchase Order resmi',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_view',
+    label: 'Lihat Daftar Purchase Order (PO)',
+    description: 'Melihat daftar pesanan pembelian ke supplier beserta jejak PR & status tagihan',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_create',
+    label: 'Buat & Terbitkan Purchase Order (PO)',
+    description: 'Membuat draf PO baru dan menerbitkannya ke pemasok/vendor',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_receive',
+    label: 'Terima Barang Supplier (Receive PO)',
+    description: 'Memverifikasi fisik barang datang untuk menambah saldo stok & HPP',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_cancel',
+    label: 'Batalkan Purchase Order (PO)',
+    description: 'Membatalkan dokumen PO yang belum selesai diterima',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'ap_view',
+    label: 'Lihat Tagihan Supplier (AP)',
+    description: 'Melihat daftar faktur hutang dagang ke pemasok dan jatuh temponya',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'ap_create',
+    label: 'Buat Tagihan Supplier (AP)',
+    description: 'Menerbitkan pencatatan faktur tagihan supplier dari PO maupun manual',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'ap_pay',
+    label: 'Catat Pembayaran Tagihan Supplier (AP)',
+    description: 'Mencatat cicilan atau pelunasan hutang kepada pemasok',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'approval_line_manage',
+    label: 'Atur Alur Persetujuan (Approval Line)',
+    description: 'Mengonfigurasi tahapan dan batas nominal persetujuan pengadaan (PR)',
+    category: 'SETTINGS_GOVERNANCE',
+  },
 
   // 4. Laporan & Finansial
   {
@@ -388,6 +461,79 @@ export const SYSTEM_LAUNDRY_PERMISSIONS_FALLBACK: PermissionDefinition[] = [
     label: 'Transfer Perlengkapan Antar-Toko / Gudang',
     description: 'Mengirim dan menerima mutasi persediaan deterjen & plastik antar outlet laundry',
     category: 'INVENTORY_STOCK',
+  },
+  // Granular Procurement (PR -> PO -> AP) & Approval Line
+  {
+    id: 'pr_view',
+    label: 'Lihat Daftar Purchase Request (PR)',
+    description: 'Melihat daftar pengajuan pembelian bahan & perlengkapan beserta riwayatnya',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'pr_create',
+    label: 'Ajukan Purchase Request (PR)',
+    description: 'Membuat pengajuan kebutuhan pembelian dari outlet / workshop',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'pr_approve',
+    label: 'Setujui / Tolak Purchase Request (PR)',
+    description: 'Berwenang menyetujui atau menolak pengajuan pembelian internal (PR)',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'pr_convert_po',
+    label: 'Konversi PR ke Purchase Order (PO)',
+    description: 'Mengonversi PR yang sudah disetujui menjadi dokumen Purchase Order resmi',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_view',
+    label: 'Lihat Daftar Purchase Order (PO)',
+    description: 'Melihat daftar pesanan pembelian ke vendor beserta jejak PR & status tagihan',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_create',
+    label: 'Buat & Terbitkan Purchase Order (PO)',
+    description: 'Membuat draf PO baru dan menerbitkannya ke vendor/distributor',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_receive',
+    label: 'Terima Barang Vendor (Receive PO)',
+    description: 'Memverifikasi barang masuk untuk menambah saldo stok & HPP',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_cancel',
+    label: 'Batalkan Purchase Order (PO)',
+    description: 'Membatalkan dokumen PO yang belum selesai diterima',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'ap_view',
+    label: 'Lihat Tagihan Supplier (AP)',
+    description: 'Melihat daftar faktur hutang dagang ke vendor dan jatuh temponya',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'ap_create',
+    label: 'Buat Tagihan Supplier (AP)',
+    description: 'Menerbitkan pencatatan faktur tagihan vendor dari PO maupun manual',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'ap_pay',
+    label: 'Catat Pembayaran Tagihan Supplier (AP)',
+    description: 'Mencatat cicilan atau pelunasan hutang kepada vendor',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'approval_line_manage',
+    label: 'Atur Alur Persetujuan (Approval Line)',
+    description: 'Mengonfigurasi tahapan dan batas nominal persetujuan pengadaan (PR)',
+    category: 'SETTINGS_GOVERNANCE',
   },
 
   // 5. Laporan & Finansial Laundry

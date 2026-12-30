@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../config/prisma';
 import { Prisma } from '@prisma/client';
 import { recordGlobalAuditLog } from '../services/audit_trail.service';
+import { generateMonthlyDocNumber } from '../utils/docNumber.util';
 
 function generateCode(prefix: string): string {
   const now = new Date();
@@ -72,6 +73,13 @@ export async function getPurchaseRequests(req: Request, res: Response) {
           convertedPo: { select: { id: true, poNumber: true, status: true, totalAmount: true } },
           requestedBy: { select: { id: true, name: true, email: true, role: true } },
           approvedBy: { select: { id: true, name: true, email: true, role: true } },
+          approvalSteps: {
+            include: {
+              approverUser: { select: { id: true, name: true, role: true } },
+              decidedBy: { select: { id: true, name: true, role: true } },
+            },
+            orderBy: { stepOrder: 'asc' },
+          },
         },
         orderBy: { createdAt: 'desc' },
         take: Math.min(200, Math.max(1, parseInt(String(req.query.limit || '100'), 10) || 100)),
@@ -181,16 +189,7 @@ export async function createPurchaseRequest(req: Request, res: Response) {
       return res.status(404).json({ status: 'error', message: 'Outlet tidak ditemukan pada tenant ini' });
     }
 
-    let prNumber = generateCode('PR');
-    let exists = await prisma.purchaseRequest.findUnique({
-      where: { tenantId_prNumber: { tenantId, prNumber } },
-    });
-    while (exists) {
-      prNumber = generateCode('PR');
-      exists = await prisma.purchaseRequest.findUnique({
-        where: { tenantId_prNumber: { tenantId, prNumber } },
-      });
-    }
+    const prNumber = await generateMonthlyDocNumber(prisma, tenantId, 'PR', 'purchaseRequest', 'prNumber');
 
     const formattedItems = items.map((it) => {
       const qty = it.quantityRequested ?? it.quantity ?? 1;
@@ -209,30 +208,70 @@ export async function createPurchaseRequest(req: Request, res: Response) {
       0
     );
 
-    const pr = await prisma.purchaseRequest.create({
-      data: {
-        tenantId,
-        outletId,
-        storageLocationId: storageLocationId || null,
-        prNumber,
-        requestedById: user.id,
-        requestedByName: user.name || 'Staff',
-        status: 'PENDING',
-        priority,
-        neededByDate: neededByDate ? new Date(neededByDate) : null,
-        notes: notes || null,
-        items: {
-          create: formattedItems,
-        },
-      },
-      include: {
-        items: {
-          include: {
-            inventoryItem: { select: { id: true, name: true, itemCode: true, canonicalUom: true, averageCost: true } },
+    const pr = await prisma.$transaction(async (tx) => {
+      const created = await tx.purchaseRequest.create({
+        data: {
+          tenantId,
+          outletId,
+          storageLocationId: storageLocationId || null,
+          prNumber,
+          requestedById: user.id,
+          requestedByName: user.name || 'Staff',
+          status: 'PENDING',
+          priority,
+          neededByDate: neededByDate ? new Date(neededByDate) : null,
+          notes: notes || null,
+          items: {
+            create: formattedItems,
           },
         },
-        outlet: { select: { id: true, name: true } },
-      },
+        include: {
+          items: {
+            include: {
+              inventoryItem: { select: { id: true, name: true, itemCode: true, canonicalUom: true, averageCost: true } },
+            },
+          },
+          outlet: { select: { id: true, name: true } },
+        },
+      });
+
+      // Snapshot aturan Approval Line aktif yang sesuai nominal PR
+      const activeRules = await tx.approvalFlowRule.findMany({
+        where: {
+          tenantId,
+          module: 'PURCHASE_REQUEST',
+          isActive: true,
+        },
+        orderBy: { stepOrder: 'asc' },
+      });
+
+      const matchingRules = activeRules.filter(
+        (rule) => calculatedTotal >= Number(rule.minAmount || 0)
+      );
+
+      if (matchingRules.length > 0) {
+        await tx.purchaseRequestApprovalStep.createMany({
+          data: matchingRules.map((rule, idx) => ({
+            tenantId,
+            purchaseRequestId: created.id,
+            stepOrder: idx + 1,
+            stepName: rule.stepName,
+            approverRole: rule.approverRole,
+            approverUserId: rule.approverUserId,
+            status: 'PENDING',
+          })),
+        });
+      }
+
+      const approvalSteps = await tx.purchaseRequestApprovalStep.findMany({
+        where: { tenantId, purchaseRequestId: created.id },
+        include: {
+          approverUser: { select: { id: true, name: true, role: true } },
+        },
+        orderBy: { stepOrder: 'asc' },
+      });
+
+      return { ...created, approvalSteps };
     });
 
     await recordGlobalAuditLog({
@@ -299,6 +338,11 @@ export async function reviewPurchaseRequest(req: Request, res: Response) {
 
     const pr = await prisma.purchaseRequest.findFirst({
       where: { id, tenantId },
+      include: {
+        approvalSteps: {
+          orderBy: { stepOrder: 'asc' },
+        },
+      },
     });
 
     if (!pr) {
@@ -312,24 +356,112 @@ export async function reviewPurchaseRequest(req: Request, res: Response) {
       });
     }
 
-    const updated = await prisma.purchaseRequest.update({
-      where: { id: pr.id },
-      data: {
-        status: finalDecision,
-        approvedById: user.id,
-        approvedByName: user.name,
-        approvedAt: new Date(),
-        rejectionReason: finalDecision === 'REJECTED' ? rejectionReason || 'Ditolak oleh manajemen' : null,
-      },
-      include: {
-        items: {
-          include: {
-            inventoryItem: { select: { id: true, name: true, itemCode: true } },
+    // Cegah self-approval untuk staf non-OWNER agar kontrol internal tetap terjaga
+    if (user.role !== 'OWNER' && pr.requestedById && pr.requestedById === user.id) {
+      return res.status(403).json({
+        status: 'error',
+        message: 'Pengaju Purchase Request tidak dapat menyetujui atau menolak pengajuannya sendiri. Minta persetujuan dari atasan / Owner.',
+      });
+    }
+
+    const steps = pr.approvalSteps || [];
+    let nextPrStatus: string = finalDecision;
+    let responseMessage =
+      finalDecision === 'APPROVED'
+        ? `Purchase Request #${pr.prNumber} telah disetujui.`
+        : `Purchase Request #${pr.prNumber} ditolak.`;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      if (steps.length > 0) {
+        const pendingSteps = steps.filter((s) => s.status === 'PENDING');
+        const currentStep = pendingSteps[0];
+
+        if (!currentStep) {
+          throw new Error('Tidak ada tahapan persetujuan yang menunggu keputusan.');
+        }
+
+        // Validasi otoritas penyetuju tahap ini (OWNER/ADMIN selalu boleh override agar tidak deadlock)
+        const isSuperApprover = user.role === 'OWNER' || user.role === 'ADMIN';
+        if (!isSuperApprover) {
+          if (currentStep.approverUserId && currentStep.approverUserId !== user.id) {
+            const err: any = new Error(
+              `Tahap ${currentStep.stepOrder} (${currentStep.stepName}) hanya dapat diputuskan oleh penyetuju yang ditugaskan atau Owner/Admin.`
+            );
+            err.statusCode = 403;
+            throw err;
+          }
+          if (!currentStep.approverUserId && currentStep.approverRole && currentStep.approverRole !== user.role) {
+            const err: any = new Error(
+              `Tahap ${currentStep.stepOrder} (${currentStep.stepName}) membutuhkan peran ${currentStep.approverRole} (peran Anda: ${user.role}).`
+            );
+            err.statusCode = 403;
+            throw err;
+          }
+        }
+
+        await tx.purchaseRequestApprovalStep.update({
+          where: { id: currentStep.id },
+          data: {
+            status: finalDecision,
+            decidedById: user.id,
+            decidedByName: user.name,
+            decidedAt: new Date(),
+            notes: finalDecision === 'REJECTED' ? rejectionReason || 'Ditolak oleh manajemen' : null,
+          },
+        });
+
+        if (finalDecision === 'REJECTED') {
+          const remainingIds = pendingSteps.slice(1).map((s) => s.id);
+          if (remainingIds.length > 0) {
+            await tx.purchaseRequestApprovalStep.updateMany({
+              where: { id: { in: remainingIds } },
+              data: { status: 'SKIPPED' },
+            });
+          }
+          nextPrStatus = 'REJECTED';
+          responseMessage = `PR #${pr.prNumber} ditolak pada Tahap ${currentStep.stepOrder} (${currentStep.stepName}).`;
+        } else {
+          const nextStep = pendingSteps[1];
+          if (nextStep) {
+            nextPrStatus = 'PENDING';
+            responseMessage = `Tahap ${currentStep.stepOrder} (${currentStep.stepName}) disetujui. Menunggu Tahap ${nextStep.stepOrder} (${nextStep.stepName}).`;
+          } else {
+            nextPrStatus = 'APPROVED';
+            responseMessage = `Seluruh tahapan disetujui! PR #${pr.prNumber} siap dikonversi menjadi PO.`;
+          }
+        }
+      }
+
+      return tx.purchaseRequest.update({
+        where: { id: pr.id },
+        data: {
+          status: nextPrStatus,
+          ...(nextPrStatus === 'APPROVED' || nextPrStatus === 'REJECTED'
+            ? {
+                approvedById: user.id,
+                approvedByName: user.name,
+                approvedAt: new Date(),
+              }
+            : {}),
+          rejectionReason: nextPrStatus === 'REJECTED' ? rejectionReason || 'Ditolak oleh manajemen' : null,
+        },
+        include: {
+          items: {
+            include: {
+              inventoryItem: { select: { id: true, name: true, itemCode: true } },
+            },
+          },
+          outlet: { select: { id: true, name: true } },
+          approvedBy: { select: { id: true, name: true } },
+          approvalSteps: {
+            include: {
+              approverUser: { select: { id: true, name: true, role: true } },
+              decidedBy: { select: { id: true, name: true, role: true } },
+            },
+            orderBy: { stepOrder: 'asc' },
           },
         },
-        outlet: { select: { id: true, name: true } },
-        approvedBy: { select: { id: true, name: true } },
-      },
+      });
     });
 
     await recordGlobalAuditLog({
@@ -342,10 +474,7 @@ export async function reviewPurchaseRequest(req: Request, res: Response) {
       action: finalDecision === 'APPROVED' ? 'APPROVE_PURCHASE_REQUEST' : 'REJECT_PURCHASE_REQUEST',
       entityType: 'PURCHASE_REQUEST',
       entityId: updated.id,
-      summary:
-        finalDecision === 'APPROVED'
-          ? `Purchase Request #${updated.prNumber} disetujui oleh ${user.name}`
-          : `Purchase Request #${updated.prNumber} ditolak oleh ${user.name}: ${rejectionReason || 'Tanpa alasan'}`,
+      summary: responseMessage,
       beforeData: { status: pr.status },
       afterData: { status: updated.status, rejectionReason: updated.rejectionReason },
       ipAddress: req.ip,
@@ -353,10 +482,310 @@ export async function reviewPurchaseRequest(req: Request, res: Response) {
 
     return res.json({
       status: 'success',
+      message: responseMessage,
       data: {
         ...updated,
         code: updated.prNumber,
       },
+    });
+  } catch (err: any) {
+    return res.status(err.statusCode || 500).json({ status: 'error', message: err.message });
+  }
+}
+
+/**
+ * 3b. GET /api/enterprise/core4/procurement/approval-rules
+ * Mengambil konfigurasi Dynamic Approval Line tenant untuk Purchase Request.
+ */
+export async function getApprovalFlowRules(req: Request, res: Response) {
+  try {
+    const auth = getAuthContext(req, res);
+    if (!auth) return;
+    const { tenantId } = auth;
+    const moduleName = String(req.query.module || 'PURCHASE_REQUEST');
+
+    const rules = await prisma.approvalFlowRule.findMany({
+      where: { tenantId, module: moduleName },
+      include: {
+        approverUser: { select: { id: true, name: true, role: true, userCode: true } },
+      },
+      orderBy: { stepOrder: 'asc' },
+    });
+
+    return res.json({
+      status: 'success',
+      data: rules,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+}
+
+/**
+ * 3c. PUT /api/enterprise/core4/procurement/approval-rules
+ * Menyimpan/mengganti konfigurasi Dynamic Approval Line tenant secara atomik.
+ */
+export async function saveApprovalFlowRules(req: Request, res: Response) {
+  try {
+    const auth = getAuthContext(req, res);
+    if (!auth) return;
+    const { user, tenantId } = auth;
+
+    const ruleItemSchema = z.object({
+      stepName: z.string().min(2, 'Nama tahap minimal 2 karakter').max(100),
+      approverRole: z.enum(['OWNER', 'ADMIN', 'SUPERVISOR', 'WAREHOUSE']).optional().nullable(),
+      approverUserId: z.string().uuid().optional().nullable(),
+      minAmount: z.number().min(0, 'Batas nominal tidak boleh negatif').default(0),
+      isActive: z.boolean().optional().default(true),
+    });
+
+    const schema = z.object({
+      module: z.string().optional().default('PURCHASE_REQUEST'),
+      rules: z.array(ruleItemSchema).max(10, 'Maksimal 10 tahapan persetujuan'),
+    });
+
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ status: 'error', message: parsed.error.issues[0]?.message });
+    }
+
+    const { module: moduleName, rules } = parsed.data;
+
+    for (let i = 0; i < rules.length; i++) {
+      if (!rules[i].approverRole && !rules[i].approverUserId) {
+        return res.status(400).json({
+          status: 'error',
+          message: `Tahap ${i + 1} (${rules[i].stepName}) wajib memilih minimal Role Penyetuju atau User Spesifik.`,
+        });
+      }
+      if (rules[i].approverUserId) {
+        const validUser = await prisma.user.findFirst({
+          where: { id: rules[i].approverUserId!, tenantId },
+          select: { id: true },
+        });
+        if (!validUser) {
+          return res.status(400).json({
+            status: 'error',
+            message: `User penyetuju pada tahap ${i + 1} tidak ditemukan di tenant ini.`,
+          });
+        }
+      }
+    }
+
+    const saved = await prisma.$transaction(async (tx) => {
+      await tx.approvalFlowRule.deleteMany({
+        where: { tenantId, module: moduleName },
+      });
+
+      if (rules.length > 0) {
+        await tx.approvalFlowRule.createMany({
+          data: rules.map((r, idx) => ({
+            tenantId,
+            module: moduleName,
+            stepOrder: idx + 1,
+            stepName: r.stepName.trim(),
+            approverRole: r.approverRole || null,
+            approverUserId: r.approverUserId || null,
+            minAmount: new Prisma.Decimal(r.minAmount || 0),
+            isActive: r.isActive ?? true,
+          })),
+        });
+      }
+
+      return tx.approvalFlowRule.findMany({
+        where: { tenantId, module: moduleName },
+        include: {
+          approverUser: { select: { id: true, name: true, role: true, userCode: true } },
+        },
+        orderBy: { stepOrder: 'asc' },
+      });
+    });
+
+    await recordGlobalAuditLog({
+      tenantId,
+      actorUserId: user.id,
+      actorName: user.name,
+      actorRole: user.role,
+      module: 'PROCUREMENT',
+      action: 'UPDATE_APPROVAL_FLOW_RULES',
+      entityType: 'APPROVAL_FLOW_RULE',
+      entityId: tenantId,
+      summary: `Alur persetujuan ${moduleName} diperbarui (${saved.length} tahap)`,
+      afterData: { count: saved.length, module: moduleName },
+      ipAddress: req.ip,
+    });
+
+    return res.json({
+      status: 'success',
+      message: saved.length > 0
+        ? `Alur persetujuan berhasil disimpan (${saved.length} tahap aktif).`
+        : 'Seluruh aturan dikosongkan. PR kembali memakai persetujuan cepat 1 tahap.',
+      data: saved,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+}
+
+/**
+ * 3d. GET /api/enterprise/core4/procurement/action-badges
+ * Menghitung antrean aksi ringan untuk badge sidebar Persediaan (Inventory).
+ */
+export async function getProcurementActionBadges(req: Request, res: Response) {
+  try {
+    const auth = getAuthContext(req, res);
+    if (!auth) return;
+    const { tenantId } = auth;
+    const outletId = req.query.outletId ? String(req.query.outletId) : undefined;
+
+    const threeDaysAhead = new Date();
+    threeDaysAhead.setDate(threeDaysAhead.getDate() + 3);
+
+    const [pendingPrCount, inTransitTransferCount, dueApCount] = await Promise.all([
+      prisma.purchaseRequest.count({
+        where: {
+          tenantId,
+          status: { in: ['PENDING', 'SUBMITTED'] },
+        },
+      }),
+      prisma.stockTransfer.count({
+        where: {
+          tenantId,
+          status: 'IN_TRANSIT',
+          ...(outletId ? { targetOutletId: outletId } : {}),
+        },
+      }),
+      prisma.supplierInvoice.count({
+        where: {
+          tenantId,
+          status: { in: ['UNPAID', 'PARTIAL'] },
+          dueDate: { lte: threeDaysAhead },
+        },
+      }),
+    ]);
+
+    return res.json({
+      status: 'success',
+      data: {
+        pendingPrCount,
+        inTransitTransferCount,
+        dueApCount,
+        totalBadge: pendingPrCount + inTransitTransferCount + dueApCount,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+}
+
+/**
+ * 3e. GET /api/enterprise/core4/procurement/restock-suggestions
+ * Menghasilkan daftar saran restock (Smart Restock Auto-PR) berdasarkan
+ * reorderPoint, targetLevel, stok fisik saat ini, dan stok dalam perjalanan (IN_TRANSIT).
+ */
+export async function getRestockSuggestions(req: Request, res: Response) {
+  try {
+    const auth = getAuthContext(req, res);
+    if (!auth) return;
+    const { tenantId } = auth;
+    const outletId = req.query.outletId ? String(req.query.outletId) : undefined;
+
+    let locationId: string | undefined;
+    if (outletId) {
+      const loc = await prisma.storageLocation.findFirst({
+        where: { tenantId, outletId, isActive: true },
+        orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+        select: { id: true },
+      });
+      locationId = loc?.id;
+    }
+
+    const [items, balanceAggs, inTransitItems] = await Promise.all([
+      prisma.inventoryItem.findMany({
+        where: { tenantId, isActive: true },
+        select: {
+          id: true,
+          itemCode: true,
+          name: true,
+          canonicalUom: true,
+          reorderPoint: true,
+          targetLevel: true,
+          averageCost: true,
+        },
+        orderBy: { name: 'asc' },
+      }),
+      prisma.inventoryBalance.groupBy({
+        by: ['inventoryItemId'],
+        where: {
+          tenantId,
+          ...(locationId ? { storageLocationId: locationId } : {}),
+        },
+        _sum: { quantityOnHand: true },
+      }),
+      prisma.stockTransferItem.findMany({
+        where: {
+          tenantId,
+          stockTransfer: {
+            status: 'IN_TRANSIT',
+            ...(outletId ? { targetOutletId: outletId } : {}),
+          },
+        },
+        select: {
+          inventoryItemId: true,
+          quantityDispatched: true,
+        },
+      }),
+    ]);
+
+    const onHandMap = new Map<string, number>();
+    for (const b of balanceAggs as any[]) {
+      onHandMap.set(b.inventoryItemId, Number(b._sum?.quantityOnHand || 0));
+    }
+
+    const inTransitMap: Record<string, number> = {};
+    for (const t of inTransitItems) {
+      inTransitMap[t.inventoryItemId] =
+        (inTransitMap[t.inventoryItemId] || 0) + Number(t.quantityDispatched || 0);
+    }
+
+    const suggestions = items
+      .map((it) => {
+        const onHand = onHandMap.get(it.id) || 0;
+        const inTransitQty = inTransitMap[it.id] || 0;
+        const reorderPoint = Number(it.reorderPoint || 0);
+        const targetLevel = Number(it.targetLevel || 0);
+        const effectiveStock = onHand + inTransitQty;
+
+        // Item butuh restock jika punya reorderPoint (>0) dan stok efektif <= reorderPoint,
+        // atau jika stok fisik <= 0 dan reorderPoint = 0 namun targetLevel > 0.
+        const needsRestock =
+          (reorderPoint > 0 && effectiveStock <= reorderPoint) ||
+          (reorderPoint === 0 && targetLevel > 0 && effectiveStock <= 0);
+
+        if (!needsRestock) return null;
+
+        const baseTarget = targetLevel > reorderPoint ? targetLevel : Math.max(reorderPoint * 2, 10);
+        const suggestedQty = Math.max(1, Math.ceil(baseTarget - effectiveStock));
+
+        return {
+          inventoryItemId: it.id,
+          itemCode: it.itemCode,
+          name: it.name,
+          canonicalUom: it.canonicalUom,
+          onHand,
+          inTransitQty,
+          reorderPoint,
+          targetLevel,
+          suggestedQty,
+          estimatedUnitCost: Number(it.averageCost || 0),
+        };
+      })
+      .filter(Boolean);
+
+    return res.json({
+      status: 'success',
+      data: suggestions,
+      inTransitMap,
     });
   } catch (err: any) {
     return res.status(500).json({ status: 'error', message: err.message });
@@ -434,18 +863,9 @@ export async function convertPurchaseRequestToPo(req: Request, res: Response) {
       subtotalCalc += qty * cost;
     }
 
-    let poNumber = generateCode('PO-PR');
-    let existsPo = await prisma.purchaseOrder.findUnique({
-      where: { tenantId_poNumber: { tenantId, poNumber } },
-    });
-    while (existsPo) {
-      poNumber = generateCode('PO-PR');
-      existsPo = await prisma.purchaseOrder.findUnique({
-        where: { tenantId_poNumber: { tenantId, poNumber } },
-      });
-    }
-
     const result = await prisma.$transaction(async (tx) => {
+      const poNumber = await generateMonthlyDocNumber(tx, tenantId, 'PO', 'purchaseOrder', 'poNumber');
+
       const po = await tx.purchaseOrder.create({
         data: {
           tenantId,
@@ -557,7 +977,17 @@ export async function getSupplierInvoices(req: Request, res: Response) {
       where,
       include: {
         supplier: { select: { id: true, name: true, code: true, phone: true } },
-        purchaseOrder: { select: { id: true, poNumber: true, status: true, totalAmount: true } },
+        purchaseOrder: {
+          select: {
+            id: true,
+            poNumber: true,
+            status: true,
+            totalAmount: true,
+            convertedFromRequests: {
+              select: { id: true, prNumber: true },
+            },
+          },
+        },
         outlet: { select: { id: true, name: true } },
         payments: {
           include: { paidBy: { select: { id: true, name: true } } },
@@ -687,16 +1117,8 @@ export async function createSupplierInvoice(req: Request, res: Response) {
     const finalTotal =
       totalAmount !== undefined ? totalAmount : Math.max(0, finalSubtotal + finalTax - finalDiscount);
 
-    let finalInvoiceNumber = invoiceNumber?.trim() || generateCode('AP');
-    let exists = await prisma.supplierInvoice.findUnique({
-      where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: finalInvoiceNumber } },
-    });
-    while (exists) {
-      finalInvoiceNumber = generateCode('AP');
-      exists = await prisma.supplierInvoice.findUnique({
-        where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: finalInvoiceNumber } },
-      });
-    }
+    const finalInvoiceNumber = invoiceNumber?.trim()
+      || await generateMonthlyDocNumber(prisma, tenantId, 'AP', 'supplierInvoice', 'invoiceNumber');
 
     const invoice = await prisma.supplierInvoice.create({
       data: {

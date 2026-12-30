@@ -34,6 +34,7 @@ import {
   Waves,
   Clock,
   Truck,
+  ArrowLeftRight,
   Layers,
   PanelLeftOpen,
   PanelLeftClose,
@@ -50,7 +51,7 @@ import type { User } from '../../types/auth';
 import type { Outlet } from '../../types/outlet';
 import type { LaundryQueueOrder } from '../../types/laundry';
 import type { BusinessItem } from '../../types/business';
-import { api, type PlatformNotification } from '../../services/api';
+import { api, type PlatformNotification, enterpriseCore4Api } from '../../services/api';
 import { FloatingGuideWidget } from '../ui/FloatingGuideWidget';
 import { PwaInstallButton } from '../PwaInstallBanner';
 import { WellPosLogo } from '../ui/WellPosLogo';
@@ -80,7 +81,7 @@ export const TAB_TO_GROUP_MAP: Record<string, string> = {
   qr_orders: 'buku_menu',
   qr_guest_menu: 'buku_menu',
 
-  // Bahan Baku & Stok
+  // Persediaan (Inventory)
   inventory: 'stok',
   warehouses: 'stok',
   stock_movements: 'stok',
@@ -188,6 +189,31 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
   const [storeDropdownOpen, setStoreDropdownOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [tabletDrawerOpen, setTabletDrawerOpen] = useState(false);
+
+  // Action Queue Badge untuk Persediaan (Inventory) — hormati Page Visibility API
+  const [inventoryBadges, setInventoryBadges] = useState<{
+    pendingPrCount: number;
+    inTransitTransferCount: number;
+    dueApCount: number;
+    totalBadge: number;
+  }>({ pendingPrCount: 0, inTransitTransferCount: 0, dueApCount: 0, totalBadge: 0 });
+
+  useEffect(() => {
+    if (!user || !['OWNER', 'ADMIN', 'SUPERVISOR', 'WAREHOUSE'].includes(user.role)) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    let cancelled = false;
+    enterpriseCore4Api
+      .getProcurementActionBadges(activeOutlet?.isWarehouse ? undefined : activeOutlet?.id)
+      .then((res) => {
+        if (!cancelled && res.status === 'success' && res.data) {
+          setInventoryBadges(res.data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.role, activeOutlet?.id, activeOutlet?.isWarehouse, activeTab]);
 
   // Quick Drop-off Modal & Receipt Modal Khusus Laundry
   const [quickDropoffOpen, setQuickDropoffOpen] = useState(false);
@@ -510,10 +536,10 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
             )}
           </div>
 
-          {/* 1. Logistik & Persediaan */}
+          {/* 1. Persediaan (Inventory) */}
           <div className="space-y-1">
             <div className="px-2 py-1 text-[10px] font-black text-slate-400 uppercase tracking-wider">
-              Persediaan &amp; Stok
+              Persediaan (Inventory)
             </div>
             <button
               onClick={() => handleSelectTab('inventory')}
@@ -524,7 +550,23 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
               }`}
             >
               <Boxes className="w-4 h-4 shrink-0" />
-              <span>Stok Bahan &amp; Barang</span>
+              <span>Stok &amp; Opname</span>
+            </button>
+            <button
+              onClick={() => handleSelectTab('transfers')}
+              className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center gap-2.5 transition-all ${
+                activeTab === 'transfers'
+                  ? 'bg-indigo-900 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-indigo-50/60'
+              }`}
+            >
+              <ArrowLeftRight className="w-4 h-4 shrink-0" />
+              <span className="flex-1">Transfer Antar Toko</span>
+              {inventoryBadges.inTransitTransferCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white leading-none">
+                  {inventoryBadges.inTransitTransferCount}
+                </span>
+              )}
             </button>
             <button
               onClick={() => handleSelectTab('stock_movements')}
@@ -535,7 +577,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
               }`}
             >
               <ClipboardList className="w-4 h-4 shrink-0" />
-              <span>Mutasi &amp; Transfer Toko</span>
+              <span>Riwayat Mutasi Stok</span>
             </button>
           </div>
 
@@ -553,7 +595,12 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
               }`}
             >
               <Package className="w-4 h-4 shrink-0" />
-              <span>Pengadaan (PO)</span>
+              <span className="flex-1">Pengadaan (PO)</span>
+              {(inventoryBadges.pendingPrCount + inventoryBadges.dueApCount) > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-rose-500 text-white leading-none">
+                  {inventoryBadges.pendingPrCount + inventoryBadges.dueApCount}
+                </span>
+              )}
             </button>
             <button
               onClick={() => handleSelectTab('suppliers')}
@@ -568,7 +615,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
             </button>
           </div>
 
-          {/* 3. Resep Formula & Master Bahan / Logistik Laundry */}
+          {/* 3. Logistik Laundry / Integrasi Katalog (Opsional) */}
           {isLaundryMode ? (
             <div className="space-y-1 pt-1">
               <div className="px-2 py-1 text-[10px] font-black text-slate-400 uppercase tracking-wider">
@@ -587,9 +634,9 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
               </button>
             </div>
           ) : (
-            <div className="space-y-1 pt-1">
+            <div className="space-y-1 pt-2 mt-1 border-t border-slate-200/80">
               <div className="px-2 py-1 text-[10px] font-black text-slate-400 uppercase tracking-wider">
-                {isRetailMode ? 'Katalog & Master Barang' : 'Formula & Standar'}
+                Integrasi Katalog (Opsional)
               </div>
               {!isRetailMode && (
                 <button
@@ -613,7 +660,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                 }`}
               >
                 <Package className="w-4 h-4 shrink-0" />
-                <span>{isRetailMode ? 'Daftar Produk & Barcode' : 'Katalog Bahan & Produk'}</span>
+                <span>Daftar Produk &amp; Barcode</span>
               </button>
             </div>
           )}
@@ -1073,7 +1120,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
           </div>
         )}
 
-        {/* 3. Group: Bahan Baku & Stok / Bahan Cuci & Perlengkapan */}
+        {/* 3. Group: Persediaan (Inventory) — Terpisah tegas dari Menu & Produk */}
         <div className="pt-1">
           <button
             onClick={() => toggleGroup('stok')}
@@ -1084,15 +1131,20 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                 ? 'bg-blue-50/80 text-blue-950 font-black ring-1 ring-blue-200/60'
                 : 'text-slate-700 hover:bg-slate-100'
             }`}
-            title={isLaundryMode ? 'Bahan Cuci & Perlengkapan' : isRetailMode ? 'Stok Barang & Gudang' : 'Bahan Baku & Stok'}
+            title="Persediaan (Inventory)"
           >
             <span className="flex items-center gap-2">
               <Boxes className={`w-5 h-5 lg:w-4 lg:h-4 shrink-0 transition-colors ${
                 activeParentGroup === 'stok' ? 'text-blue-900' : 'text-slate-500'
               }`} />
               <span className={isRail ? 'hidden lg:inline' : 'inline'}>
-                {isLaundryMode ? 'Bahan Cuci & Perlengkapan' : isRetailMode ? 'Stok Barang & Gudang' : 'Bahan Baku & Stok'}
+                Persediaan (Inventory)
               </span>
+              {inventoryBadges.totalBadge > 0 && (
+                <span className={`${isRail ? 'hidden lg:inline-flex' : 'inline-flex'} items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none`}>
+                  {inventoryBadges.totalBadge > 99 ? '99+' : inventoryBadges.totalBadge}
+                </span>
+              )}
             </span>
             <span className={isRail ? 'hidden lg:inline' : 'inline'}>
               {openGroups.stok ? (
@@ -1113,12 +1165,12 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
-                title={isLaundryMode ? 'Stok Bahan Cuci & Parfum' : isRetailMode ? 'Stok Barang Jadi' : 'Stok Bahan Baku'}
+                title="Stok & Opname Persediaan"
               >
                 <span className="flex items-center gap-2">
                   <Package className="w-4 h-4 shrink-0 lg:hidden" />
                   <span className={isRail ? 'hidden lg:inline' : 'inline'}>
-                    {isLaundryMode ? 'Stok Bahan Cuci & Parfum' : isRetailMode ? 'Stok Barang Jadi' : 'Stok Bahan Baku'}
+                    Stok &amp; Opname
                   </span>
                 </span>
               </button>
@@ -1131,11 +1183,11 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
-                title={isLaundryMode ? 'Gudang & Workshop Pasokan' : 'Kelola Gudang'}
+                title={isLaundryMode ? 'Kelola Gudang & Workshop' : 'Kelola Gudang'}
               >
                 <span className="flex items-center gap-2">
                   <Warehouse className="w-4 h-4 shrink-0 lg:hidden" />
-                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Gudang & Workshop Pasokan' : 'Kelola Gudang'}</span>
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Kelola Gudang & Workshop' : 'Kelola Gudang'}</span>
                 </span>
               </button>
               <button
@@ -1157,6 +1209,11 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                   )}
                   <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Pengadaan Bahan (PO)' : 'Pengadaan (PO)'}</span>
                 </span>
+                {(inventoryBadges.pendingPrCount + inventoryBadges.dueApCount) > 0 && (
+                  <span className={`${isRail ? 'hidden lg:inline-flex' : 'inline-flex'} items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none`}>
+                    {inventoryBadges.pendingPrCount + inventoryBadges.dueApCount}
+                  </span>
+                )}
               </button>
               <button
                 onClick={() => handleSelectTab('transfers')}
@@ -1170,9 +1227,14 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                 title="Transfer Antar Toko"
               >
                 <span className="flex items-center gap-2">
-                  <Truck className="w-4 h-4 shrink-0 lg:hidden" />
+                  <ArrowLeftRight className="w-4 h-4 shrink-0 lg:hidden" />
                   <span className={isRail ? 'hidden lg:inline' : 'inline'}>Transfer Antar Toko</span>
                 </span>
+                {inventoryBadges.inTransitTransferCount > 0 && (
+                  <span className={`${isRail ? 'hidden lg:inline-flex' : 'inline-flex'} items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-black leading-none`}>
+                    {inventoryBadges.inTransitTransferCount}
+                  </span>
+                )}
               </button>
               <button
                 onClick={() => handleSelectTab('stock_movements')}
@@ -2587,6 +2649,25 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
               order={receiptModalOrder}
               outlet={activeOutlet}
               initialTab="RECEIPT"
+              requireDropoffLabel={Boolean(
+                receiptModalOrder &&
+                  !receiptModalOrder.isLabelPrinted &&
+                  ['DROP_OFF', 'LABEL', 'TAGGING'].includes(String(receiptModalOrder.currentStage || '').toUpperCase())
+              )}
+              onLabelConfirmed={() => {
+                setReceiptModalOrder((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        isLabelPrinted: true,
+                        currentStage: 'LABEL' as any,
+                        completedStageKeys: Array.from(
+                          new Set([...(prev.completedStageKeys || ['DROP_OFF']), 'LABEL'])
+                        ),
+                      }
+                    : prev
+                );
+              }}
             />
           </>
         )}

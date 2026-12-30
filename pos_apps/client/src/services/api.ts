@@ -146,6 +146,7 @@ export interface PairedDeviceContext {
   outletId: string;
   outletName: string;
   pairedAt: string;
+  pairingToken?: string;
 }
 
 export const pairedDeviceStorage = {
@@ -288,6 +289,7 @@ export const api = {
       tenant: { id: string; businessName: string; slug: string; phone?: string };
       outlets: Array<{ id: string; name: string; address?: string; phone?: string }>;
       authorizedBy: string;
+      pairingToken?: string;
       token?: string;
       user?: any;
     };
@@ -309,7 +311,12 @@ export const api = {
   }> => {
     const query = new URLSearchParams({ tenantId });
     if (outletId) query.append('outletId', outletId);
-    const res = await fetch(`/api/auth/paired-cashiers?${query.toString()}`);
+    const headers: Record<string, string> = { ...authHeader() };
+    const pairingToken = pairedDeviceStorage.get()?.pairingToken;
+    if (pairingToken) {
+      headers['X-Pairing-Token'] = pairingToken;
+    }
+    const res = await fetch(`/api/auth/paired-cashiers?${query.toString()}`, { headers });
     return res.json();
   },
 
@@ -2508,11 +2515,15 @@ export const api = {
 
   getRecipeInventoryItems: async (
     outletId?: string,
-    scope?: 'outlet' | 'all'
+    scope?: 'outlet' | 'all',
+    filter?: 'raw_only' | 'exclude_composite' | 'all',
+    usageType?: 'RAW_MATERIAL' | 'FINISHED_GOOD' | 'BOTH' | 'SUPPLY'
   ): Promise<{ status: string; data: RecipeInventoryItem[]; message?: string; meta?: any }> => {
     const params = new URLSearchParams();
     if (outletId) params.append('outletId', outletId);
     if (scope) params.append('scope', scope);
+    if (filter) params.append('filter', filter);
+    if (usageType) params.append('usageType', usageType);
     const queryStr = params.toString() ? `?${params.toString()}` : '';
     const res = await fetch(`/api/recipes/inventory-items${queryStr}`, { headers: authHeader() });
     return res.json();
@@ -2526,6 +2537,7 @@ export const api = {
     purchaseConversionFactor?: number;
     averageCost?: number;
     reorderPoint?: number;
+    usageType?: 'RAW_MATERIAL' | 'FINISHED_GOOD' | 'BOTH' | 'SUPPLY';
     initialStock?: number;
     outletId?: string;
   }): Promise<{ status: string; data?: RecipeInventoryItem; message?: string }> => {
@@ -2547,6 +2559,7 @@ export const api = {
       purchaseConversionFactor?: number;
       averageCost?: number;
       reorderPoint?: number;
+      usageType?: 'RAW_MATERIAL' | 'FINISHED_GOOD' | 'BOTH' | 'SUPPLY';
     }
   ): Promise<{ status: string; data?: RecipeInventoryItem; message?: string }> => {
     const res = await fetch(`/api/recipes/inventory-items/${id}`, {
@@ -2693,11 +2706,21 @@ export const api = {
     outletId?: string;
     supplierId?: string;
     status?: string;
+    search?: string;
     page?: number;
     limit?: number;
   }): Promise<{
     status: string;
     data?: PurchaseOrder[];
+    summary?: {
+      total: number;
+      drafts: number;
+      issued: number;
+      partiallyReceived: number;
+      received: number;
+      cancelled: number;
+      totalAmount: number;
+    };
     pagination?: { total: number; page: number; limit: number; totalPages: number };
     message?: string;
   }> => {
@@ -2705,6 +2728,7 @@ export const api = {
     if (params?.outletId) query.append('outletId', params.outletId);
     if (params?.supplierId) query.append('supplierId', params.supplierId);
     if (params?.status) query.append('status', params.status);
+    if (params?.search) query.append('search', params.search);
     if (params?.page) query.append('page', String(params.page));
     if (params?.limit) query.append('limit', String(params.limit));
     const res = await fetch(`/api/purchasing/orders?${query.toString()}`, {
@@ -2767,11 +2791,19 @@ export const api = {
     sourceOutletId?: string;
     targetOutletId?: string;
     status?: string;
+    search?: string;
     page?: number;
     limit?: number;
   }): Promise<{
     status: string;
     data?: StockTransfer[];
+    summary?: {
+      total: number;
+      drafts: number;
+      inTransit: number;
+      received: number;
+      cancelled: number;
+    };
     pagination?: { total: number; page: number; limit: number; totalPages: number };
     message?: string;
   }> => {
@@ -2779,6 +2811,7 @@ export const api = {
     if (params?.sourceOutletId) query.append('sourceOutletId', params.sourceOutletId);
     if (params?.targetOutletId) query.append('targetOutletId', params.targetOutletId);
     if (params?.status) query.append('status', params.status);
+    if (params?.search) query.append('search', params.search);
     if (params?.page) query.append('page', String(params.page));
     if (params?.limit) query.append('limit', String(params.limit));
     const res = await fetch(`/api/transfers?${query.toString()}`, {
@@ -2814,10 +2847,32 @@ export const api = {
     return res.json();
   },
 
-  receiveStockTransfer: async (id: string): Promise<{ status: string; data?: StockTransfer; message?: string }> => {
+  receiveStockTransfer: async (
+    id: string,
+    items?: Array<{ transferItemId: string; quantityReceived: number }>
+  ): Promise<{ status: string; data?: StockTransfer; message?: string }> => {
     const res = await fetch(`/api/transfers/${id}/receive`, {
       method: 'POST',
-      headers: authHeader(),
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeader(),
+      },
+      body: JSON.stringify(items ? { items } : {}),
+    });
+    return res.json();
+  },
+
+  cancelStockTransfer: async (
+    id: string,
+    reason?: string
+  ): Promise<{ status: string; data?: StockTransfer; message?: string }> => {
+    const res = await fetch(`/api/transfers/${id}/cancel`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeader(),
+      },
+      body: JSON.stringify(reason ? { reason } : {}),
     });
     return res.json();
   },
@@ -3072,6 +3127,7 @@ export const api = {
     id: string,
     data: {
       nextStage: string;
+      action?: 'START' | 'COMPLETE';
       operatorId?: string;
       operatorName?: string;
       notes?: string;
@@ -4185,6 +4241,7 @@ export const stockTransferApi = {
   createStockTransfer: api.createStockTransfer,
   dispatchStockTransfer: api.dispatchStockTransfer,
   receiveStockTransfer: api.receiveStockTransfer,
+  cancelStockTransfer: api.cancelStockTransfer,
 };
 
 export const attendanceApi = {
@@ -5048,6 +5105,79 @@ export const enterpriseCore4Api = {
         ...authHeader(),
       },
       body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  getApprovalFlowRules: async (moduleName: string = 'PURCHASE_REQUEST'): Promise<{
+    status: string;
+    data: any[];
+    message?: string;
+  }> => {
+    const res = await fetch(
+      `/api/enterprise/core4/procurement/approval-rules?module=${encodeURIComponent(moduleName)}`,
+      { headers: authHeader() }
+    );
+    return res.json();
+  },
+
+  saveApprovalFlowRules: async (payload: {
+    module?: string;
+    rules: Array<{
+      stepName: string;
+      approverRole?: string | null;
+      approverUserId?: string | null;
+      minAmount: number;
+      isActive: boolean;
+    }>;
+  }): Promise<{ status: string; data?: any[]; message?: string }> => {
+    const res = await fetch('/api/enterprise/core4/procurement/approval-rules', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeader(),
+      },
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  getProcurementActionBadges: async (outletId?: string): Promise<{
+    status: string;
+    data?: {
+      pendingPrCount: number;
+      inTransitTransferCount: number;
+      dueApCount: number;
+      totalBadge: number;
+    };
+  }> => {
+    const q = outletId ? `?outletId=${encodeURIComponent(outletId)}` : '';
+    const res = await fetch(`/api/enterprise/core4/procurement/action-badges${q}`, {
+      headers: authHeader(),
+    });
+    return res.json();
+  },
+
+  getRestockSuggestions: async (outletId?: string): Promise<{
+    status: string;
+    data?: Array<{
+      inventoryItemId: string;
+      itemCode: string;
+      name: string;
+      canonicalUom: string;
+      onHand: number;
+      inTransitQty: number;
+      reorderPoint: number;
+      targetLevel: number;
+      suggestedQty: number;
+      estimatedUnitCost: number;
+    }>;
+    inTransitMap?: Record<string, number>;
+    message?: string;
+  }> => {
+    const q = outletId ? `?outletId=${encodeURIComponent(outletId)}` : '';
+    const res = await fetch(`/api/enterprise/core4/procurement/restock-suggestions${q}`, {
+      headers: authHeader(),
     });
     return res.json();
   },

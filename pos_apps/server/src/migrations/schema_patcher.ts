@@ -1587,6 +1587,71 @@ WHERE c.id = sub.customer_id AND (c.total_spent = 0 OR c.visit_count = 0 OR c.lo
       ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "laundry_sorting_config" JSONB;
     `,
   },
+  {
+    id: '2026_12_30_add_procurement_approval_line',
+    description: 'Menambahkan tabel approval_flow_rules dan purchase_request_approval_steps untuk Dynamic Approval Line pada Purchase Request',
+    sql: `
+      CREATE TABLE IF NOT EXISTS "approval_flow_rules" (
+        "id" TEXT NOT NULL,
+        "tenant_id" TEXT NOT NULL,
+        "module" TEXT NOT NULL DEFAULT 'PURCHASE_REQUEST',
+        "step_order" INTEGER NOT NULL,
+        "step_name" TEXT NOT NULL,
+        "approver_role" TEXT,
+        "approver_user_id" TEXT,
+        "min_amount" DECIMAL(15,2) NOT NULL DEFAULT 0,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "approval_flow_rules_pkey" PRIMARY KEY ("id"),
+        CONSTRAINT "approval_flow_rules_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        CONSTRAINT "approval_flow_rules_approver_user_id_fkey" FOREIGN KEY ("approver_user_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS "approval_flow_rules_tenant_id_module_is_active_step_order_idx"
+        ON "approval_flow_rules" ("tenant_id", "module", "is_active", "step_order");
+
+      CREATE TABLE IF NOT EXISTS "purchase_request_approval_steps" (
+        "id" TEXT NOT NULL,
+        "tenant_id" TEXT NOT NULL,
+        "purchase_request_id" TEXT NOT NULL,
+        "step_order" INTEGER NOT NULL,
+        "step_name" TEXT NOT NULL,
+        "approver_role" TEXT,
+        "approver_user_id" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'PENDING',
+        "decided_by_id" TEXT,
+        "decided_by_name" TEXT,
+        "decided_at" TIMESTAMP(3),
+        "notes" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "purchase_request_approval_steps_pkey" PRIMARY KEY ("id"),
+        CONSTRAINT "purchase_request_approval_steps_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        CONSTRAINT "purchase_request_approval_steps_purchase_request_id_fkey" FOREIGN KEY ("purchase_request_id") REFERENCES "purchase_requests"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        CONSTRAINT "purchase_request_approval_steps_approver_user_id_fkey" FOREIGN KEY ("approver_user_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE,
+        CONSTRAINT "purchase_request_approval_steps_decided_by_id_fkey" FOREIGN KEY ("decided_by_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS "purchase_request_approval_steps_tenant_id_purchase_request_id_step_order_idx"
+        ON "purchase_request_approval_steps" ("tenant_id", "purchase_request_id", "step_order");
+    `,
+  },
+  {
+    id: '2026_12_30_add_inventory_item_usage_type',
+    description: 'Menambahkan kolom usage_type (RAW_MATERIAL | FINISHED_GOOD | BOTH | SUPPLY) pada inventory_items beserta backfill otomatis dari relasi product_variants',
+    sql: `
+      ALTER TABLE "inventory_items"
+        ADD COLUMN IF NOT EXISTS "usage_type" VARCHAR(30) NOT NULL DEFAULT 'RAW_MATERIAL';
+
+      CREATE INDEX IF NOT EXISTS "inventory_items_tenant_id_usage_type_idx"
+        ON "inventory_items" ("tenant_id", "usage_type");
+
+      UPDATE "inventory_items" ii
+      SET "usage_type" = 'FINISHED_GOOD'
+      WHERE EXISTS (
+        SELECT 1 FROM "product_variants" pv WHERE pv."inventory_item_id" = ii."id"
+      ) AND ii."usage_type" = 'RAW_MATERIAL';
+    `,
+  },
 ];
 
 const SCHEMA_PATCHER_LOCK_KEY = 88442211;

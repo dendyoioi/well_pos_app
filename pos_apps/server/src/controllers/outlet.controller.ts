@@ -502,6 +502,40 @@ export const updateOutlet = async (req: Request, res: Response) => {
       }
     }
 
+    // Guardrail: Cegah menonaktifkan gudang jika masih ada transfer IN_TRANSIT atau toko aktif yang terhubung
+    if (existingOutlet.isWarehouse && updateData.isActive === false) {
+      const [inTransitCount, linkedActiveStores] = await Promise.all([
+        prisma.stockTransfer.count({
+          where: {
+            tenantId,
+            status: 'IN_TRANSIT',
+            OR: [{ sourceOutletId: id }, { targetOutletId: id }],
+          },
+        }),
+        prisma.outlet.count({
+          where: {
+            tenantId,
+            warehouseId: id,
+            isActive: true,
+          },
+        }),
+      ]);
+
+      if (inTransitCount > 0) {
+        return res.status(400).json({
+          status: 'error',
+          message: `Gudang tidak dapat dinonaktifkan karena masih ada ${inTransitCount} transfer stok berstatus Dalam Perjalanan (IN_TRANSIT). Selesaikan atau batalkan transfer tersebut terlebih dahulu.`,
+        });
+      }
+
+      if (linkedActiveStores > 0) {
+        return res.status(400).json({
+          status: 'error',
+          message: `Gudang tidak dapat dinonaktifkan karena masih menyuplai ${linkedActiveStores} toko/outlet aktif. Lepaskan atau pindahkan relasi gudang sumber pasokan pada toko terkait terlebih dahulu.`,
+        });
+      }
+    }
+
     // Guardrail: Validasi businessId jika dikirimkan
     if (updateData.businessId) {
       const targetBusiness = await prisma.business.findFirst({

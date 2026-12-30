@@ -225,107 +225,99 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({ activeOutlet, curr
     : 0;
 
   return (
-    <div className="space-y-6">
-      {/* Action Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-3xl border border-slate-200 shadow-xs">
-        <div>
-          <h2 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2">
-            <Truck className="w-5 h-5 text-blue-900" />
-            <span>{isLaundryMode ? 'Pemasok & Vendor Bahan Cuci' : 'Pemasok & Vendor Bahan Baku'}</span>
+    <div className="space-y-4">
+      {/* Header Ringkas */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
+            {isLaundryMode ? 'Pemasok Bahan Cuci' : 'Pemasok / Supplier'}
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5 font-medium">
+          <p className="text-xs text-slate-500 font-medium mt-0.5">
             {isLaundryMode
-              ? 'Kelola data distributor & vendor penyuplai bahan cuci, deterjen, parfum laundry, plastik packing, dan perlengkapan workshop.'
-              : 'Kelola data mitra vendor penyuplai bahan mentah (kopi, susu, sirup, kemasan) serta syarat pembayaran tagihan PO.'}
+              ? 'Distributor bahan cuci, parfum, dan perlengkapan workshop'
+              : 'Mitra vendor, termin bayar, dan ringkasan PO / hutang AP'}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
-          <button
-            type="button"
-            onClick={handleOpenCreateModal}
-            className="w-full sm:w-auto h-10 px-4 rounded-xl bg-blue-900 hover:bg-blue-800 active:scale-95 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-900/20 transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>Tambah Pemasok</span>
-          </button>
+        <button
+          type="button"
+          onClick={handleOpenCreateModal}
+          className="h-9 px-3.5 rounded-xl bg-blue-900 hover:bg-blue-800 active:scale-95 text-white text-xs font-bold shadow-sm transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap self-start sm:self-auto"
+        >
+          <Plus className="w-3.5 h-3.5 shrink-0" />
+          <span>Tambah Pemasok</span>
+        </button>
+      </div>
+
+      {/* KPI Strip Kompak */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="px-4 py-3 bg-white border border-slate-200 rounded-2xl flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-semibold text-slate-500">Total Pemasok</p>
+            <p className="text-xl font-black font-mono text-slate-900 leading-tight mt-0.5">{suppliers.length}</p>
+          </div>
+          <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-900 flex items-center justify-center shrink-0">
+            <Building2 className="w-4 h-4 shrink-0" />
+          </div>
+        </div>
+
+        <div className="px-4 py-3 bg-white border border-slate-200 rounded-2xl flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-semibold text-slate-500">Pemasok Aktif</p>
+            <p className="text-xl font-black font-mono text-emerald-700 leading-tight mt-0.5">{activeCount}</p>
+          </div>
+          <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          </div>
+        </div>
+
+        <div className="px-4 py-3 bg-white border border-slate-200 rounded-2xl flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-semibold text-slate-500">Rata-rata Tempo</p>
+            <p className="text-xl font-black font-mono text-slate-900 leading-tight mt-0.5">{avgTerms} Hari</p>
+          </div>
+          <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+            <Clock className="w-4 h-4 shrink-0" />
+          </div>
         </div>
       </div>
 
-      {/* 3 Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="p-5 bg-white border border-slate-200 rounded-3xl shadow-xs">
-          <div className="flex items-center justify-between text-slate-500 mb-2 gap-2">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider truncate">Total Pemasok</span>
-            <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-900 flex items-center justify-center shrink-0">
-              <Building2 className="w-4 h-4 shrink-0" />
-            </div>
-          </div>
-          <p className="text-2xl font-black font-mono text-slate-900">{suppliers.length} Vendor</p>
-          <p className="text-[11px] text-slate-400 font-medium mt-1">Mitra rantai pasok terdaftar</p>
-        </div>
-
-        <div className="p-5 bg-white border border-slate-200 rounded-3xl shadow-xs">
-          <div className="flex items-center justify-between text-slate-500 mb-2 gap-2">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider truncate">Pemasok Aktif</span>
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-            </div>
-          </div>
-          <p className="text-2xl font-black font-mono text-emerald-700">{activeCount} Vendor</p>
-          <p className="text-[11px] text-slate-400 font-medium mt-1">Siap menerima pesanan restock PO</p>
-        </div>
-
-        <div className="p-5 bg-white border border-slate-200 rounded-3xl shadow-xs">
-          <div className="flex items-center justify-between text-slate-500 mb-2 gap-2">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider truncate">Rata-rata Tempo Bayar</span>
-            <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
-              <Clock className="w-4 h-4 shrink-0" />
-            </div>
-          </div>
-          <p className="text-2xl font-black font-mono text-slate-900">{avgTerms} Hari</p>
-          <p className="text-[11px] text-slate-400 font-medium mt-1">Termin jatuh tempo pelunasan tagihan</p>
-        </div>
-      </div>
-
-      {/* Filter & Search Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row gap-3 items-center justify-between">
-        <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto flex-1">
-          <div className="relative w-full sm:w-72">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+      {/* Kartu Tabel Utama (Toolbar Filter 1 Baris + Tabel) */}
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+        <div className="p-3 sm:px-4 border-b border-slate-100 flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
+          <div className="relative flex-1 max-w-sm">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari nama vendor, kode, telepon..."
-              className="w-full h-10 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:bg-white focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900 transition-all outline-hidden"
+              className="w-full h-9 pl-9 pr-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:bg-white focus:ring-2 focus:ring-blue-900/15 focus:border-blue-900 transition-all outline-hidden"
             />
           </div>
 
-          <div className="relative w-full sm:w-auto">
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as any)}
-              className="w-full sm:w-auto h-10 pl-3.5 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:bg-white focus:border-blue-900 outline-hidden cursor-pointer appearance-none"
-            >
-              <option value="ALL">Semua Status ({suppliers.length})</option>
-              <option value="ACTIVE">Aktif Saja ({activeCount})</option>
-              <option value="INACTIVE">Nonaktif Saja ({suppliers.length - activeCount})</option>
-            </select>
-            <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as any)}
+                className="h-9 pl-3 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:bg-white focus:border-blue-900 outline-hidden cursor-pointer appearance-none"
+              >
+                <option value="ALL">Semua Status ({suppliers.length})</option>
+                <option value="ACTIVE">Aktif ({activeCount})</option>
+                <option value="INACTIVE">Nonaktif ({suppliers.length - activeCount})</option>
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+            <span className="text-[11px] text-slate-400 font-semibold hidden sm:inline whitespace-nowrap">
+              {filteredSuppliers.length}/{suppliers.length}
+            </span>
           </div>
         </div>
 
-        <div className="text-xs text-slate-400 font-semibold self-end sm:self-auto">
-          Menampilkan {filteredSuppliers.length} dari {suppliers.length} vendor
-        </div>
-      </div>
-
-      {/* Table */}
-      <div className="bg-white border border-slate-200 rounded-3xl shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs text-slate-600 min-w-[1050px]">
-            <thead className="bg-slate-50/80 text-[11px] font-black uppercase text-slate-500 border-b border-slate-200 tracking-wider">
+            <thead className="bg-slate-50/70 text-[11px] font-bold uppercase text-slate-500 border-b border-slate-100 tracking-wide">
               <tr>
                 <th className="px-5 py-3.5 pl-6 min-w-[110px] whitespace-nowrap">Kode</th>
                 <th className="px-4 py-3.5 min-w-[200px] whitespace-nowrap">Nama Vendor / Perusahaan</th>
@@ -333,16 +325,17 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({ activeOutlet, curr
                 <th className="px-4 py-3.5 min-w-[160px] whitespace-nowrap">Telepon &amp; Email</th>
                 <th className="px-4 py-3.5 min-w-[180px] whitespace-nowrap">Alamat Gudang / Kantor</th>
                 <th className="px-4 py-3.5 min-w-[130px] text-center whitespace-nowrap">Termin Bayar</th>
+                <th className="px-4 py-3.5 min-w-[170px] text-right whitespace-nowrap">PO &amp; Hutang AP</th>
                 <th className="px-4 py-3.5 min-w-[110px] text-center whitespace-nowrap">Status</th>
                 <th className="px-5 py-3.5 pr-6 min-w-[110px] text-right whitespace-nowrap">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium">
               {loading ? (
-                <TableSkeleton rows={5} columns={8} actionCol />
+                <TableSkeleton rows={5} columns={9} actionCol />
               ) : filteredSuppliers.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-5 py-8 text-center text-slate-400">
+                  <td colSpan={9} className="px-5 py-8 text-center text-slate-400">
                     <EmptyState
                       icon={<Truck className="w-7 h-7 text-blue-900" />}
                       title={suppliers.length === 0 ? 'Belum Ada Data Pemasok' : 'Tidak Ada Pemasok Ditemukan'}
@@ -351,7 +344,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({ activeOutlet, curr
                           ? 'Daftarkan pemasok/vendor bahan baku pertama untuk mempermudah pencatatan Purchase Order dan mutasi stok.'
                           : 'Tidak ada data vendor yang cocok dengan filter atau kata kunci pencarian aktif.'
                       }
-                      actionLabel={suppliers.length === 0 ? '+ Daftarkan Pemasok Pertama' : undefined}
+                      actionLabel={suppliers.length === 0 ? 'Daftarkan Pemasok Pertama' : undefined}
                       onAction={suppliers.length === 0 ? handleOpenCreateModal : undefined}
                     />
                   </td>
@@ -410,6 +403,25 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({ activeOutlet, curr
                       <span className="px-2.5 py-1 rounded-lg bg-slate-100 font-bold text-[11px] text-slate-700">
                         {sup.paymentTermsDays === 0 ? 'Tunai (0 Hari)' : `Tempo ${sup.paymentTermsDays} Hari`}
                       </span>
+                    </td>
+                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                      <div className="text-[11px] font-bold text-slate-700">
+                        {sup._count?.purchaseOrders || 0} PO
+                        {(sup.summary?.activePoCount || 0) > 0 && (
+                          <span className="ml-1 text-blue-900 font-extrabold">
+                            ({sup.summary!.activePoCount} aktif)
+                          </span>
+                        )}
+                      </div>
+                      {(sup.summary?.totalApRemaining || 0) > 0 ? (
+                        <div className="text-[11px] font-mono font-extrabold text-rose-700 mt-0.5">
+                          Hutang: Rp {Number(sup.summary!.totalApRemaining).toLocaleString('id-ID')}
+                        </div>
+                      ) : (
+                        <div className="text-[10px] font-semibold text-emerald-700 mt-0.5">
+                          Tidak ada hutang
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 text-center whitespace-nowrap">
                       {sup.isActive ? (

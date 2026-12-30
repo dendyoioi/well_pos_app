@@ -1,11 +1,15 @@
 import { Router } from 'express';
-import { authenticate, authorize } from '../middlewares/auth.middleware';
+import { authenticate, authorize, requirePermission } from '../middlewares/auth.middleware';
 import { Role } from '@prisma/client';
 import {
   getPurchaseRequests,
   createPurchaseRequest,
   reviewPurchaseRequest,
   convertToPurchaseOrder,
+  getApprovalFlowRules,
+  saveApprovalFlowRules,
+  getProcurementActionBadges,
+  getRestockSuggestions,
   getSupplierInvoices,
   createSupplierInvoice,
   paySupplierInvoice,
@@ -33,49 +37,73 @@ router.use(authenticate);
 // 1. Daftar Purchase Request
 router.get(
   '/procurement/requests',
-  authorize(Role.OWNER, Role.ADMIN, Role.SUPERVISOR, Role.WAREHOUSE),
+  requirePermission('pr_view'),
   getPurchaseRequests
 );
 
 // 2. Buat Purchase Request Baru
 router.post(
   '/procurement/requests',
-  authorize(Role.OWNER, Role.ADMIN, Role.SUPERVISOR, Role.WAREHOUSE),
+  requirePermission('pr_create'),
   createPurchaseRequest
 );
 
-// 3. Review Approval / Rejection Purchase Request (Khusus OWNER / ADMIN)
+// 3. Review Approval / Rejection Purchase Request (Owner/Admin/Supervisor atau role berizin pr_approve)
 router.post(
   '/procurement/requests/:id/review',
-  authorize(Role.OWNER, Role.ADMIN),
+  requirePermission('pr_approve'),
   reviewPurchaseRequest
 );
 
 // 4. Konversi PR Approved menjadi Purchase Order resmi
 router.post(
   '/procurement/requests/:id/convert-to-po',
-  authorize(Role.OWNER, Role.ADMIN, Role.WAREHOUSE),
+  requirePermission('pr_convert_po'),
   convertToPurchaseOrder
+);
+
+// 4b. Konfigurasi Dynamic Approval Line untuk PR
+router.get(
+  '/procurement/approval-rules',
+  requirePermission('pr_view'),
+  getApprovalFlowRules
+);
+router.put(
+  '/procurement/approval-rules',
+  requirePermission('approval_line_manage'),
+  saveApprovalFlowRules
+);
+
+// 4c. Action Queue Badges (Sidebar Persediaan) & Smart Restock Suggestions
+router.get(
+  '/procurement/action-badges',
+  requirePermission('stock_view'),
+  getProcurementActionBadges
+);
+router.get(
+  '/procurement/restock-suggestions',
+  requirePermission('pr_view'),
+  getRestockSuggestions
 );
 
 // 5. Daftar Invoice / Tagihan Supplier (AP)
 router.get(
   '/procurement/invoices',
-  authorize(Role.OWNER, Role.ADMIN, Role.SUPERVISOR, Role.WAREHOUSE),
+  requirePermission('ap_view'),
   getSupplierInvoices
 );
 
 // 6. Buat Tagihan Supplier Baru (AP)
 router.post(
   '/procurement/invoices',
-  authorize(Role.OWNER, Role.ADMIN, Role.WAREHOUSE),
+  requirePermission('ap_create'),
   createSupplierInvoice
 );
 
-// 7. Pembayaran Tagihan Supplier (Khusus OWNER / ADMIN)
+// 7. Pembayaran Tagihan Supplier (Owner/Admin atau role berizin ap_pay)
 router.post(
   '/procurement/invoices/:id/payments',
-  authorize(Role.OWNER, Role.ADMIN),
+  requirePermission('ap_pay'),
   paySupplierInvoice
 );
 

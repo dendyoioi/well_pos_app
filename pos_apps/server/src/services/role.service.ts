@@ -142,6 +142,79 @@ export const SYSTEM_PERMISSIONS: PermissionDefinition[] = [
     description: 'Mengirim dan menerima mutasi bahan baku antar lokasi outlet',
     category: 'INVENTORY_STOCK',
   },
+  // Granular Procurement (PR -> PO -> AP) & Approval Line
+  {
+    id: 'pr_view',
+    label: 'Lihat Daftar Purchase Request (PR)',
+    description: 'Melihat daftar pengajuan pembelian internal beserta status dan riwayat konversinya',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'pr_create',
+    label: 'Ajukan Purchase Request (PR)',
+    description: 'Membuat pengajuan kebutuhan pembelian barang dari toko / gudang',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'pr_approve',
+    label: 'Setujui / Tolak Purchase Request (PR)',
+    description: 'Berwenang menyetujui atau menolak pengajuan pembelian internal (PR)',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'pr_convert_po',
+    label: 'Konversi PR ke Purchase Order (PO)',
+    description: 'Mengonversi PR yang sudah disetujui menjadi dokumen Purchase Order resmi',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_view',
+    label: 'Lihat Daftar Purchase Order (PO)',
+    description: 'Melihat daftar pesanan pembelian ke supplier beserta jejak PR & status tagihan',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_create',
+    label: 'Buat & Terbitkan Purchase Order (PO)',
+    description: 'Membuat draf PO baru dan menerbitkannya ke pemasok/vendor',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_receive',
+    label: 'Terima Barang Supplier (Receive PO)',
+    description: 'Memverifikasi fisik barang datang untuk menambah saldo stok & HPP',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_cancel',
+    label: 'Batalkan Purchase Order (PO)',
+    description: 'Membatalkan dokumen PO yang belum selesai diterima',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'ap_view',
+    label: 'Lihat Tagihan Supplier (AP)',
+    description: 'Melihat daftar faktur hutang dagang ke pemasok dan jatuh temponya',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'ap_create',
+    label: 'Buat Tagihan Supplier (AP)',
+    description: 'Menerbitkan pencatatan faktur tagihan supplier dari PO maupun manual',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'ap_pay',
+    label: 'Catat Pembayaran Tagihan Supplier (AP)',
+    description: 'Mencatat cicilan atau pelunasan hutang kepada pemasok',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'approval_line_manage',
+    label: 'Atur Alur Persetujuan (Approval Line)',
+    description: 'Mengonfigurasi tahapan dan batas nominal persetujuan pengadaan (PR)',
+    category: 'SETTINGS_GOVERNANCE',
+  },
 
   // 4. Laporan & Finansial
   {
@@ -378,6 +451,79 @@ export const SYSTEM_LAUNDRY_PERMISSIONS: PermissionDefinition[] = [
     description: 'Mengirim dan menerima mutasi persediaan deterjen & plastik antar outlet laundry',
     category: 'INVENTORY_STOCK',
   },
+  // Granular Procurement (PR -> PO -> AP) & Approval Line
+  {
+    id: 'pr_view',
+    label: 'Lihat Daftar Purchase Request (PR)',
+    description: 'Melihat daftar pengajuan pembelian bahan & perlengkapan beserta riwayatnya',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'pr_create',
+    label: 'Ajukan Purchase Request (PR)',
+    description: 'Membuat pengajuan kebutuhan pembelian dari outlet / workshop',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'pr_approve',
+    label: 'Setujui / Tolak Purchase Request (PR)',
+    description: 'Berwenang menyetujui atau menolak pengajuan pembelian internal (PR)',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'pr_convert_po',
+    label: 'Konversi PR ke Purchase Order (PO)',
+    description: 'Mengonversi PR yang sudah disetujui menjadi dokumen Purchase Order resmi',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_view',
+    label: 'Lihat Daftar Purchase Order (PO)',
+    description: 'Melihat daftar pesanan pembelian ke vendor beserta jejak PR & status tagihan',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_create',
+    label: 'Buat & Terbitkan Purchase Order (PO)',
+    description: 'Membuat draf PO baru dan menerbitkannya ke vendor/distributor',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_receive',
+    label: 'Terima Barang Vendor (Receive PO)',
+    description: 'Memverifikasi barang masuk untuk menambah saldo stok & HPP',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'po_cancel',
+    label: 'Batalkan Purchase Order (PO)',
+    description: 'Membatalkan dokumen PO yang belum selesai diterima',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'ap_view',
+    label: 'Lihat Tagihan Supplier (AP)',
+    description: 'Melihat daftar faktur hutang dagang ke vendor dan jatuh temponya',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'ap_create',
+    label: 'Buat Tagihan Supplier (AP)',
+    description: 'Menerbitkan pencatatan faktur tagihan vendor dari PO maupun manual',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'ap_pay',
+    label: 'Catat Pembayaran Tagihan Supplier (AP)',
+    description: 'Mencatat cicilan atau pelunasan hutang kepada vendor',
+    category: 'INVENTORY_STOCK',
+  },
+  {
+    id: 'approval_line_manage',
+    label: 'Atur Alur Persetujuan (Approval Line)',
+    description: 'Mengonfigurasi tahapan dan batas nominal persetujuan pengadaan (PR)',
+    category: 'SETTINGS_GOVERNANCE',
+  },
 
   // 5. Laporan & Finansial Laundry
   {
@@ -515,6 +661,14 @@ export const DEFAULT_FNB_ROLES: RolePermissions[] = [
       'stock_in',
       'stock_adjustment',
       'stock_transfer',
+      'pr_view',
+      'pr_create',
+      'pr_approve',
+      'pr_convert_po',
+      'po_view',
+      'po_create',
+      'po_receive',
+      'ap_view',
       'report_x',
       'report_z',
       'report_sales',
@@ -563,6 +717,14 @@ export const DEFAULT_FNB_ROLES: RolePermissions[] = [
       'stock_in',
       'stock_adjustment',
       'stock_transfer',
+      'pr_view',
+      'pr_create',
+      'pr_convert_po',
+      'po_view',
+      'po_create',
+      'po_receive',
+      'ap_view',
+      'ap_create',
       'menu_view',
       'menu_barcode_labels',
       'attendance_clock',
@@ -653,6 +815,14 @@ export const DEFAULT_LAUNDRY_ROLES: RolePermissions[] = [
       'stock_in',
       'stock_adjustment',
       'stock_transfer',
+      'pr_view',
+      'pr_create',
+      'pr_approve',
+      'pr_convert_po',
+      'po_view',
+      'po_create',
+      'po_receive',
+      'ap_view',
       'report_x',
       'report_z',
       'report_sales',
@@ -740,6 +910,14 @@ export const DEFAULT_LAUNDRY_ROLES: RolePermissions[] = [
       'stock_in',
       'stock_adjustment',
       'stock_transfer',
+      'pr_view',
+      'pr_create',
+      'pr_convert_po',
+      'po_view',
+      'po_create',
+      'po_receive',
+      'ap_view',
+      'ap_create',
       'menu_view',
       'menu_barcode_labels',
       'attendance_clock',
@@ -833,6 +1011,45 @@ class RoleService {
     this.memoryCache.set(tenantId, filtered);
     this.saveToFile();
     return true;
+  }
+
+  /**
+   * Mengecek apakah user memiliki izin granular tertentu.
+   * OWNER & ADMIN selalu diizinkan. Peran lain dicek berdasarkan customRoleId
+   * terlebih dahulu, lalu fallback ke pemetaan role default sistem.
+   */
+  public userHasPermission(
+    tenantId: string,
+    role: string,
+    customRoleId: string | null | undefined,
+    permissionId: string,
+    isLaundry: boolean = false
+  ): boolean {
+    if (role === 'OWNER' || role === 'ADMIN') return true;
+
+    const roles = this.getTenantRoles(tenantId, isLaundry);
+    let targetRole: RolePermissions | undefined;
+
+    if (customRoleId) {
+      targetRole = roles.find((r) => r.id === customRoleId && r.status !== false);
+    }
+
+    if (!targetRole) {
+      const defaultRoleIdMap: Record<string, string> = {
+        SUPERVISOR: 'role-supervisor',
+        CASHIER: 'role-cashier',
+        WAREHOUSE: 'role-warehouse',
+        KITCHEN: 'role-barista',
+        WAITER: 'role-waiter',
+      };
+      const defaultId = defaultRoleIdMap[role];
+      if (defaultId) {
+        targetRole = roles.find((r) => r.id === defaultId);
+      }
+    }
+
+    if (!targetRole) return false;
+    return targetRole.permissions.includes(permissionId);
   }
 }
 

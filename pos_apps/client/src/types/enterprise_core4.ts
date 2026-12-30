@@ -52,6 +52,35 @@ export interface PurchaseRequestRecord {
   convertedPo?: { id: string; poNumber: string; status: string; totalAmount: number | string } | null;
   requestedBy?: { id: string; name: string; email?: string | null; role?: string } | null;
   approvedBy?: { id: string; name: string; email?: string | null; role?: string } | null;
+  approvalSteps?: PurchaseRequestApprovalStep[];
+}
+
+export interface ApprovalFlowRule {
+  id?: string;
+  tenantId?: string;
+  module?: string;
+  stepOrder: number;
+  stepName: string;
+  approverRole?: 'OWNER' | 'ADMIN' | 'SUPERVISOR' | 'WAREHOUSE' | string | null;
+  approverUserId?: string | null;
+  minAmount: number | string;
+  isActive: boolean;
+  approverUser?: { id: string; name: string; role: string; userCode?: string } | null;
+}
+
+export interface PurchaseRequestApprovalStep {
+  id: string;
+  stepOrder: number;
+  stepName: string;
+  approverRole?: string | null;
+  approverUserId?: string | null;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'SKIPPED' | string;
+  decidedById?: string | null;
+  decidedByName?: string | null;
+  decidedAt?: string | null;
+  notes?: string | null;
+  approverUser?: { id: string; name: string; role: string } | null;
+  decidedBy?: { id: string; name: string; role: string } | null;
 }
 
 export interface PurchaseRequestSummary {
@@ -96,7 +125,13 @@ export interface SupplierInvoiceRecord {
   createdAt: string;
   updatedAt: string;
   supplier?: { id: string; name: string; code?: string; phone?: string | null } | null;
-  purchaseOrder?: { id: string; poNumber: string; status?: string; totalAmount?: number | string } | null;
+  purchaseOrder?: {
+    id: string;
+    poNumber: string;
+    status?: string;
+    totalAmount?: number | string;
+    convertedFromRequests?: Array<{ id: string; prNumber: string }>;
+  } | null;
   outlet?: { id: string; name: string } | null;
   payments?: SupplierInvoicePaymentRecord[];
 }

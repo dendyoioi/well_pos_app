@@ -1,6 +1,7 @@
 import { PrismaClient, PurchaseOrderStatus } from '@prisma/client';
 import * as crypto from 'crypto';
 import { prisma } from '../config/prisma';
+import { generateMonthlyDocNumber } from '../utils/docNumber.util';
 
 export interface CreatePOItemInput {
   inventoryItemId: string;
@@ -138,7 +139,7 @@ export class PurchasingService {
       }
 
       const totalAmount = subtotal; // Can extend with tax/discount calculation
-      const poNumber = this.generatePONumber();
+      const poNumber = await generateMonthlyDocNumber(tx, input.tenantId, 'PO', 'purchaseOrder', 'poNumber');
 
       const po = await tx.purchaseOrder.create({
         data: {

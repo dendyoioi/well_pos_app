@@ -12,6 +12,15 @@ export interface Supplier {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+  _count?: {
+    purchaseOrders?: number;
+  };
+  summary?: {
+    activePoCount: number;
+    totalPoAmount: number;
+    unpaidInvoicesCount: number;
+    totalApRemaining: number;
+  };
 }
 
 export interface SupplierFormData {

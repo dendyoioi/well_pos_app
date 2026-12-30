@@ -16,8 +16,10 @@ import {
   Boxes,
   ChevronDown,
   CreditCard,
+  Download,
+  MessageCircle,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, enterpriseCore4Api } from '../services/api';
 import type {
   PurchaseOrder,
   PurchaseOrderStatus,
@@ -27,14 +29,20 @@ import type {
 import type { Supplier } from '../types/supplier';
 import type { Outlet } from '../types/outlet';
 import type { RecipeInventoryItem } from '../types/recipe';
+import { INVENTORY_USAGE_LABELS } from '../types/recipe';
 import type { User } from '../types/auth';
 import { TablePagination } from '../components/TablePagination';
 import { CurrencyInput, EmptyState, TableSkeleton } from '../components/ui';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useDialog } from '../context/DialogContext';
 import { formatRupiah } from '../utils/currency';
+import {
+  downloadPurchaseOrderPdf,
+  buildPurchaseOrderWhatsAppUrl,
+} from '../utils/procurementPdf';
 import { ProcurementRequestsPanel } from '../components/enterprise/ProcurementRequestsPanel';
 import { SupplierInvoicesPanel } from '../components/enterprise/SupplierInvoicesPanel';
+import { ApprovalLinePanel } from '../components/enterprise/ApprovalLinePanel';
 
 interface PurchaseOrdersViewProps {
   activeOutlet?: Outlet | null;
@@ -44,9 +52,11 @@ interface PurchaseOrdersViewProps {
 export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOutlet, currentUser }) => {
   const dialog = useDialog();
 
-  // Tab Utama: PO vs PR vs AP
-  type PurchasingMainTab = 'PO' | 'PR' | 'AP';
+  // Tab Utama: PO vs PR vs AP vs Alur Persetujuan
+  type PurchasingMainTab = 'PO' | 'PR' | 'AP' | 'APPROVAL_LINE';
   const [mainTab, setMainTab] = useState<PurchasingMainTab>('PO');
+  const canManageApprovalLine =
+    currentUser?.role === 'OWNER' || currentUser?.role === 'ADMIN';
 
   // Data states
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
@@ -59,10 +69,75 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [supplierFilter, setSupplierFilter] = useState<string>('ALL');
-  const [outletFilter, setOutletFilter] = useState<string>(activeOutlet?.id || 'ALL');
+  const canViewAllOutlets =
+    currentUser?.role === 'OWNER' || currentUser?.role === 'ADMIN';
+  const [outletFilter, setOutletFilter] = useState<string>(
+    canViewAllOutlets ? 'ALL' : activeOutlet?.id || 'ALL'
+  );
+  const [kpiSummary, setKpiSummary] = useState<{
+    total: number;
+    drafts: number;
+    issued: number;
+    partiallyReceived: number;
+    received: number;
+    cancelled: number;
+    totalAmount: number;
+  } | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(10);
   const [totalCount, setTotalCount] = useState<number>(0);
+
+  // Quick Create AP Invoice from PO
+  const [apModalOpen, setApModalOpen] = useState<boolean>(false);
+  const [apSourcePO, setApSourcePO] = useState<PurchaseOrder | null>(null);
+  const [apSupplierRef, setApSupplierRef] = useState<string>('');
+  const [apDueDate, setApDueDate] = useState<string>('');
+  const [apTotalAmount, setApTotalAmount] = useState<number>(0);
+  const [apNotes, setApNotes] = useState<string>('');
+  const [submittingAP, setSubmittingAP] = useState<boolean>(false);
+
+  const handleOpenCreateApFromPo = (po: PurchaseOrder) => {
+    setDetailModalOpen(false);
+    setApSourcePO(po);
+    setApSupplierRef('');
+    const due = new Date();
+    due.setDate(due.getDate() + 14);
+    setApDueDate(due.toISOString().slice(0, 10));
+    setApTotalAmount(Number(po.totalAmount || 0));
+    setApNotes(`Tagihan untuk PO #${po.poNumber}`);
+    setApModalOpen(true);
+  };
+
+  const handleSubmitCreateApFromPo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!apSourcePO) return;
+    setSubmittingAP(true);
+    try {
+      const res = await enterpriseCore4Api.createSupplierInvoice({
+        outletId: apSourcePO.outletId,
+        supplierId: apSourcePO.supplierId,
+        purchaseOrderId: apSourcePO.id,
+        supplierInvoiceRef: apSupplierRef.trim() || null,
+        dueDate: apDueDate || null,
+        subtotal: apTotalAmount,
+        totalAmount: apTotalAmount,
+        notes: apNotes.trim() || null,
+      });
+      if (res.status === 'success') {
+        dialog.toast(`Tagihan supplier #${res.data?.invoiceNumber || ''} berhasil dibuat dari PO #${apSourcePO.poNumber}`, 'success');
+        setApModalOpen(false);
+        setApSourcePO(null);
+        await fetchOrders();
+        setMainTab('AP');
+      } else {
+        dialog.alert({ title: 'Gagal', message: res.message || 'Gagal membuat tagihan supplier.', variant: 'danger' });
+      }
+    } catch (err: any) {
+      dialog.alert({ title: 'Kesalahan', message: err?.message || 'Gagal membuat tagihan supplier.', variant: 'danger' });
+    } finally {
+      setSubmittingAP(false);
+    }
+  };
 
   // Modal: Create PO
   const [createModalOpen, setCreateModalOpen] = useState<boolean>(false);
@@ -140,7 +215,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
     if (!createModalOpen || !poFormOutletId) return;
     const loadItems = async () => {
       try {
-        const res = await api.getRecipeInventoryItems(poFormOutletId, 'all');
+        const res = await api.getRecipeInventoryItems(poFormOutletId, 'all', 'exclude_composite');
         if (res.status === 'success' && res.data) {
           setInventoryItems(res.data);
         }
@@ -159,12 +234,16 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
         outletId: outletFilter === 'ALL' ? undefined : outletFilter,
         supplierId: supplierFilter === 'ALL' ? undefined : supplierFilter,
         status: statusFilter === 'ALL' ? undefined : statusFilter,
+        search: searchQuery.trim() || undefined,
         page: currentPage,
         limit: pageSize,
       });
 
       if (res.status === 'success' && res.data) {
         setOrders(res.data);
+        if (res.summary) {
+          setKpiSummary(res.summary);
+        }
         if (res.pagination) {
           setTotalCount(res.pagination.total);
         } else {
@@ -176,36 +255,36 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
     } finally {
       setLoading(false);
     }
-  }, [outletFilter, supplierFilter, statusFilter, currentPage, pageSize]);
+  }, [outletFilter, supplierFilter, statusFilter, searchQuery, currentPage, pageSize]);
 
   useEffect(() => {
     fetchOrders();
   }, [fetchOrders]);
 
-  // Client-side search filtering if query provided
-  const filteredOrders = useMemo(() => {
-    if (!searchQuery.trim()) return orders;
-    const q = searchQuery.toLowerCase();
-    return orders.filter(
-      (po) =>
-        po.poNumber.toLowerCase().includes(q) ||
-        po.supplier?.name.toLowerCase().includes(q) ||
-        po.outlet?.name.toLowerCase().includes(q)
-    );
-  }, [orders, searchQuery]);
+  // Hasil sudah difilter oleh backend (tetap simpan alias untuk kompatibilitas tabel)
+  const filteredOrders = orders;
 
-  // KPI Calculations
+  // KPI Calculations (utamakan agregasi backend agar tidak terpotong pagination)
   const kpiStats = useMemo(() => {
+    if (kpiSummary) {
+      return {
+        total: kpiSummary.total,
+        drafts: kpiSummary.drafts,
+        issued: kpiSummary.issued + kpiSummary.partiallyReceived,
+        received: kpiSummary.received,
+        totalAmount: kpiSummary.totalAmount,
+      };
+    }
     const total = orders.length;
     const drafts = orders.filter((o) => o.status === 'DRAFT').length;
     const issued = orders.filter(
       (o) => o.status === 'ISSUED' || o.status === 'PARTIALLY_RECEIVED'
     ).length;
     const received = orders.filter((o) => o.status === 'RECEIVED').length;
-    const totalAmount = orders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+    const totalAmount = orders.reduce((sum, o) => sum + Number(o.totalAmount || 0), 0);
 
     return { total, drafts, issued, received, totalAmount };
-  }, [orders]);
+  }, [kpiSummary, orders]);
 
   // Status Badge Helper
   const renderStatusBadge = (status: PurchaseOrderStatus) => {
@@ -483,75 +562,85 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
   }, [poFormItems]);
 
   return (
-    <div className="space-y-6">
-      {/* Top Header Card */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-5 rounded-3xl border border-slate-200 shadow-xs">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="p-2 rounded-xl bg-blue-50 text-blue-900 border border-blue-100">
-              <FileText className="w-5 h-5 text-blue-900" />
-            </span>
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900">Pengadaan Barang (Procurement)</h1>
-          </div>
-          <p className="text-xs text-slate-500 mt-1 font-medium leading-relaxed">
-            Kelola alur pengadaan 6-tahap: Purchase Request (PR), persetujuan manajer, penerbitan Purchase Order (PO), penerimaan barang fisik, hingga penagihan hutang pemasok (AP).
+    <div className="space-y-4">
+      {/* Header Ringkas */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
+            Pengadaan (PO)
+          </h1>
+          <p className="text-xs text-slate-500 font-medium mt-0.5">
+            Purchase Request, Purchase Order, Tagihan Supplier (AP), &amp; Alur Persetujuan
           </p>
         </div>
 
         {mainTab === 'PO' && (
-          <div className="flex items-center gap-2.5 w-full lg:w-auto justify-end shrink-0">
-            <button
-              type="button"
-              onClick={handleOpenCreateModal}
-              className="w-full sm:w-auto h-10 px-4 rounded-xl bg-blue-900 hover:bg-blue-800 active:scale-95 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-950/20 transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4 shrink-0" />
-              <span>Buat PO Baru</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={handleOpenCreateModal}
+            className="h-9 px-3.5 rounded-xl bg-blue-900 hover:bg-blue-800 active:scale-95 text-white text-xs font-bold shadow-sm transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap self-start sm:self-auto"
+          >
+            <Plus className="w-3.5 h-3.5 shrink-0" />
+            <span>Buat PO</span>
+          </button>
         )}
       </div>
 
-      {/* Main Tab Navigation: PO vs PR vs AP */}
-      <div className="flex items-center gap-2 border-b border-slate-200 overflow-x-auto scrollbar-none flex-nowrap">
+      {/* Tab Underline Bersih */}
+      <div className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto scrollbar-none flex-nowrap">
         <button
           type="button"
           onClick={() => setMainTab('PO')}
-          className={`flex items-center gap-2 py-3 px-4 font-semibold text-xs sm:text-sm border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-            mainTab === 'PO'
-              ? 'border-blue-900 text-blue-900'
-              : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+          className={`relative px-4 py-2.5 font-bold text-xs sm:text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            mainTab === 'PO' ? 'text-blue-900' : 'text-slate-500 hover:text-slate-800'
           }`}
         >
-          <FileText className="w-4 h-4 shrink-0" />
           <span>Purchase Order (PO)</span>
+          {mainTab === 'PO' && (
+            <span className="absolute left-2 right-2 bottom-0 h-0.5 rounded-full bg-blue-900" />
+          )}
         </button>
 
         <button
           type="button"
           onClick={() => setMainTab('PR')}
-          className={`flex items-center gap-2 py-3 px-4 font-semibold text-xs sm:text-sm border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-            mainTab === 'PR'
-              ? 'border-blue-900 text-blue-900'
-              : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+          className={`relative px-4 py-2.5 font-bold text-xs sm:text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            mainTab === 'PR' ? 'text-blue-900' : 'text-slate-500 hover:text-slate-800'
           }`}
         >
-          <Clock className="w-4 h-4 shrink-0" />
           <span>Purchase Request (PR)</span>
+          {mainTab === 'PR' && (
+            <span className="absolute left-2 right-2 bottom-0 h-0.5 rounded-full bg-blue-900" />
+          )}
         </button>
 
         <button
           type="button"
           onClick={() => setMainTab('AP')}
-          className={`flex items-center gap-2 py-3 px-4 font-semibold text-xs sm:text-sm border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-            mainTab === 'AP'
-              ? 'border-blue-900 text-blue-900'
-              : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+          className={`relative px-4 py-2.5 font-bold text-xs sm:text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            mainTab === 'AP' ? 'text-blue-900' : 'text-slate-500 hover:text-slate-800'
           }`}
         >
-          <CreditCard className="w-4 h-4 shrink-0" />
           <span>Tagihan Supplier (AP)</span>
+          {mainTab === 'AP' && (
+            <span className="absolute left-2 right-2 bottom-0 h-0.5 rounded-full bg-blue-900" />
+          )}
         </button>
+
+        {canManageApprovalLine && (
+          <button
+            type="button"
+            onClick={() => setMainTab('APPROVAL_LINE')}
+            className={`relative px-4 py-2.5 font-bold text-xs sm:text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              mainTab === 'APPROVAL_LINE' ? 'text-blue-900' : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <span>Alur Persetujuan</span>
+            {mainTab === 'APPROVAL_LINE' && (
+              <span className="absolute left-2 right-2 bottom-0 h-0.5 rounded-full bg-blue-900" />
+            )}
+          </button>
+        )}
       </div>
 
       {mainTab === 'PR' && (
@@ -562,168 +651,177 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
         <SupplierInvoicesPanel activeOutlet={activeOutlet} currentUser={currentUser} />
       )}
 
+      {mainTab === 'APPROVAL_LINE' && canManageApprovalLine && (
+        <ApprovalLinePanel />
+      )}
+
       {mainTab === 'PO' && (
         <>
-          {/* 5 KPI Metric Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
-        <div
-          onClick={() => setStatusFilter('ALL')}
-          className={`p-4 rounded-2xl bg-white border cursor-pointer transition-all ${
-            statusFilter === 'ALL'
-              ? 'border-blue-900 ring-2 ring-blue-900/10 shadow-xs'
-              : 'border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <div className="flex items-center justify-between text-slate-500">
-            <span className="text-xs font-semibold">Total PO</span>
-            <FileText className="w-4 h-4 text-slate-400" />
-          </div>
-          <div className="text-2xl font-black font-mono text-slate-900 mt-2">{kpiStats.total}</div>
-          <div className="text-[11px] text-slate-400 mt-1">Semua status</div>
-        </div>
-
-        <div
-          onClick={() => setStatusFilter('DRAFT')}
-          className={`p-4 rounded-2xl bg-white border cursor-pointer transition-all ${
-            statusFilter === 'DRAFT'
-              ? 'border-slate-900 ring-2 ring-slate-900/10 shadow-xs'
-              : 'border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <div className="flex items-center justify-between text-slate-600">
-            <span className="text-xs font-semibold">Draf PO</span>
-            <Clock className="w-4 h-4 text-slate-500" />
-          </div>
-          <div className="text-2xl font-black font-mono text-slate-800 mt-2">{kpiStats.drafts}</div>
-          <div className="text-[11px] text-slate-500 mt-1">Belum dikirim</div>
-        </div>
-
-        <div
-          onClick={() => setStatusFilter('ISSUED')}
-          className={`p-4 rounded-2xl bg-white border cursor-pointer transition-all ${
-            statusFilter === 'ISSUED'
-              ? 'border-blue-900 ring-2 ring-blue-900/10 shadow-xs'
-              : 'border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <div className="flex items-center justify-between text-blue-900">
-            <span className="text-xs font-semibold">Menunggu Kirim</span>
-            <Truck className="w-4 h-4 text-blue-800" />
-          </div>
-          <div className="text-2xl font-black font-mono text-blue-900 mt-2">{kpiStats.issued}</div>
-          <div className="text-[11px] text-blue-700 mt-1">Dalam proses / jalan</div>
-        </div>
-
-        <div
-          onClick={() => setStatusFilter('RECEIVED')}
-          className={`p-4 rounded-2xl bg-white border cursor-pointer transition-all ${
-            statusFilter === 'RECEIVED'
-              ? 'border-emerald-600 ring-2 ring-emerald-600/10 shadow-xs'
-              : 'border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <div className="flex items-center justify-between text-emerald-700">
-            <span className="text-xs font-semibold">Selesai Diterima</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-          </div>
-          <div className="text-2xl font-black font-mono text-emerald-700 mt-2">{kpiStats.received}</div>
-          <div className="text-[11px] text-emerald-600 mt-1">Stok telah masuk</div>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 col-span-2 lg:col-span-1">
-          <div className="flex items-center justify-between text-slate-500">
-            <span className="text-xs font-semibold">Total Nilai PO</span>
-            <Boxes className="w-4 h-4 text-slate-400" />
-          </div>
-          <div className="text-xl font-black font-mono tracking-tight text-slate-900 mt-2 truncate">
-            {formatRupiah(kpiStats.totalAmount)}
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1">Estimasi belanja</div>
-        </div>
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div className="bg-white p-4 rounded-3xl border border-slate-200 shadow-xs flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari nomor PO, nama pemasok, atau outlet..."
-            className="w-full h-10 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900 transition-all font-medium"
-          />
-        </div>
-
-        <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
-          {/* Status filter */}
-          <div className="relative w-full sm:w-auto">
-            <select
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="w-full sm:w-auto h-10 pl-3.5 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:border-blue-900 cursor-pointer appearance-none"
+          {/* KPI Strip Kompak */}
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <button
+              type="button"
+              onClick={() => setStatusFilter('ALL')}
+              className={`text-left px-4 py-3 rounded-2xl bg-white border cursor-pointer transition-all flex items-center justify-between gap-2 ${
+                statusFilter === 'ALL'
+                  ? 'border-blue-900/40 ring-1 ring-blue-900/10'
+                  : 'border-slate-200 hover:border-slate-300'
+              }`}
             >
-              <option value="ALL">Semua Status</option>
-              <option value="DRAFT">Draf</option>
-              <option value="ISSUED">Diterbitkan</option>
-              <option value="PARTIALLY_RECEIVED">Diterima Sebagian</option>
-              <option value="RECEIVED">Selesai</option>
-              <option value="CANCELLED">Dibatalkan</option>
-            </select>
-            <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          </div>
+              <div>
+                <p className="text-[11px] font-semibold text-slate-500">Total PO</p>
+                <p className="text-xl font-black font-mono text-slate-900 leading-tight mt-0.5">{kpiStats.total}</p>
+              </div>
+              <div className="w-8 h-8 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+                <FileText className="w-4 h-4" />
+              </div>
+            </button>
 
-          {/* Supplier filter */}
-          <div className="relative w-full sm:w-auto">
-            <select
-              value={supplierFilter}
-              onChange={(e) => {
-                setSupplierFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="w-full sm:w-auto h-10 pl-3.5 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:border-blue-900 sm:max-w-[200px] truncate cursor-pointer appearance-none"
+            <button
+              type="button"
+              onClick={() => setStatusFilter('DRAFT')}
+              className={`text-left px-4 py-3 rounded-2xl bg-white border cursor-pointer transition-all flex items-center justify-between gap-2 ${
+                statusFilter === 'DRAFT'
+                  ? 'border-slate-400 ring-1 ring-slate-400/20'
+                  : 'border-slate-200 hover:border-slate-300'
+              }`}
             >
-              <option value="ALL">Semua Pemasok</option>
-              {suppliers.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          </div>
+              <div>
+                <p className="text-[11px] font-semibold text-slate-500">Draf</p>
+                <p className="text-xl font-black font-mono text-slate-800 leading-tight mt-0.5">{kpiStats.drafts}</p>
+              </div>
+              <div className="w-8 h-8 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+                <Clock className="w-4 h-4" />
+              </div>
+            </button>
 
-          {/* Outlet filter */}
-          <div className="relative w-full sm:w-auto">
-            <select
-              value={outletFilter}
-              onChange={(e) => {
-                setOutletFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="w-full sm:w-auto h-10 pl-3.5 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:border-blue-900 sm:max-w-[200px] truncate cursor-pointer appearance-none"
+            <button
+              type="button"
+              onClick={() => setStatusFilter('ISSUED')}
+              className={`text-left px-4 py-3 rounded-2xl bg-white border cursor-pointer transition-all flex items-center justify-between gap-2 ${
+                statusFilter === 'ISSUED'
+                  ? 'border-blue-900/40 ring-1 ring-blue-900/10'
+                  : 'border-slate-200 hover:border-slate-300'
+              }`}
             >
-              <option value="ALL">Semua Toko / Gudang</option>
-              {outlets.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name} {o.isWarehouse ? '(Gudang)' : ''}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          </div>
-        </div>
-      </div>
+              <div>
+                <p className="text-[11px] font-semibold text-slate-500">Menunggu Kirim</p>
+                <p className="text-xl font-black font-mono text-blue-900 leading-tight mt-0.5">{kpiStats.issued}</p>
+              </div>
+              <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-900 flex items-center justify-center shrink-0">
+                <Truck className="w-4 h-4" />
+              </div>
+            </button>
 
-      {/* Purchase Orders Table */}
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[1050px]">
-            <thead>
-              <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-extrabold text-slate-500 uppercase tracking-wider">
+            <button
+              type="button"
+              onClick={() => setStatusFilter('RECEIVED')}
+              className={`text-left px-4 py-3 rounded-2xl bg-white border cursor-pointer transition-all flex items-center justify-between gap-2 ${
+                statusFilter === 'RECEIVED'
+                  ? 'border-emerald-500/50 ring-1 ring-emerald-500/15'
+                  : 'border-slate-200 hover:border-slate-300'
+              }`}
+            >
+              <div>
+                <p className="text-[11px] font-semibold text-slate-500">Selesai</p>
+                <p className="text-xl font-black font-mono text-emerald-700 leading-tight mt-0.5">{kpiStats.received}</p>
+              </div>
+              <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-4 h-4" />
+              </div>
+            </button>
+
+            <div className="px-4 py-3 rounded-2xl bg-white border border-slate-200 col-span-2 lg:col-span-1 flex items-center justify-between gap-2 min-w-0">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-slate-500 truncate">Total Nilai PO</p>
+                <p className="text-lg font-black font-mono tracking-tight text-slate-900 leading-tight mt-0.5 truncate">
+                  {formatRupiah(kpiStats.totalAmount)}
+                </p>
+              </div>
+              <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-900 flex items-center justify-center shrink-0">
+                <Boxes className="w-4 h-4" />
+              </div>
+            </div>
+          </div>
+
+          {/* Kartu Tabel Utama (Toolbar Filter 1 Baris + Tabel) */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="p-3 sm:px-4 border-b border-slate-100 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5">
+              <div className="relative flex-1 max-w-sm">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari nomor PO, pemasok, outlet..."
+                  className="w-full h-9 pl-9 pr-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-900/15 focus:border-blue-900 transition-all font-medium"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                <div className="relative">
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => {
+                      setStatusFilter(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    className="h-9 pl-3 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:bg-white focus:border-blue-900 cursor-pointer appearance-none"
+                  >
+                    <option value="ALL">Semua Status</option>
+                    <option value="DRAFT">Draf</option>
+                    <option value="ISSUED">Diterbitkan</option>
+                    <option value="PARTIALLY_RECEIVED">Diterima Sebagian</option>
+                    <option value="RECEIVED">Selesai</option>
+                    <option value="CANCELLED">Dibatalkan</option>
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+
+                <div className="relative">
+                  <select
+                    value={supplierFilter}
+                    onChange={(e) => {
+                      setSupplierFilter(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    className="h-9 pl-3 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:bg-white focus:border-blue-900 max-w-[180px] truncate cursor-pointer appearance-none"
+                  >
+                    <option value="ALL">Semua Pemasok</option>
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+
+                <div className="relative">
+                  <select
+                    value={outletFilter}
+                    onChange={(e) => {
+                      setOutletFilter(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    className="h-9 pl-3 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:bg-white focus:border-blue-900 max-w-[180px] truncate cursor-pointer appearance-none"
+                  >
+                    <option value="ALL">Semua Lokasi</option>
+                    {outlets.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.name} {o.isWarehouse ? '(Gudang)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[1050px]">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-bold text-slate-500 uppercase tracking-wide">
                 <th className="py-3.5 px-4 min-w-[190px] whitespace-nowrap">No. PO &amp; Tanggal</th>
                 <th className="py-3.5 px-4 min-w-[180px] whitespace-nowrap">Pemasok</th>
                 <th className="py-3.5 px-4 min-w-[170px] whitespace-nowrap">Toko / Outlet Tujuan</th>
@@ -747,7 +845,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
                           ? 'Mulai buat Purchase Order (PO) untuk mencatat pengadaan bahan baku dan memutakhirkan stok masuk outlet/gudang.'
                           : 'Tidak ada dokumen PO yang sesuai dengan filter atau kata kunci pencarian.'
                       }
-                      actionLabel={orders.length === 0 ? '+ Buat Purchase Order' : undefined}
+                      actionLabel={orders.length === 0 ? 'Buat Purchase Order' : undefined}
                       onAction={orders.length === 0 ? handleOpenCreateModal : undefined}
                     />
                   </td>
@@ -766,6 +864,16 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <div className="font-extrabold text-blue-950 font-mono text-xs">{po.poNumber}</div>
                         <div className="text-[11px] text-slate-400 mt-0.5">{dateStr}</div>
+                        {po.convertedFromRequests && po.convertedFromRequests.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setMainTab('PR')}
+                            className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-[10px] font-bold font-mono transition-colors cursor-pointer"
+                            title="Lihat Purchase Request asal"
+                          >
+                            <span>Asal: {po.convertedFromRequests[0].prNumber}</span>
+                          </button>
+                        )}
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="font-bold text-slate-900 text-xs">{po.supplier?.name || '-'}</div>
@@ -794,7 +902,31 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
                           {formatRupiah(po.totalAmount || 0)}
                         </div>
                       </td>
-                      <td className="py-3.5 px-4 text-center whitespace-nowrap">{renderStatusBadge(po.status)}</td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        <div className="inline-flex flex-col items-center gap-1">
+                          {renderStatusBadge(po.status)}
+                          {po.supplierInvoices && po.supplierInvoices.length > 0 && (() => {
+                            const hasPaidAll = po.supplierInvoices.every((i) => i.status === 'PAID');
+                            const hasPartial = po.supplierInvoices.some((i) => i.status === 'PARTIAL');
+                            const label = hasPaidAll ? 'AP: Lunas' : hasPartial ? 'AP: Sebagian' : 'AP: Belum Lunas';
+                            const cls = hasPaidAll
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : hasPartial
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : 'bg-rose-50 text-rose-700 border-rose-200';
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => setMainTab('AP')}
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border cursor-pointer ${cls}`}
+                                title="Lihat daftar Tagihan Supplier (AP)"
+                              >
+                                {label}
+                              </button>
+                            );
+                          })()}
+                        </div>
+                      </td>
                       <td className="py-3.5 px-4 pr-6 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-1.5">
                           <button
@@ -1002,7 +1134,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
                                     : it.canonicalUom;
                                   return (
                                     <option key={it.id} value={it.id}>
-                                      {it.name} ({uomLabel})
+                                      {it.name} ({uomLabel}) — {INVENTORY_USAGE_LABELS[it.usageType || 'RAW_MATERIAL']}
                                     </option>
                                   );
                                 })}
@@ -1034,7 +1166,8 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
                             <CurrencyInput
                               value={item.unitCost}
                               onChange={(val) => handleUpdateItemField(idx, 'unitCost', val)}
-                              className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-right"
+                              inputClassName="pl-12 pr-2.5 py-2 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-right"
+                              prefixClassName="left-2 px-1.5 py-0.5 text-[10px]"
                             />
                           </div>
 
@@ -1176,6 +1309,63 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
                 </div>
               )}
 
+              {/* Traceability: Asal PR & Status Tagihan (AP) */}
+              {((selectedPO.convertedFromRequests && selectedPO.convertedFromRequests.length > 0) ||
+                (selectedPO.supplierInvoices && selectedPO.supplierInvoices.length > 0)) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  {selectedPO.convertedFromRequests && selectedPO.convertedFromRequests.length > 0 && (
+                    <div className="p-3.5 rounded-2xl bg-blue-50/60 border border-blue-200 space-y-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-blue-800 block">
+                        Asal Pengajuan (PR)
+                      </span>
+                      {selectedPO.convertedFromRequests.map((pr) => (
+                        <div key={pr.id} className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-extrabold text-blue-950">{pr.prNumber}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDetailModalOpen(false);
+                              setMainTab('PR');
+                            }}
+                            className="text-[11px] font-bold text-blue-900 hover:underline cursor-pointer"
+                          >
+                            Buka PR →
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {selectedPO.supplierInvoices && selectedPO.supplierInvoices.length > 0 && (
+                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          Tagihan Supplier (AP)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDetailModalOpen(false);
+                            setMainTab('AP');
+                          }}
+                          className="text-[11px] font-bold text-blue-900 hover:underline cursor-pointer"
+                        >
+                          Buka AP →
+                        </button>
+                      </div>
+                      {selectedPO.supplierInvoices.map((inv) => (
+                        <div key={inv.id} className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-bold text-slate-900">{inv.invoiceNumber}</span>
+                          <span className="text-[11px] font-bold text-slate-600">
+                            {inv.status === 'PAID' ? 'Lunas' : inv.status === 'PARTIAL' ? 'Sebagian' : 'Belum Lunas'} ({formatRupiah(Number(inv.remainingAmount))})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Items List Table */}
               <div className="space-y-2">
                 <h4 className="font-extrabold text-slate-900 text-sm">Rincian Item Bahan Baku</h4>
@@ -1270,7 +1460,30 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
                 )}
               </div>
 
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-wrap justify-end">
+                <button
+                  type="button"
+                  onClick={() => downloadPurchaseOrderPdf(selectedPO)}
+                  className="w-full sm:w-auto h-10 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  title="Unduh Purchase Order format A4 PDF"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>Cetak PO (PDF)</span>
+                </button>
+
+                {selectedPO.supplier?.phone && buildPurchaseOrderWhatsAppUrl(selectedPO) && (
+                  <a
+                    href={buildPurchaseOrderWhatsAppUrl(selectedPO)!}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-full sm:w-auto h-10 px-3.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    title="Kirim ringkasan PO via WhatsApp ke supplier"
+                  >
+                    <MessageCircle className="w-4 h-4 shrink-0" />
+                    <span>Kirim WA</span>
+                  </a>
+                )}
+
                 {selectedPO.status === 'DRAFT' && (
                   <button
                     type="button"
@@ -1290,6 +1503,17 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
                   >
                     <Package className="w-4 h-4 shrink-0" />
                     <span>Terima Fisik Barang</span>
+                  </button>
+                )}
+
+                {(selectedPO.status === 'PARTIALLY_RECEIVED' || selectedPO.status === 'RECEIVED') && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCreateApFromPo(selectedPO)}
+                    className="w-full sm:w-auto h-10 px-4 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                  >
+                    <CreditCard className="w-4 h-4 shrink-0" />
+                    <span>Buat Tagihan (AP)</span>
                   </button>
                 )}
               </div>
@@ -1399,7 +1623,8 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
                               return next;
                             });
                           }}
-                          className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-bold text-slate-900 text-right"
+                          inputClassName="pl-12 pr-3 py-2 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-right focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                          prefixClassName="left-2 px-1.5 py-0.5 text-[10px]"
                         />
                       </div>
 
@@ -1487,6 +1712,120 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
         onConfirm={handleConfirmCancelPO}
         onClose={() => setCancelModalOpen(false)}
       />
+
+      {/* Modal 4: Buat Tagihan Supplier (AP) dari PO */}
+      {apModalOpen && apSourcePO && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-xs p-0 sm:p-4 animate-in fade-in">
+          <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh]">
+            <div className="p-4 sm:px-6 sm:py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="p-2.5 bg-blue-50 text-blue-900 rounded-2xl border border-blue-100 shrink-0">
+                  <CreditCard className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-extrabold text-blue-950 text-sm sm:text-base truncate">
+                    Buat Tagihan Supplier (AP)
+                  </h3>
+                  <p className="text-xs text-slate-500 font-medium truncate">
+                    Rujukan PO #{apSourcePO.poNumber} • {apSourcePO.supplier?.name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setApModalOpen(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitCreateApFromPo} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+              <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Nomor Faktur Asli dari Supplier (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={apSupplierRef}
+                    onChange={(e) => setApSupplierRef(e.target.value)}
+                    placeholder="Contoh: INV/SUP/2026/0891"
+                    className="w-full h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Total Nominal Tagihan (Rp) <span className="text-rose-500">*</span>
+                  </label>
+                  <CurrencyInput
+                    value={apTotalAmount}
+                    onChange={(val) => setApTotalAmount(val)}
+                    placeholder="0"
+                    inputClassName="h-10 py-2 bg-slate-50 border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:border-blue-900 focus:ring-2 focus:ring-blue-900/10"
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Otomatis terisi dari nilai PO ({formatRupiah(Number(apSourcePO.totalAmount || 0))}), sesuaikan bila ada selisih faktur.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Tanggal Jatuh Tempo
+                  </label>
+                  <input
+                    type="date"
+                    value={apDueDate}
+                    onChange={(e) => setApDueDate(e.target.value)}
+                    className="w-full h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Catatan Tagihan
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={apNotes}
+                    onChange={(e) => setApNotes(e.target.value)}
+                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900 resize-none"
+                  />
+                </div>
+              </div>
+
+              <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setApModalOpen(false)}
+                  disabled={submittingAP}
+                  className="h-10 px-4 rounded-xl border border-slate-200 bg-white text-slate-600 font-bold text-xs hover:bg-slate-50 transition-all cursor-pointer flex items-center justify-center whitespace-nowrap"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingAP || apTotalAmount <= 0}
+                  className="h-10 px-5 rounded-xl bg-blue-900 hover:bg-blue-800 disabled:opacity-50 text-white font-extrabold text-xs shadow-md transition-all cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                >
+                  {submittingAP ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+                      <span>Menyimpan...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CreditCard className="w-4 h-4 shrink-0" />
+                      <span>Terbitkan Tagihan AP</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
         </>
       )}
     </div>

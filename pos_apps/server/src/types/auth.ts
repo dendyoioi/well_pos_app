@@ -5,6 +5,7 @@ export interface AuthUserPayload {
   email: string | null;
   name: string;
   role: Role;
+  customRoleId?: string | null;
   outletId: string | null;
   tenantId?: string | null;
   userCode?: string | null;

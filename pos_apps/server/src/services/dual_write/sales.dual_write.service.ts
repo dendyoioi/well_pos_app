@@ -457,9 +457,9 @@ export class SalesDualWriteService extends BaseDualWriteService {
             tx,
             `INSERT INTO "inventory_items" (
               "id", "tenant_id", "item_code", "name", "description", "canonical_uom", "purchase_uom",
-              "reorder_point", "target_level", "average_cost", "allow_negative_stock", "is_batched", "is_active",
+              "reorder_point", "target_level", "average_cost", "allow_negative_stock", "is_batched", "is_active", "usage_type",
               "created_at", "updated_at"
-            ) VALUES ($1, $2, $3, $4, null, $5, null, 5, 0, $6, null, false, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            ) VALUES ($1, $2, $3, $4, null, $5, null, 5, 0, $6, null, false, true, 'FINISHED_GOOD', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
             ON CONFLICT ("id") DO NOTHING;`,
             inventoryItemId,
             tenantId,
