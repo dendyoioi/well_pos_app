@@ -72,7 +72,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     slug: string;
   } | null>(null);
   const [selectedOutletId, setSelectedOutletId] = useState('');
-  const [pendingLoginAuth, setPendingLoginAuth] = useState<{ token: string; user: AuthUser } | null>(null);
+  const [pendingLoginAuth, setPendingLoginAuth] = useState<{ token: string; user: AuthUser; pairingToken?: string } | null>(null);
 
   // Cashier PIN Numpad State
   const [pin, setPin] = useState('');
@@ -122,11 +122,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     const saved = pairedDeviceStorage.get();
     if (saved) {
       setPairedDevice(saved);
-      loadCashiers(saved.tenantId, saved.outletId);
+      if (authStorage.getToken() || saved.pairingToken) {
+        loadCashiers(saved.tenantId, saved.outletId);
+      }
     }
   }, []);
 
   const loadCashiers = async (tenantId: string, outletId: string) => {
+    if (!authStorage.getToken() && !pairedDeviceStorage.get()?.pairingToken) {
+      return;
+    }
     try {
       const res = await api.getPairedOutletCashiers(tenantId, outletId);
       if (res.status === 'success' && res.data) {
@@ -192,6 +197,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               outletId: chosenOutlet.id,
               outletName: chosenOutlet.name,
               pairedAt: new Date().toISOString(),
+              pairingToken: res.data.pairingToken,
             };
 
             if (rememberDevice) {
@@ -204,7 +210,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           }
 
           // Jika user multi-outlet tanpa outlet spesifik, simpan auth untuk setelah memilih outlet
-          setPendingLoginAuth({ token: res.data.token, user: res.data.user });
+          setPendingLoginAuth({ token: res.data.token, user: res.data.user, pairingToken: res.data.pairingToken });
         }
 
         // Jika hanya ada 1 outlet toko, langsung pairing otomatis
@@ -217,6 +223,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             outletId: singleOutlet.id,
             outletName: singleOutlet.name,
             pairedAt: new Date().toISOString(),
+            pairingToken: res.data.pairingToken,
           };
 
           if (rememberDevice) {
@@ -259,6 +266,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       outletId: chosenOutlet.id,
       outletName: chosenOutlet.name,
       pairedAt: new Date().toISOString(),
+      pairingToken: pendingLoginAuth?.pairingToken,
     };
 
     if (rememberDevice) {
@@ -300,10 +308,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     setLoading(true);
 
     try {
+      const normalizedCode = cashierStaffCode.trim();
+      const valid5DigitCode = /^\d{5}$/.test(normalizedCode) ? normalizedCode : undefined;
       const res = await api.loginWithPin(
         activePin,
-        cashierStaffCode && cashierStaffCode !== 'CHIP' ? cashierStaffCode.trim() : undefined,
-        selectedCashier?.email,                 // Fallback: email (cara lama)
+        valid5DigitCode,
+        selectedCashier?.email,                 // Fallback: email (termasuk akun lama berformat non-5-digit)
         pairedDevice?.outletId,
         pairedDevice?.tenantId
       );

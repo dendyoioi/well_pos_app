@@ -67,7 +67,7 @@ export const OutletServicePricingModal: React.FC<OutletServicePricingModalProps>
       }
     } catch (err) {
       console.error('Failed to load outlet services pricing:', err);
-      setFeedbackMsg({ type: 'error', text: 'Gagal memuat daftar harga khusus cabang' });
+      setFeedbackMsg({ type: 'error', text: 'Gagal memuat daftar harga khusus Toko / Outlet' });
     } finally {
       setLoading(false);
     }
@@ -121,7 +121,7 @@ export const OutletServicePricingModal: React.FC<OutletServicePricingModalProps>
       } else {
         setFeedbackMsg({
           type: 'error',
-          text: res.message || 'Gagal menyimpan tarif cabang',
+          text: res.message || 'Gagal menyimpan tarif Toko / Outlet',
         });
       }
     } catch (err: any) {
@@ -148,11 +148,11 @@ export const OutletServicePricingModal: React.FC<OutletServicePricingModalProps>
               </div>
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  Tarif Khusus Cabang (Outlet Pricing)
+                  Tarif Khusus Toko / Outlet (Outlet Pricing)
                 </h2>
                 <p className="text-xs text-slate-500 font-medium">
                   Atur harga layanan yang berbeda dari Master Pusat untuk{' '}
-                  <strong className="text-slate-700">{activeOutletName || 'Cabang Aktif'}</strong>
+                  <strong className="text-slate-700">{activeOutletName || 'Toko / Outlet Aktif'}</strong>
                 </p>
               </div>
             </div>
@@ -194,7 +194,7 @@ export const OutletServicePricingModal: React.FC<OutletServicePricingModalProps>
           <div className="p-3 px-6 bg-blue-50/70 border-b border-blue-100 flex items-center gap-2 text-xs text-blue-900 shrink-0">
             <HelpCircle className="w-4 h-4 text-blue-700 shrink-0" />
             <span>
-              Kosongkan kolom <strong>Tarif Khusus Cabang</strong> jika ingin layanan mengikuti{' '}
+              Kosongkan kolom <strong>Tarif Khusus Toko</strong> jika ingin layanan mengikuti{' '}
               <strong>Harga Master Pusat</strong> secara otomatis.
             </span>
           </div>
@@ -204,7 +204,7 @@ export const OutletServicePricingModal: React.FC<OutletServicePricingModalProps>
             {loading ? (
               <div className="flex flex-col items-center justify-center py-16 text-slate-400">
                 <Loader2 className="w-8 h-8 animate-spin mb-2" />
-                <span className="text-xs">Memuat katalog layanan & tarif cabang...</span>
+                <span className="text-xs">Memuat katalog layanan &amp; tarif Toko / Outlet...</span>
               </div>
             ) : services.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 text-slate-400 text-center">
@@ -264,12 +264,12 @@ export const OutletServicePricingModal: React.FC<OutletServicePricingModalProps>
                             {state.isAvailable ? (
                               <>
                                 <ToggleRight className="w-4 h-4 text-emerald-600" />
-                                <span>Tersedia di Cabang</span>
+                                <span>Tersedia di Toko</span>
                               </>
                             ) : (
                               <>
                                 <ToggleLeft className="w-4 h-4 text-rose-500" />
-                                <span>Nonaktif di Cabang</span>
+                                <span>Nonaktif di Toko</span>
                               </>
                             )}
                           </button>
@@ -306,7 +306,7 @@ export const OutletServicePricingModal: React.FC<OutletServicePricingModalProps>
                         {/* Custom Price Override Input */}
                         <div>
                           <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                            Tarif Khusus Cabang (Rp)
+                            Tarif Khusus Toko (Rp)
                           </label>
                           <div className="relative">
                             <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-400">

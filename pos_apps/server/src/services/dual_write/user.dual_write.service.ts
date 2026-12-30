@@ -1,6 +1,7 @@
 import * as crypto from 'crypto';
 import * as bcrypt from 'bcryptjs';
 import { BaseDualWriteService } from './base.dual_write.service';
+import { pickNextStaffCodeFromSet } from '../../utils/staffCode.util';
 import {
   CreateUserDTO,
   UpdateUserDTO,
@@ -25,31 +26,7 @@ export class UserDualWriteService extends BaseDualWriteService {
       tenantId
     );
     const existingSet = new Set(existingRows.map((r) => r.user_code));
-
-    // Format baru: 5-digit numerik sesuai spesifikasi auth.controller.ts
-    // OWNER/ADMIN: range 00001-09999
-    // CASHIER     : range 10001-49999
-    // Other roles : range 50001-99999
-    const roleUpper = role.toUpperCase();
-    let start: number;
-    let end: number;
-    if (roleUpper === 'OWNER' || roleUpper === 'ADMIN') {
-      start = 1; end = 9999;
-    } else if (roleUpper === 'CASHIER') {
-      start = 10001; end = 49999;
-    } else {
-      start = 50001; end = 99999;
-    }
-
-    for (let i = start; i <= end; i++) {
-      const candidate = String(i).padStart(5, '0');
-      if (!existingSet.has(candidate)) {
-        return candidate;
-      }
-    }
-
-    // Fallback deterministik jika range penuh (sangat tidak mungkin)
-    return String(Date.now()).slice(-5);
+    return pickNextStaffCodeFromSet(existingSet, role);
   }
 
 

@@ -112,7 +112,7 @@ const createLaundryOrderSchema = z.object({
     })
   ).min(1, 'Minimal sertakan 1 layanan cucian'),
   totalPieces: z.number().int().min(0).default(0),
-  perfumeVariant: z.string().optional().default('Lavender'),
+  perfumeVariant: z.string().optional(),
   estimatedReadyHours: z.number().int().default(48),
   depositAmount: z.number().min(0).default(0),
   discountAmount: z.number().min(0).default(0),
@@ -1513,7 +1513,14 @@ export const getLaundryOrders = async (req: Request, res: Response) => {
         where,
         include: {
           stageLogs: {
-            select: { stage: true },
+            orderBy: { createdAt: 'asc' },
+            select: {
+              stage: true,
+              startedAt: true,
+              completedAt: true,
+              operatorName: true,
+              machineName: true,
+            },
           },
           order: {
             include: {
@@ -1598,6 +1605,50 @@ export const getLaundryOrders = async (req: Request, res: Response) => {
         currentStage: detail.currentStage,
       });
       const resolvedStageKeys = resolvedStages.map((st) => normalizeLaundryStageKey(st.key));
+
+      // Evaluasi status selesai vs sedang berjalan tiap tahap untuk pewarnaan 4-state UI
+      const completedStageSet = new Set<string>(['DROP_OFF']);
+      let inProgressStageKey: string | null = null;
+      const latestByCanonStage = new Map<
+        string,
+        { stage: string; canonicalStage: string; startedAt: Date | null; completedAt: Date | null; operatorName: string | null; machineName: string | null }
+      >();
+      for (const lg of detail.stageLogs || []) {
+        const cKey = normalizeLaundryStageKey(lg.stage);
+        if (!cKey) continue;
+        latestByCanonStage.set(cKey, {
+          stage: lg.stage,
+          canonicalStage: cKey,
+          startedAt: lg.startedAt || null,
+          completedAt: lg.completedAt || null,
+          operatorName: lg.operatorName || null,
+          machineName: lg.machineName || null,
+        });
+        if (lg.completedAt) {
+          completedStageSet.add(cKey);
+        }
+      }
+      if (detail.isSorted) {
+        completedStageSet.add('SORTIR');
+      }
+      if (detail.status === 'READY_FOR_PICKUP' || detail.status === 'COMPLETED') {
+        completedStageSet.add('RACK_STORAGE');
+      }
+      if (detail.status === 'COMPLETED') {
+        completedStageSet.add('HANDOVER');
+      }
+      const currentCanon = normalizeLaundryStageKey(detail.currentStage);
+      const latestForCurrent = currentCanon ? latestByCanonStage.get(currentCanon) : undefined;
+      if (latestForCurrent && !latestForCurrent.completedAt && detail.status !== 'COMPLETED') {
+        inProgressStageKey = currentCanon;
+      } else {
+        for (const [, info] of latestByCanonStage.entries()) {
+          if (!info.completedAt) {
+            inProgressStageKey = info.canonicalStage;
+          }
+        }
+      }
+      const isLabelPrinted = completedStageSet.has('LABEL');
       const incidents = (detail.order as any).laundryIncidents || [];
       const incidentCount = incidents.length;
       const hasOpenIncident = incidents.some(
@@ -1631,6 +1682,7 @@ export const getLaundryOrders = async (req: Request, res: Response) => {
       return {
         id: detail.id,
         orderId: detail.orderId,
+        outletId: detail.outletId,
         invoiceNumber: detail.order.invoiceNumber,
         orderStatus: detail.order.orderStatus,
         status: (detail.order.orderStatus === OrderStatus.VOIDED || detail.order.orderStatus === OrderStatus.CANCELLED || detail.status === 'CANCELLED') ? 'CANCELLED' : detail.status,
@@ -1657,7 +1709,7 @@ export const getLaundryOrders = async (req: Request, res: Response) => {
           subtotal: Number(oi.subtotal),
           unit: oi.unit || 'KG',
           pricingBasis: oi.pricingBasis || 'KILOAN',
-          perfumeVariant: oi.perfumeVariant || detail.perfumeVariant || 'Standard',
+          perfumeVariant: oi.perfumeVariant || detail.perfumeVariant || 'Tanpa Parfum',
           notes: oi.notes || null,
         })),
         totalWeightKg: detail.totalWeightKg ? Number(detail.totalWeightKg) : null,
@@ -1668,7 +1720,7 @@ export const getLaundryOrders = async (req: Request, res: Response) => {
         paidAmount: Number(detail.order.paidAmount || 0),
         paymentStatus: detail.order.paymentStatus,
         rackCode: detail.rackCode || null,
-        perfumeVariant: detail.perfumeVariant || 'Standard',
+        perfumeVariant: detail.perfumeVariant || 'Tanpa Parfum',
         currentStage: detail.currentStage || 'DROP_OFF',
         transferStatus: detail.transferStatus || 'AT_OUTLET',
         workshopOutletId: detail.workshopOutletId || null,
@@ -1710,6 +1762,17 @@ export const getLaundryOrders = async (req: Request, res: Response) => {
         qcStatus: detail.qcStatus || null,
         qcChecklist: detail.qcChecklist || null,
         resolvedStageKeys,
+        completedStageKeys: Array.from(completedStageSet),
+        inProgressStageKey,
+        isLabelPrinted,
+        stageLogs: Array.from(latestByCanonStage.values()).map((lg) => ({
+          stage: lg.stage,
+          canonicalStage: lg.canonicalStage,
+          startedAt: lg.startedAt ? lg.startedAt.toISOString() : null,
+          completedAt: lg.completedAt ? lg.completedAt.toISOString() : null,
+          operatorName: lg.operatorName,
+          machineName: lg.machineName,
+        })),
         resolvedStages: resolvedStages.map((st) => ({
           key: normalizeLaundryStageKey(st.key),
           name: st.name,
@@ -1932,7 +1995,7 @@ export const createLaundryOrder = async (req: Request, res: Response) => {
       courierPhone,
       items,
       totalPieces,
-      perfumeVariant,
+      perfumeVariant: rawPerfumeVariant,
       estimatedReadyHours,
       depositAmount,
       discountAmount,
@@ -1947,6 +2010,21 @@ export const createLaundryOrder = async (req: Request, res: Response) => {
       bankAccountSnapshot,
       customerNotes,
     } = parseResult.data;
+
+    let resolvedPerfumeVariant = (rawPerfumeVariant || '').trim();
+    if (!resolvedPerfumeVariant) {
+      const defaultPerfume = await prisma.laundryPerfume.findFirst({
+        where: {
+          tenantId,
+          isActive: true,
+          OR: [{ outletId }, { outletId: null }],
+        },
+        orderBy: [{ isDefault: 'desc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
+        select: { name: true },
+      });
+      resolvedPerfumeVariant = defaultPerfume?.name || 'Tanpa Parfum';
+    }
+    const perfumeVariant = resolvedPerfumeVariant;
 
     let deliveryType = rawDeliveryType || 'NONE';
     if (deliveryType === 'SELF_PICKUP') deliveryType = 'NONE';
@@ -2036,7 +2114,7 @@ export const createLaundryOrder = async (req: Request, res: Response) => {
         notes: itemNotes || null,
         unit: normUnit,
         pricingBasis: isKiloan ? 'KILOAN' : 'SATUAN',
-        perfumeVariant: item.perfumeVariant || perfumeVariant || 'Standard',
+        perfumeVariant: item.perfumeVariant || perfumeVariant || 'Tanpa Parfum',
         laundryServiceId: item.laundryServiceId || item.serviceId || null,
         addonsSnapshot: item.addons && item.addons.length > 0 ? (item.addons as any) : undefined,
       };
@@ -2274,14 +2352,15 @@ export const createLaundryOrder = async (req: Request, res: Response) => {
         },
       });
 
-      // Buat detail khusus laundry (DROP_OFF timbang kasir langsung selesai, antrean masuk Sortir & QC)
+      // Buat detail khusus laundry:
+      // DROP_OFF (terima & timbang kasir) otomatis selesai, lalu wajib Cetak Label Keranjang (LABEL) saat Drop-off.
       const laundryDetail = await tx.laundryOrderDetail.create({
         data: {
           orderId: order.id,
           tenantId,
           outletId,
           status: 'RECEIVED',
-          currentStage: 'SORTING',
+          currentStage: 'LABEL',
           totalWeightKg: totalWeightKg > 0 ? totalWeightKg : null,
           initialWeightKg: totalWeightKg > 0 ? totalWeightKg : null,
           totalPieces,
@@ -3692,6 +3771,7 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
 
     const {
       nextStage,
+      action = 'COMPLETE',
       operatorId,
       operatorName,
       notes,
@@ -3706,6 +3786,8 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
       packageCount,
       packageNotes,
     } = req.body;
+    const stageAction: 'START' | 'COMPLETE' =
+      String(action || 'COMPLETE').toUpperCase() === 'START' ? 'START' : 'COMPLETE';
     if (!nextStage) {
       return res.status(400).json({ status: 'error', message: 'Tahapan produksi (nextStage) wajib dipilih' });
     }
@@ -3757,7 +3839,7 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
       include: {
         order: true,
         outlet: { select: { paymentConfig: true } },
-        stageLogs: { orderBy: { createdAt: 'desc' }, take: 1 },
+        stageLogs: { orderBy: { createdAt: 'desc' } },
       },
     });
 
@@ -3766,10 +3848,27 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
     }
 
     const now = new Date();
-    const lastLog = detail.stageLogs[0];
-    let durationMinutes = 0;
-    if (lastLog?.completedAt) {
-      durationMinutes = Math.max(1, Math.round((now.getTime() - new Date(lastLog.completedAt).getTime()) / 60000));
+    const canonNextStage = normalizeLaundryStageKey(nextStage);
+    const openLogForStage = (detail.stageLogs || []).find(
+      (l) => normalizeLaundryStageKey(l.stage) === canonNextStage && !l.completedAt
+    );
+    const lastCompletedLog = (detail.stageLogs || []).find((l) => Boolean(l.completedAt));
+
+    let durationMinutes: number | null = null;
+    if (stageAction === 'COMPLETE') {
+      if (openLogForStage?.startedAt) {
+        durationMinutes = Math.max(
+          1,
+          Math.round((now.getTime() - new Date(openLogForStage.startedAt).getTime()) / 60000)
+        );
+      } else if (lastCompletedLog?.completedAt) {
+        durationMinutes = Math.max(
+          1,
+          Math.round((now.getTime() - new Date(lastCompletedLog.completedAt).getTime()) / 60000)
+        );
+      } else {
+        durationMinutes = 0;
+      }
     }
 
     const effectiveOperatorId = operatorId || req.user?.id || null;
@@ -3783,16 +3882,19 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
       if (opUser) effectiveOperatorName = opUser.name;
     }
 
-    const canonNextStage = normalizeLaundryStageKey(nextStage);
     const isRackStorageTarget = canonNextStage === 'RACK_STORAGE';
     const isHandoverTarget = canonNextStage === 'HANDOVER';
     const resolvedMacroStatus =
       canonNextStage === 'PENGEMASAN'
         ? 'IRONING_PACKING'
         : isRackStorageTarget
-        ? 'READY_FOR_PICKUP'
+        ? stageAction === 'START'
+          ? 'IRONING_PACKING'
+          : 'READY_FOR_PICKUP'
         : isHandoverTarget
-        ? 'COMPLETED'
+        ? stageAction === 'START'
+          ? 'READY_FOR_PICKUP'
+          : 'COMPLETED'
         : stageConfig.macroStatus;
 
     const detailUpdate: any = {
@@ -3819,8 +3921,32 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
         : '';
     const finalLogNotes = [baseLogNotes, pkgSummaryNote].filter(Boolean).join(' ') || null;
 
-    if (isRackStorageTarget || resolvedMacroStatus === 'READY_FOR_PICKUP') {
-      detailUpdate.rackCode = rackCode ? rackCode.toUpperCase().trim() : detail.rackCode || 'RAK-A1';
+    if (stageAction === 'COMPLETE' && (isRackStorageTarget || resolvedMacroStatus === 'READY_FOR_PICKUP')) {
+      let resolvedRackCode = rackCode ? rackCode.toUpperCase().trim() : detail.rackCode || null;
+      if (!resolvedRackCode) {
+        const [activeRacks, rackUsage] = await Promise.all([
+          prisma.laundryRack.findMany({
+            where: { outletId: detail.outletId, isActive: true },
+            orderBy: { code: 'asc' },
+            select: { code: true, capacity: true },
+          }),
+          prisma.laundryOrderDetail.groupBy({
+            by: ['rackCode'],
+            where: {
+              outletId: detail.outletId,
+              status: 'READY_FOR_PICKUP',
+              rackCode: { not: null },
+            },
+            _count: { _all: true },
+          }),
+        ]);
+        const usageMap = new Map(rackUsage.map((u) => [u.rackCode, u._count._all]));
+        const availableRack = activeRacks.find(
+          (r) => (usageMap.get(r.code) || 0) < (r.capacity || 1)
+        );
+        resolvedRackCode = availableRack?.code || activeRacks[0]?.code || null;
+      }
+      detailUpdate.rackCode = resolvedRackCode;
       if (!detail.completedAt) detailUpdate.completedAt = now;
       if (['DELIVERY_ONLY', 'PICKUP_AND_DELIVERY', 'DELIVERY'].includes(detail.deliveryType)) {
         if (!['OUT_FOR_DELIVERY', 'DELIVERED'].includes(detail.deliveryStatus || '')) {
@@ -3829,7 +3955,7 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
       }
     }
 
-    if (nextStage === 'HANDOVER') {
+    if (stageAction === 'COMPLETE' && nextStage === 'HANDOVER') {
       const currentPaid = Number(detail.order.paidAmount || 0);
       const total = Number(detail.order.totalAmount);
       const remaining = Math.max(0, total - currentPaid);
@@ -3855,26 +3981,47 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
         data: detailUpdate,
       });
 
-      // 2. Buat record audit log pengerjaan tahapan
-      const stageLog = await tx.laundryStageLog.create({
-        data: {
-          tenantId,
-          orderId: detail.orderId,
-          laundryDetailId: detail.id,
-          stage: nextStage,
-          operatorId: effectiveOperatorId,
-          operatorName: effectiveOperatorName,
-          weightKg: detail.totalWeightKg,
-          piecesCount: detail.totalPieces,
-          machineName: machineName?.trim() || null,
-          completedAt: now,
-          durationMinutes,
-          notes: finalLogNotes,
-        },
-      });
+      // 2. Buat atau perbarui record audit log pengerjaan tahapan (START -> IN_PROGRESS, COMPLETE -> DONE)
+      const stageLog = openLogForStage
+        ? await tx.laundryStageLog.update({
+            where: { id: openLogForStage.id },
+            data: {
+              operatorId: effectiveOperatorId ?? openLogForStage.operatorId,
+              operatorName: effectiveOperatorName || openLogForStage.operatorName,
+              machineName: machineName?.trim() || openLogForStage.machineName,
+              ...(stageAction === 'COMPLETE'
+                ? {
+                    completedAt: now,
+                    durationMinutes: durationMinutes ?? 1,
+                  }
+                : {}),
+              notes: finalLogNotes || openLogForStage.notes,
+            },
+          })
+        : await tx.laundryStageLog.create({
+            data: {
+              tenantId,
+              orderId: detail.orderId,
+              laundryDetailId: detail.id,
+              stage: nextStage,
+              operatorId: effectiveOperatorId,
+              operatorName: effectiveOperatorName,
+              weightKg: detail.totalWeightKg,
+              piecesCount: detail.totalPieces,
+              machineName: machineName?.trim() || null,
+              startedAt: stageAction === 'START' ? now : lastCompletedLog?.completedAt || now,
+              completedAt: stageAction === 'START' ? null : now,
+              durationMinutes: stageAction === 'START' ? null : durationMinutes ?? 0,
+              notes:
+                finalLogNotes ||
+                (stageAction === 'START'
+                  ? `Mulai mengerjakan ${stageConfig.label || stageConfig.name || nextStage}`
+                  : null),
+            },
+          });
 
-      // 3. Jika Handover: Lunasi sisa tagihan jika ada, kosongkan rak
-      if (nextStage === 'HANDOVER') {
+      // 3. Jika Handover (COMPLETE): Lunasi sisa tagihan jika ada, kosongkan rak
+      if (stageAction === 'COMPLETE' && nextStage === 'HANDOVER') {
         const orderDataToUpdate: any = { orderStatus: OrderStatus.COMPLETED };
         const currentPaid = Number(detail.order.paidAmount || 0);
         const total = Number(detail.order.totalAmount);
@@ -4010,12 +4157,12 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
       return { updatedDetail, stageLog };
     });
 
-    // Background WhatsApp auto-notification
-    if (nextStage === 'RACK_STORAGE') {
+    // Background WhatsApp auto-notification (hanya saat COMPLETE)
+    if (stageAction === 'COMPLETE' && nextStage === 'RACK_STORAGE') {
       triggerLaundryNotification(detail.orderId, 'READY', tenantId).catch((e) =>
         console.error('[AUTO WA READY TRIGGER FAILED]', e)
       );
-    } else if (nextStage === 'HANDOVER') {
+    } else if (stageAction === 'COMPLETE' && nextStage === 'HANDOVER') {
       triggerLaundryNotification(detail.orderId, 'COMPLETED', tenantId).catch((e) =>
         console.error('[AUTO WA COMPLETED TRIGGER FAILED]', e)
       );
@@ -4024,7 +4171,10 @@ export const advanceLaundryStage = async (req: Request, res: Response) => {
     const stageDisplayName = stageConfig.label || stageConfig.name || nextStage;
     return res.status(200).json({
       status: 'success',
-      message: `Pengerjaan cucian berhasil dialihkan ke tahap ${stageDisplayName}`,
+      message:
+        stageAction === 'START'
+          ? `Tahap ${stageDisplayName} mulai diproses`
+          : `Tahap ${stageDisplayName} selesai dikerjakan`,
       data: result,
     });
   } catch (error: any) {
@@ -10884,7 +11034,7 @@ export const voidLaundryOrder = async (req: Request, res: Response) => {
       const detail = order.laundryDetail;
       const isPreProduction =
         detail.status === 'RECEIVED' &&
-        ['DROP_OFF', 'SORTING', 'SORTIR'].includes(String(detail.currentStage || '').toUpperCase()) &&
+        ['DROP_OFF', 'LABEL', 'TAGGING', 'SORTING', 'SORTIR'].includes(String(detail.currentStage || '').toUpperCase()) &&
         detail.isSorted === false &&
         detail.isBomDeducted === false &&
         (!detail.transferStatus || detail.transferStatus === 'AT_OUTLET') &&

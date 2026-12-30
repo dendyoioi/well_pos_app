@@ -29,12 +29,20 @@ import {
   MoreHorizontal,
   Eye,
   Sparkles,
+  LayoutGrid,
+  Columns3,
 } from 'lucide-react';
 import type { Outlet } from '../types/outlet';
-import { api, authStorage } from '../services/api';
+import { api, authStorage, laundryCore3Api } from '../services/api';
 import { useDialog } from '../context/DialogContext';
-import type { LaundryQueueOrder } from '../types/laundry';
-import { LAUNDRY_11_STAGES } from '../types/laundry';
+import type { LaundryQueueOrder, ProductionStageDefinition } from '../types/laundry';
+import { DEFAULT_PRODUCTION_STAGES } from '../types/laundry';
+import {
+  normalizeLaundryStageKey,
+  resolveOrderOperationalContext,
+  evaluateLaundrySlaStatus,
+  compareOrdersBySlaPriority,
+} from '../utils/laundryStageHelper';
 import { summarizeGarmentUnits } from '../utils/laundrySorting';
 import { LaundryReceiptModal } from '../components/laundry/LaundryReceiptModal';
 import { LaundryStageTrackerModal } from '../components/laundry/LaundryStageTrackerModal';
@@ -71,13 +79,18 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
   const [automationModalOpen, setAutomationModalOpen] = useState(false);
 
   const [orders, setOrders] = useState<LaundryQueueOrder[]>([]);
+  const [stages, setStages] = useState<ProductionStageDefinition[]>(DEFAULT_PRODUCTION_STAGES);
+  const [readyWaTemplate, setReadyWaTemplate] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [actionMenuOrder, setActionMenuOrder] = useState<LaundryQueueOrder | null>(null);
   const [slaFilter, setSlaFilter] = useState<'ALL' | 'DUE_TODAY' | 'OVERDUE'>('ALL');
+  const [sortBy, setSortBy] = useState<'SLA_PRIORITY' | 'NEWEST'>('SLA_PRIORITY');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [mobileActiveStage, setMobileActiveStage] = useState<string>('RECEIVED');
+  const [desktopViewMode, setDesktopViewMode] = useState<'BOARD' | 'GRID'>('BOARD');
+  const [gridStageFilter, setGridStageFilter] = useState<string>('ALL');
 
   // State Modal Struk Thermal
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
@@ -138,11 +151,12 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
   const [voidError, setVoidError] = useState<string | null>(null);
 
   const canVoidOrder = (item: LaundryQueueOrder): boolean => {
-    const stageKey = String(item.currentStage || '').toUpperCase();
+    const canonStage = normalizeLaundryStageKey(item.currentStage || 'DROP_OFF');
     return (
       item.status === 'RECEIVED' &&
-      (!stageKey || stageKey === 'DROP_OFF' || stageKey === 'SORTING' || stageKey === 'SORTIR') &&
+      (!canonStage || ['DROP_OFF', 'LABEL', 'SORTIR'].includes(canonStage)) &&
       !item.isSorted &&
+      !item.inProgressStageKey &&
       (!item.transferStatus || item.transferStatus === 'AT_OUTLET')
     );
   };
@@ -205,29 +219,55 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
     customerName?: string;
   } | null>(null);
 
-  const fetchOrders = async () => {
+  const fetchOrders = async (silent = false) => {
     try {
-      setLoading(true);
-      const res = await api.getLaundryOrders(activeOutlet?.id);
+      if (!silent) setLoading(true);
+      const [res, stagesRes, rulesRes] = await Promise.all([
+        api.getLaundryOrders(activeOutlet?.id),
+        api.getLaundryStageSettings ? api.getLaundryStageSettings().catch(() => null) : Promise.resolve(null),
+        laundryCore3Api.getAutomationRules(activeOutlet?.id).catch(() => null),
+      ]);
       if (res.status === 'success' && Array.isArray(res.data)) {
         setOrders(res.data);
+      }
+      if (stagesRes && stagesRes.status === 'success' && Array.isArray(stagesRes.data) && stagesRes.data.length > 0) {
+        setStages(stagesRes.data);
+      }
+      if (rulesRes && rulesRes.status === 'success' && Array.isArray(rulesRes.data)) {
+        const readyRule = rulesRes.data.find((r) => r.eventKey === 'ORDER_READY');
+        setReadyWaTemplate(readyRule?.messageTemplate?.trim() || null);
       }
     } catch {
       // Abaikan jika offline
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchOrders();
+    fetchOrders(false);
 
-    const handleOrderCreated = () => {
-      fetchOrders();
+    const handleSyncEvent = () => {
+      fetchOrders(true);
     };
-    window.addEventListener('wellpos:laundry_order_created', handleOrderCreated);
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        fetchOrders(true);
+      }
+    };
+    const pollInterval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchOrders(true);
+    }, 25000);
+
+    window.addEventListener('wellpos:laundry_order_created', handleSyncEvent);
+    window.addEventListener('wellpos:laundry_stage_updated', handleSyncEvent);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
-      window.removeEventListener('wellpos:laundry_order_created', handleOrderCreated);
+      window.clearInterval(pollInterval);
+      window.removeEventListener('wellpos:laundry_order_created', handleSyncEvent);
+      window.removeEventListener('wellpos:laundry_stage_updated', handleSyncEvent);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [activeOutlet?.id]);
 
@@ -292,20 +332,50 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
         ? `${window.location.origin}/track/${encodeURIComponent(order.invoiceNumber)}`
         : `https://wellpos.id/track/${encodeURIComponent(order.invoiceNumber)}`;
 
-    const message = [
-      `Halo Kak *${order.customerName || 'Pelanggan'}*,`,
-      `Cucian Anda di *${outletName}* sudah selesai dan *SIAP DIAMBIL* ✨`,
-      ``,
-      `• No. Nota: *${order.invoiceNumber}*`,
-      ...(order.rackCode ? [`• Lokasi Rak: *${order.rackCode}*`] : []),
-      ...((order.packageCount || 1) > 1 ? [`• Jumlah Kemasan: *${order.packageCount} Bungkusan*`] : []),
-      `• Status Pembayaran: *${isPaid ? 'LUNAS' : `BELUM LUNAS (Sisa: Rp ${remaining.toLocaleString('id-ID')})`}*`,
-      ``,
-      `🔍 Pantau detail nota di:`,
-      trackingUrl,
-      ``,
-      `Terima kasih telah menggunakan layanan *${outletName}*!`,
-    ].join('\n');
+    const paymentSummary = isPaid
+      ? 'LUNAS'
+      : `BELUM LUNAS (Sisa: Rp ${remaining.toLocaleString('id-ID')})`;
+
+    let message = '';
+    if (readyWaTemplate) {
+      const vars: Record<string, string> = {
+        customerName: order.customerName || 'Pelanggan',
+        outletName,
+        invoiceNumber: order.invoiceNumber,
+        rackCode: order.rackCode || 'Area Pengambilan',
+        estimatedReadyAt: order.estimatedReadyAt
+          ? new Date(order.estimatedReadyAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })
+          : '-',
+        packageCount: String(order.packageCount || 1),
+        paymentStatus: paymentSummary,
+        trackingUrl,
+      };
+      message = readyWaTemplate.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key) => vars[key] ?? '');
+      if ((order.packageCount || 1) > 1 && !readyWaTemplate.includes('packageCount')) {
+        message += `\n• Jumlah Kemasan: *${order.packageCount} Bungkusan*`;
+      }
+      if (!readyWaTemplate.includes('paymentStatus')) {
+        message += `\n• Status Pembayaran: *${paymentSummary}*`;
+      }
+      if (!readyWaTemplate.includes('trackingUrl') && !message.includes('/track/')) {
+        message += `\n\n🔍 Pantau detail nota di:\n${trackingUrl}`;
+      }
+    } else {
+      message = [
+        `Halo Kak *${order.customerName || 'Pelanggan'}*,`,
+        `Cucian Anda di *${outletName}* sudah selesai dan *SIAP DIAMBIL* ✨`,
+        ``,
+        `• No. Nota: *${order.invoiceNumber}*`,
+        ...(order.rackCode ? [`• Lokasi Rak: *${order.rackCode}*`] : []),
+        ...((order.packageCount || 1) > 1 ? [`• Jumlah Kemasan: *${order.packageCount} Bungkusan*`] : []),
+        `• Status Pembayaran: *${paymentSummary}*`,
+        ``,
+        `🔍 Pantau detail nota di:`,
+        trackingUrl,
+        ``,
+        `Terima kasih telah menggunakan layanan *${outletName}*!`,
+      ].join('\n');
+    }
 
     setWaPreviewData({
       senderName: outletName,
@@ -316,21 +386,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
     });
   };
 
-  // Evaluasi Status SLA Pesanan
-  const getSlaStatus = (order: LaundryQueueOrder): 'OVERDUE' | 'DUE_TODAY' | 'NORMAL' => {
-    if (!order.estimatedReadyAt || order.status === 'COMPLETED') return 'NORMAL';
-    const now = new Date();
-    const est = new Date(order.estimatedReadyAt);
-    if (est.getTime() < now.getTime()) return 'OVERDUE';
-    if (
-      est.getDate() === now.getDate() &&
-      est.getMonth() === now.getMonth() &&
-      est.getFullYear() === now.getFullYear()
-    ) {
-      return 'DUE_TODAY';
-    }
-    return 'NORMAL';
-  };
+  const getSlaStatus = (order: LaundryQueueOrder) => evaluateLaundrySlaStatus(order);
 
   const slaStats = useMemo(() => {
     let dueTodayCount = 0;
@@ -345,7 +401,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
   }, [orders]);
 
   const filteredOrders = useMemo(() => {
-    return orders.filter((item) => {
+    const matched = orders.filter((item) => {
       if (slaFilter !== 'ALL') {
         const sla = getSlaStatus(item);
         if (slaFilter === 'OVERDUE' && sla !== 'OVERDUE') return false;
@@ -357,50 +413,374 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
       return (
         item.invoiceNumber.toLowerCase().includes(q) ||
         item.customerName.toLowerCase().includes(q) ||
-        (item.customerPhone && item.customerPhone.includes(q)) ||
-        (item.rackCode && item.rackCode.toLowerCase().includes(q))
+        (item.customerPhone && item.customerPhone.toLowerCase().includes(q)) ||
+        (item.rackCode && item.rackCode.toLowerCase().includes(q)) ||
+        item.serviceName.toLowerCase().includes(q) ||
+        (item.serviceSummary && item.serviceSummary.toLowerCase().includes(q))
       );
     });
-  }, [orders, slaFilter, searchQuery]);
 
-  return (
-    <div className="space-y-5 pb-28 sm:pb-16 font-sans animate-fadeIn">
-      {/* Header Banner */}
-      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-xs">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 mb-1 min-w-0 flex-wrap">
-            <div className="w-8 h-8 rounded-xl bg-blue-900 text-white flex items-center justify-center font-bold shrink-0 shadow-sm">
-              <Layers className="w-4 h-4 shrink-0" />
+    if (sortBy === 'SLA_PRIORITY') {
+      return [...matched].sort(compareOrdersBySlaPriority);
+    }
+    return matched;
+  }, [orders, slaFilter, searchQuery, sortBy]);
+
+  const renderQueueCard = (item: LaundryQueueOrder, showStageLabelBadge = false) => {
+    const isPaid = item.paymentStatus === 'PAID';
+    const isPartial = item.paymentStatus === 'PARTIALLY_PAID';
+    const slaStatus = getSlaStatus(item);
+    const colMeta = PIPELINE_COLUMNS.find((c) => c.key === item.status);
+
+    const opCtx = resolveOrderOperationalContext(item, stages);
+    const {
+      isInProgress,
+      isReadyRack,
+      isDone,
+      queueBadgeLabel: displayLabel,
+    } = opCtx;
+
+    const pillTone = isInProgress
+      ? 'bg-blue-900 hover:bg-blue-800 border-blue-900 text-white shadow-2xs'
+      : isReadyRack || isDone
+      ? 'bg-emerald-50/90 hover:bg-emerald-100/80 border-emerald-200/90 text-emerald-950'
+      : 'bg-amber-50/90 hover:bg-amber-100/80 border-amber-200/90 text-amber-950';
+
+    return (
+      <div
+        key={item.id}
+        className={`bg-white rounded-2xl border p-3.5 shadow-2xs hover:shadow-md hover:border-blue-300 transition-all flex flex-col justify-between gap-2.5 text-xs ${
+          slaStatus === 'OVERDUE'
+            ? 'border-rose-300 ring-1 ring-rose-100'
+            : slaStatus === 'DUE_TODAY'
+              ? 'border-amber-300'
+              : 'border-slate-200/90'
+        }`}
+      >
+        <div className="space-y-2.5">
+          {/* Baris 1: No Nota Utuh + Tipe Customer + Cetak Struk */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+              <span className="font-mono font-black text-blue-950 text-[12px] tracking-tight whitespace-nowrap">
+                {item.invoiceNumber}
+              </span>
+              {item.isDepositCustomer ? (
+                <span
+                  className="inline-flex items-center gap-1 text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 shrink-0"
+                  title="Pelanggan memiliki / membayar dengan Saldo Deposit atau Kuota Kiloan"
+                >
+                  <Wallet className="w-2.5 h-2.5 shrink-0" />
+                  <span>{item.depositLabel || 'DEPOSIT'}</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 shrink-0">
+                  REGULER
+                </span>
+              )}
+              {showStageLabelBadge && colMeta && (
+                <span className={`inline-flex items-center text-[9px] font-extrabold px-2 py-0.5 rounded-full border shrink-0 ${colMeta.color}`}>
+                  {colMeta.label}
+                </span>
+              )}
             </div>
-            <h2 className="text-lg sm:text-xl font-extrabold text-blue-950 tracking-tight">
-              Antrian &amp; Status Pengerjaan Cucian
-            </h2>
-            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-blue-50 text-blue-900 border border-blue-200 shrink-0">
-              {activeOutlet?.name || 'Toko Aktif'}
-            </span>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedOrderForReceipt(item);
+                setReceiptInitialTab('RECEIPT');
+                setReceiptModalOpen(true);
+              }}
+              className="w-7 h-7 rounded-lg text-slate-400 hover:text-blue-900 hover:bg-blue-50 transition-colors flex items-center justify-center cursor-pointer shrink-0"
+              title="Cetak Struk Thermal"
+            >
+              <Printer className="w-3.5 h-3.5" />
+            </button>
           </div>
-          <p className="text-xs text-slate-500 max-w-2xl leading-relaxed">
-            Papan pantau front-desk &amp; kasir: pantau progres pengerjaan workshop secara real-time (read-only), cetak struk/tag, hubungi pelanggan, serta selesaikan serah terima &amp; pelunasan saat siap ambil.
-          </p>
+
+          {/* Baris 2: Badge Pembayaran, SLA, Rewash & Insiden (Rapih & Anti-Pecah) */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span
+              className={`text-[9.5px] font-extrabold px-2 py-0.5 rounded-md border whitespace-nowrap ${
+                isPaid
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : isPartial
+                    ? 'bg-amber-50 text-amber-900 border-amber-200'
+                    : 'bg-rose-50 text-rose-800 border-rose-200'
+              }`}
+            >
+              {isPaid
+                ? `LUNAS${item.paymentMethod && item.paymentMethod !== 'UNPAID' ? ` • ${formatPaymentMethodLabel(item.paymentMethod, item.paymentStatus)}` : ''}`
+                : isPartial
+                  ? `DP${item.paymentMethod && item.paymentMethod !== 'UNPAID' ? ` • ${formatPaymentMethodLabel(item.paymentMethod, item.paymentStatus)}` : ''}`
+                  : 'BELUM BAYAR'}
+            </span>
+
+            {slaStatus === 'OVERDUE' ? (
+              <span className="text-[9.5px] font-black uppercase px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300 inline-flex items-center gap-1 whitespace-nowrap">
+                <AlertOctagon className="w-2.5 h-2.5 text-rose-600 shrink-0" />
+                <span>Terlambat</span>
+              </span>
+            ) : slaStatus === 'DUE_TODAY' ? (
+              <span className="text-[9.5px] font-black uppercase px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300 inline-flex items-center gap-1 whitespace-nowrap">
+                <Clock className="w-2.5 h-2.5 text-amber-600 shrink-0" />
+                <span>Hari Ini</span>
+              </span>
+            ) : null}
+
+            {Boolean(item.defectNotes && item.defectNotes.includes('[REWASH/GARANSI:')) && (
+              <span className="text-[9.5px] font-black uppercase px-2 py-0.5 rounded-md bg-rose-600 text-white border border-rose-700 inline-flex items-center gap-1 whitespace-nowrap">
+                <RotateCcw className="w-2.5 h-2.5 shrink-0" />
+                <span>GARANSI / REWASH</span>
+              </span>
+            )}
+
+            {Boolean(item.hasOpenIncident || (item.incidentCount && item.incidentCount > 0)) && (
+              <span className="text-[9.5px] font-black uppercase px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300 inline-flex items-center gap-1 whitespace-nowrap">
+                <ShieldAlert className="w-2.5 h-2.5 text-rose-600 shrink-0" />
+                <span>Insiden ({item.incidentCount || 1})</span>
+              </span>
+            )}
+          </div>
+
+          {/* Baris 3: Identitas Pelanggan */}
+          <div>
+            <p className="font-extrabold text-[13.5px] text-slate-900 leading-snug break-words">
+              {item.customerName}
+            </p>
+            {item.customerPhone && (
+              <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                <Phone className="w-3 h-3 text-slate-400 shrink-0" />
+                <span>{item.customerPhone}</span>
+              </p>
+            )}
+          </div>
+
+          {/* Baris 4: Ringkasan Layanan, Berat, Parfum & Harga */}
+          <div className="rounded-xl bg-slate-50/90 border border-slate-100 px-2.5 py-2 space-y-1">
+            <div className="flex items-start justify-between gap-2 text-[11.5px]">
+              <span
+                className="font-semibold text-slate-700 leading-snug break-words min-w-0 flex-1"
+                title={item.serviceSummary || item.serviceName}
+              >
+                {item.serviceSummary || item.serviceName}
+              </span>
+              <span className="font-mono font-extrabold text-blue-950 shrink-0 whitespace-nowrap">
+                {item.totalWeightKg ? `${item.totalWeightKg} Kg` : `${item.totalPieces} Pcs`}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[10.5px] text-slate-500 pt-0.5 border-t border-slate-200/60">
+              <span className="truncate">Aroma: {item.perfumeVariant || 'Tanpa Parfum'}</span>
+              <span className="font-mono font-extrabold text-slate-800 shrink-0">
+                Rp {item.grandTotal.toLocaleString('id-ID')}
+              </span>
+            </div>
+          </div>
+
+          {/* Baris 5: Indikator Status 4-Warna (Read-Only -> Buka Detail SOP) */}
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedOrderForTracker(item);
+              setStageTrackerModalOpen(true);
+            }}
+            className={`w-full text-left px-2.5 py-2 rounded-xl border text-[11px] font-bold flex items-start justify-between gap-2 transition-colors cursor-pointer ${pillTone}`}
+            title="Klik untuk melihat progres tahapan & audit trail (Read-Only)"
+          >
+            <div className="flex items-start gap-1.5 min-w-0 flex-1">
+              {isInProgress ? (
+                <Clock className="w-3.5 h-3.5 text-sky-300 animate-spin shrink-0 mt-0.5" />
+              ) : isReadyRack || isDone ? (
+                <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0 mt-1" />
+              ) : (
+                <Clock className="w-3.5 h-3.5 text-amber-600 animate-spin shrink-0 mt-0.5" />
+              )}
+              <span className="leading-snug break-words">{displayLabel}</span>
+            </div>
+            <span
+              className={`text-[9px] font-extrabold uppercase shrink-0 mt-0.5 ${
+                isInProgress ? 'text-sky-200' : 'text-blue-800'
+              }`}
+            >
+              Detail
+            </span>
+          </button>
+
+          {/* Baris 6: Chip Sortir, Rak, Koli, QC, Berat Akhir, Transfer Workshop */}
+          {(item.isSorted ||
+            item.rackCode ||
+            (item.packageCount || 1) > 1 ||
+            (item as any).qcStatus === 'PASSED' ||
+            (item as any).qcStatus === 'REWASH_REQUIRED' ||
+            (item as any).finalWeightKg != null ||
+            (item.transferStatus && item.transferStatus !== 'AT_OUTLET')) && (
+            <div className="flex items-center gap-1 flex-wrap">
+              {item.isSorted && (
+                <span className="px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  ✓ Sortir ({summarizeGarmentUnits(item.garmentCounts, item.totalPieces).formatted})
+                </span>
+              )}
+              {item.rackCode && (
+                <span className="px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200 inline-flex items-center gap-1">
+                  <Archive className="w-2.5 h-2.5 text-emerald-700" />
+                  <span>Rak {item.rackCode}</span>
+                </span>
+              )}
+              {(item.packageCount || 1) > 1 && (
+                <span
+                  title={item.packageNotes || ''}
+                  className="px-2 py-0.5 rounded-md text-[9.5px] font-black bg-amber-100 text-amber-900 border border-amber-300 inline-flex items-center gap-1"
+                >
+                  <span>📦 {item.packageCount} Bungkusan</span>
+                </span>
+              )}
+              {(item as any).qcStatus === 'PASSED' && (
+                <span className="px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  ✓ QC Lolos
+                </span>
+              )}
+              {(item as any).qcStatus === 'REWASH_REQUIRED' && (
+                <span className="px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                  Perlu Rewash
+                </span>
+              )}
+              {(item as any).finalWeightKg != null && (
+                <span className="px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                  Akhir: {(item as any).finalWeightKg} kg
+                </span>
+              )}
+              {item.transferStatus && item.transferStatus !== 'AT_OUTLET' && (
+                <span className="px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-purple-50 text-purple-900 border border-purple-200 inline-flex items-center gap-1">
+                  <Truck className="w-2.5 h-2.5 text-purple-700" />
+                  <span>
+                    {item.transferStatus === 'IN_TRANSIT_TO_WORKSHOP'
+                      ? 'OTW Workshop'
+                      : item.transferStatus === 'AT_WORKSHOP'
+                        ? 'Di Workshop'
+                        : item.transferStatus === 'IN_TRANSIT_TO_OUTLET'
+                          ? 'OTW Balik'
+                          : item.transferStatus}
+                  </span>
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap w-full xl:w-auto shrink-0">
+        {/* Footer Aksi Kartu */}
+        <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+          {item.status === 'READY_FOR_PICKUP' ? (
+            <button
+              type="button"
+              onClick={() => handleOpenHandover(item)}
+              className="flex-1 min-h-[40px] sm:min-h-[36px] py-1.5 px-3 bg-blue-900 hover:bg-blue-800 text-white font-extrabold rounded-xl text-xs flex items-center justify-center gap-1 transition-all cursor-pointer active:scale-95 shadow-2xs"
+            >
+              <span>Serahkan</span>
+              <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          ) : item.status !== 'COMPLETED' ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedOrderForTracker(item);
+                setStageTrackerModalOpen(true);
+              }}
+              className="flex-1 min-h-[40px] sm:min-h-[36px] py-1.5 px-3 bg-blue-50 hover:bg-blue-100 text-blue-950 border border-blue-200 font-extrabold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-95"
+              title="Lihat progres tahapan produksi & audit trail (Read-Only)"
+            >
+              <Eye className="w-3.5 h-3.5 text-blue-800 shrink-0" />
+              <span>Lihat Progres</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setActionMenuOrder(item)}
+            className={`${
+              item.status === 'COMPLETED' ? 'w-full' : 'shrink-0'
+            } min-h-[40px] sm:min-h-[36px] px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-95`}
+            title="Buka menu aksi lanjutan untuk nota ini"
+          >
+            <MoreHorizontal className="w-4 h-4 text-slate-600 shrink-0" />
+            <span>Aksi</span>
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-4 pb-28 sm:pb-16 font-sans animate-fadeIn">
+      {/* Header Command Card Proporsional */}
+      <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200 shadow-2xs space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            <div className="w-10 h-10 rounded-2xl bg-blue-900 text-white flex items-center justify-center font-bold shrink-0 shadow-sm">
+              <Layers className="w-5 h-5 shrink-0" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base sm:text-xl font-black text-blue-950 tracking-tight">
+                  Antrian &amp; Status Pengerjaan Cucian
+                </h2>
+                <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-900 border border-blue-200 shrink-0">
+                  {activeOutlet?.name || 'Toko Aktif'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                Papan pantau front-desk &amp; kasir (read-only): pantau progres workshop, cetak struk/tag, hubungi pelanggan, dan selesaikan serah terima.
+              </p>
+            </div>
+          </div>
+
+          {/* View Switcher Desktop/Tablet: Board Kanban vs Grid Kartu */}
+          <div className="hidden md:inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 shrink-0 self-start sm:self-center">
+            <button
+              type="button"
+              onClick={() => setDesktopViewMode('BOARD')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                desktopViewMode === 'BOARD'
+                  ? 'bg-white text-blue-950 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+              title="Tampilan Papan Kanban 5 Kolom"
+            >
+              <Columns3 className="w-3.5 h-3.5" />
+              <span>Kanban</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDesktopViewMode('GRID')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                desktopViewMode === 'GRID'
+                  ? 'bg-white text-blue-950 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+              title="Tampilan Grid Kartu Rapi"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>Grid</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Toolbar Pencarian & Aksi */}
+        <div className="pt-3 border-t border-slate-100 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
           <form
             onSubmit={(e) => {
               e.preventDefault();
               searchInputRef.current?.focus();
             }}
-            className="flex items-center gap-1.5 w-full sm:w-auto"
+            className="flex items-center gap-2 w-full lg:max-w-md"
           >
-            <div className="relative flex-1 sm:w-64">
+            <div className="relative flex-1 min-w-0">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 ref={searchInputRef}
                 type="text"
-                placeholder="Masukkan No. Nota / Order ID, nama, HP, atau rak..."
+                placeholder="Cari No. Nota, pelanggan, HP, atau rak..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-900 focus:ring-2 focus:ring-blue-900/10 rounded-xl text-[13px] sm:text-sm font-medium outline-none transition-all"
+                className="w-full h-10 pl-9 pr-8 bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-900 focus:ring-2 focus:ring-blue-900/10 rounded-xl text-[13px] font-medium outline-none transition-all"
               />
               {searchQuery.length > 0 && (
                 <button
@@ -418,7 +798,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
             </div>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-900 hover:bg-blue-800 text-white font-bold text-xs rounded-xl shadow-xs transition-colors shrink-0 cursor-pointer active:scale-95 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 h-10 px-4 bg-blue-900 hover:bg-blue-800 text-white font-bold text-xs rounded-xl shadow-xs transition-colors shrink-0 cursor-pointer active:scale-95 whitespace-nowrap"
               title="Cari Order ID / Pelanggan Lintas Tahap"
             >
               <Search className="w-3.5 h-3.5" />
@@ -426,101 +806,194 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
             </button>
           </form>
 
-          <button
-            type="button"
-            onClick={() => setScannerOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-900 hover:bg-blue-800 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors shrink-0 cursor-pointer active:scale-95 whitespace-nowrap"
-            title="Pindai QR/Barcode Struk Nota Induk"
-          >
-            <QrCode className="w-4 h-4 text-blue-200" />
-            <span>Scan Nota</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setLostAndFoundOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200 font-bold text-xs rounded-xl shadow-xs transition-colors shrink-0 cursor-pointer whitespace-nowrap"
-            title="Inventaris Barang Temuan di Saku & Pakaian Tak Bertuan (Lost & Found)"
-          >
-            <PackageSearch className="w-4 h-4 text-purple-700" />
-            <span>Lost &amp; Found</span>
-          </button>
-
-          {/* Core Phase 3: Otomasi Notifikasi */}
-          {canAccessAutomation && (
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:flex-wrap">
             <button
               type="button"
-              onClick={() => setAutomationModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold text-xs rounded-xl shadow-xs transition-colors shrink-0 cursor-pointer whitespace-nowrap"
-              title="Atur Aturan Otomasi & Template Notifikasi Pelanggan"
+              onClick={() => setScannerOpen(true)}
+              className="inline-flex items-center justify-center gap-1.5 h-10 px-3.5 bg-blue-900 hover:bg-blue-800 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors shrink-0 cursor-pointer active:scale-95 whitespace-nowrap"
+              title="Pindai QR/Barcode Struk Nota Induk"
             >
-              <Bell className="w-4 h-4 text-amber-600" />
-              <span>Otomasi Notifikasi</span>
+              <QrCode className="w-4 h-4 text-blue-200" />
+              <span>Scan Nota</span>
             </button>
-          )}
+
+            <button
+              type="button"
+              onClick={() => setLostAndFoundOpen(true)}
+              className="inline-flex items-center justify-center gap-1.5 h-10 px-3.5 bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200 font-bold text-xs rounded-xl shadow-2xs transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+              title="Inventaris Barang Temuan di Saku & Pakaian Tak Bertuan (Lost & Found)"
+            >
+              <PackageSearch className="w-4 h-4 text-purple-700" />
+              <span>Lost &amp; Found</span>
+            </button>
+
+            {canAccessAutomation && (
+              <button
+                type="button"
+                onClick={() => setAutomationModalOpen(true)}
+                className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 h-10 px-3.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 font-bold text-xs rounded-xl shadow-2xs transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+                title="Atur Aturan Otomasi & Template Notifikasi Pelanggan"
+              >
+                <Bell className="w-4 h-4 text-amber-600" />
+                <span>Otomasi Notifikasi</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* SLA Instant Filter Chips */}
-      <div className="flex items-center gap-2 overflow-x-auto scrollbar-none flex-nowrap pb-1">
-        <span className="text-xs font-bold text-slate-500 flex items-center gap-1 shrink-0">
-          <Clock className="w-3.5 h-3.5" />
-          <span>Filter SLA:</span>
-        </span>
+      {/* Ringkasan Pipeline 5 Tahap + Filter SLA */}
+      <div className="space-y-2.5">
+        {/* Desktop & Tablet: 5 Kartu Ringkasan Tahap (Klik untuk fokus di mode Grid) */}
+        <div className="hidden md:flex md:overflow-x-auto lg:grid lg:grid-cols-5 gap-2.5 scrollbar-none pb-0.5 lg:pb-0">
+          {PIPELINE_COLUMNS.map((col, idx) => {
+            const count = filteredOrders.filter((i) => i.status === col.key).length;
+            const isGridSelected = desktopViewMode === 'GRID' && gridStageFilter === col.key;
+            const topAccent =
+              idx === 0
+                ? 'bg-slate-400'
+                : idx === 1
+                  ? 'bg-blue-600'
+                  : idx === 2
+                    ? 'bg-indigo-600'
+                    : idx === 3
+                      ? 'bg-emerald-600'
+                      : 'bg-slate-300';
 
-        <button
-          type="button"
-          onClick={() => setSlaFilter('ALL')}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${slaFilter === 'ALL'
-            ? 'bg-slate-900 text-white shadow-xs'
-            : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-            }`}
-        >
-          <span>Semua Status</span>
-          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-black/10">
-            {orders.length}
-          </span>
-        </button>
+            return (
+              <button
+                key={col.key}
+                type="button"
+                onClick={() => {
+                  if (desktopViewMode === 'GRID' && gridStageFilter === col.key) {
+                    setGridStageFilter('ALL');
+                  } else {
+                    setDesktopViewMode('GRID');
+                    setGridStageFilter(col.key);
+                  }
+                }}
+                className={`relative overflow-hidden text-left px-3.5 py-2.5 rounded-2xl border transition-all cursor-pointer min-w-[160px] lg:min-w-0 shrink-0 lg:shrink ${
+                  isGridSelected
+                    ? 'bg-blue-900 border-blue-900 text-white shadow-sm'
+                    : 'bg-white border-slate-200 hover:border-blue-300 text-slate-800 shadow-2xs'
+                }`}
+                title="Klik untuk memfokuskan tahap ini dalam tampilan Grid"
+              >
+                <span className={`absolute top-0 left-0 right-0 h-1 ${isGridSelected ? 'bg-amber-400' : topAccent}`} />
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <span className={`text-[11px] font-extrabold leading-tight ${isGridSelected ? 'text-white' : 'text-slate-700'}`}>
+                    {col.label}
+                  </span>
+                  <span
+                    className={`font-mono text-xs font-black px-2 py-0.5 rounded-full shrink-0 ${
+                      isGridSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-800'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
 
-        <button
-          type="button"
-          onClick={() => setSlaFilter('DUE_TODAY')}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${slaFilter === 'DUE_TODAY'
-            ? 'bg-amber-500 text-white shadow-xs'
-            : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200'
-            }`}
-        >
-          <Clock className="w-3 h-3" />
-          <span>Jatuh Tempo Hari Ini</span>
-          <span
-            className={`text-[10px] font-mono font-black px-1.5 py-0.2 rounded-full ${slaFilter === 'DUE_TODAY' ? 'bg-black/20 text-white' : 'bg-amber-200 text-amber-900'
+        {/* Bar Filter SLA (+ Reset Tahap saat di mode Grid) */}
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 overflow-x-auto md:overflow-visible scrollbar-none flex-nowrap md:flex-wrap pb-0.5 max-w-full">
+            {desktopViewMode === 'GRID' && gridStageFilter !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setGridStageFilter('ALL')}
+                className="hidden md:inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-xs font-extrabold cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Semua Tahap</span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+
+            <span className="text-xs font-bold text-slate-500 flex items-center gap-1 shrink-0">
+              <Clock className="w-3.5 h-3.5" />
+              <span>Filter SLA:</span>
+            </span>
+
+            <button
+              type="button"
+              onClick={() => setSlaFilter('ALL')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                slaFilter === 'ALL'
+                  ? 'bg-slate-900 text-white shadow-2xs'
+                  : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
               }`}
-          >
-            {slaStats.dueTodayCount}
-          </span>
-        </button>
+            >
+              <span>Semua Status</span>
+              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-black/15">
+                {orders.length}
+              </span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => setSlaFilter('OVERDUE')}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${slaFilter === 'OVERDUE'
-            ? 'bg-rose-600 text-white shadow-xs'
-            : 'bg-rose-50 text-rose-800 hover:bg-rose-100 border border-rose-200'
-            }`}
-        >
-          <AlertOctagon className="w-3 h-3" />
-          <span>Terlambat (Overdue SLA)</span>
-          <span
-            className={`text-[10px] font-mono font-black px-1.5 py-0.2 rounded-full ${slaFilter === 'OVERDUE' ? 'bg-black/20 text-white' : 'bg-rose-200 text-rose-900'
+            <button
+              type="button"
+              onClick={() => setSlaFilter('DUE_TODAY')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                slaFilter === 'DUE_TODAY'
+                  ? 'bg-amber-500 text-white shadow-2xs'
+                  : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200'
               }`}
-          >
-            {slaStats.overdueCount}
+            >
+              <Clock className="w-3 h-3" />
+              <span>Jatuh Tempo Hari Ini</span>
+              <span
+                className={`text-[10px] font-mono font-black px-1.5 py-0.2 rounded-full ${
+                  slaFilter === 'DUE_TODAY' ? 'bg-black/20 text-white' : 'bg-amber-200 text-amber-900'
+                }`}
+              >
+                {slaStats.dueTodayCount}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSlaFilter('OVERDUE')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                slaFilter === 'OVERDUE'
+                  ? 'bg-rose-600 text-white shadow-2xs'
+                  : 'bg-rose-50 text-rose-800 hover:bg-rose-100 border border-rose-200'
+              }`}
+            >
+              <AlertOctagon className="w-3 h-3" />
+              <span>Terlambat (Overdue SLA)</span>
+              <span
+                className={`text-[10px] font-mono font-black px-1.5 py-0.2 rounded-full ${
+                  slaFilter === 'OVERDUE' ? 'bg-black/20 text-white' : 'bg-rose-200 text-rose-900'
+                }`}
+              >
+                {slaStats.overdueCount}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSortBy((prev) => (prev === 'SLA_PRIORITY' ? 'NEWEST' : 'SLA_PRIORITY'))}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 border ${
+                sortBy === 'SLA_PRIORITY'
+                  ? 'bg-blue-50 text-blue-950 border-blue-200'
+                  : 'bg-white text-slate-600 hover:bg-slate-100 border-slate-200'
+              }`}
+              title="Ubah urutan kartu (Prioritas SLA terdekat vs Terbaru)"
+            >
+              <Clock className="w-3 h-3 text-blue-800" />
+              <span>Urut: {sortBy === 'SLA_PRIORITY' ? 'Prioritas SLA' : 'Terbaru'}</span>
+            </button>
+          </div>
+
+          <span className="hidden sm:inline text-xs font-semibold text-slate-400">
+            Menampilkan {filteredOrders.length} cucian
           </span>
-        </button>
+        </div>
       </div>
 
       {/* Mobile Stage Selector Pill Tabs (< md) */}
-      <div className="flex md:hidden items-center gap-1.5 overflow-x-auto pb-2 scrollbar-none flex-nowrap">
+      <div className="flex md:hidden items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none flex-nowrap">
         {PIPELINE_COLUMNS.map((col) => {
           const count = filteredOrders.filter((i) => i.status === col.key).length;
           const isActive = mobileActiveStage === col.key;
@@ -529,15 +1002,17 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
               key={col.key}
               type="button"
               onClick={() => setMobileActiveStage(col.key)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 ${isActive
-                ? 'bg-blue-900 text-white shadow-xs'
-                : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
-                }`}
+              className={`px-3 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                isActive
+                  ? 'bg-blue-900 text-white shadow-xs'
+                  : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+              }`}
             >
               <span>{col.label.replace(/^\d+\.\s*/, '')}</span>
               <span
-                className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full ${isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-                  }`}
+                className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full ${
+                  isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+                }`}
               >
                 {count}
               </span>
@@ -563,9 +1038,9 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
         </div>
       )}
 
-      {/* Kanban Pipeline Board */}
+      {/* Content Area: Loading / Empty / Grid or Kanban Board */}
       {loading ? (
-        <div className="p-12 text-center text-slate-400 text-xs font-semibold animate-pulse">
+        <div className="p-12 text-center text-slate-400 text-xs font-semibold bg-white rounded-3xl border border-slate-200 animate-pulse">
           Memuat antrean cucian aktif...
         </div>
       ) : searchQuery.trim().length > 0 && filteredOrders.length === 0 ? (
@@ -587,9 +1062,51 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
             <span>Tampilkan Semua Antrean</span>
           </button>
         </div>
+      ) : desktopViewMode === 'GRID' ? (
+        <>
+          <div className="hidden md:block">
+            {(() => {
+              const gridItems =
+                gridStageFilter === 'ALL'
+                  ? filteredOrders
+                  : filteredOrders.filter((i) => i.status === gridStageFilter);
+
+              if (gridItems.length === 0) {
+                return (
+                  <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center text-slate-400 text-xs">
+                    Tidak ada antrean pada tahap ini.
+                  </div>
+                );
+              }
+
+              return (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 items-stretch">
+                  {gridItems.map((item) => renderQueueCard(item, gridStageFilter === 'ALL'))}
+                </div>
+              );
+            })()}
+          </div>
+
+          <div className="md:hidden space-y-3">
+            {(() => {
+              const mobileItems =
+                searchQuery.trim().length > 0
+                  ? filteredOrders
+                  : filteredOrders.filter((i) => i.status === mobileActiveStage);
+              if (mobileItems.length === 0) {
+                return (
+                  <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-400 text-xs">
+                    Tidak ada antrean di tahap ini
+                  </div>
+                );
+              }
+              return mobileItems.map((item) => renderQueueCard(item, searchQuery.trim().length > 0));
+            })()}
+          </div>
+        </>
       ) : (
         <div className="flex flex-col md:flex-row md:overflow-x-auto md:snap-x 2xl:grid 2xl:grid-cols-5 gap-3.5 items-start pb-3 2xl:pb-0 2xl:overflow-visible w-full">
-          {PIPELINE_COLUMNS.map((col) => {
+          {PIPELINE_COLUMNS.map((col, idx) => {
             const colItems = filteredOrders.filter((i) => i.status === col.key);
             const isSearching = searchQuery.trim().length > 0;
             const mobileVisibilityClass = isSearching
@@ -599,16 +1116,27 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
               : mobileActiveStage === col.key
                 ? 'flex'
                 : 'hidden md:flex';
+            const colAccent =
+              idx === 0
+                ? 'bg-slate-400'
+                : idx === 1
+                  ? 'bg-blue-600'
+                  : idx === 2
+                    ? 'bg-indigo-600'
+                    : idx === 3
+                      ? 'bg-emerald-600'
+                      : 'bg-slate-300';
 
             return (
               <div
                 key={col.key}
-                className={`bg-slate-50/80 rounded-2xl border border-slate-200 p-3 flex flex-col min-h-[440px] w-full md:w-auto md:min-w-[270px] xl:min-w-[250px] md:snap-start flex-1 ${mobileVisibilityClass}`}
+                className={`relative overflow-hidden bg-slate-50/90 rounded-2xl border border-slate-200 p-3 pt-3.5 flex flex-col min-h-[420px] w-full md:w-auto md:min-w-[295px] 2xl:min-w-0 md:snap-start flex-1 ${mobileVisibilityClass}`}
               >
+                <span className={`absolute top-0 left-0 right-0 h-1 ${colAccent}`} />
                 {/* Column Header */}
-                <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-slate-200">
+                <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-slate-200/80">
                   <span className="text-xs font-extrabold text-slate-800">{col.label}</span>
-                  <span className="text-[11px] font-black px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700 shadow-2xs">
+                  <span className="font-mono text-[11px] font-black px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700 shadow-2xs">
                     {colItems.length}
                   </span>
                 </div>
@@ -620,259 +1148,7 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
                       <span>Tidak ada antrean</span>
                     </div>
                   ) : (
-                    colItems.map((item) => {
-                      const isPaid = item.paymentStatus === 'PAID';
-                      const isPartial = item.paymentStatus === 'PARTIALLY_PAID';
-                      const slaStatus = getSlaStatus(item);
-
-                      return (
-                        <div
-                          key={item.id}
-                          className={`bg-white rounded-2xl border p-3.5 shadow-xs space-y-2 hover:border-blue-300 transition-all text-xs ${slaStatus === 'OVERDUE'
-                            ? 'border-rose-300 ring-1 ring-rose-200'
-                            : slaStatus === 'DUE_TODAY'
-                              ? 'border-amber-300'
-                              : 'border-slate-200'
-                            }`}
-                        >
-                          <div className="flex items-start justify-between gap-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-mono font-bold text-blue-950 text-[11px]">
-                                {item.invoiceNumber}
-                              </span>
-                              {item.isDepositCustomer ? (
-                                <span
-                                  className="inline-flex items-center gap-1 text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200"
-                                  title="Pelanggan memiliki / membayar dengan Saldo Deposit atau Kuota Kiloan"
-                                >
-                                  <Wallet className="w-2.5 h-2.5 shrink-0" />
-                                  <span>{item.depositLabel || 'DEPOSIT'}</span>
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                                  REGULER
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                              {Boolean(item.defectNotes && item.defectNotes.includes('[REWASH/GARANSI:')) && (
-                                <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-600 text-white border border-rose-700 flex items-center gap-1 shadow-2xs">
-                                  <RotateCcw className="w-2.5 h-2.5" />
-                                  <span>GARANSI / REWASH</span>
-                                </span>
-                              )}
-
-                              {Boolean(item.hasOpenIncident || (item.incidentCount && item.incidentCount > 0)) && (
-                                <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 flex items-center gap-1 shadow-2xs">
-                                  <ShieldAlert className="w-2.5 h-2.5 text-rose-600" />
-                                  <span>Insiden ({item.incidentCount || 1})</span>
-                                </span>
-                              )}
-
-                              {slaStatus === 'OVERDUE' ? (
-                                <span className="text-[9px] font-black uppercase px-1.5 py-0.2 rounded bg-rose-100 text-rose-800 border border-rose-300 flex items-center gap-0.5">
-                                  <AlertOctagon className="w-2.5 h-2.5 text-rose-600" />
-                                  <span>Terlambat</span>
-                                </span>
-                              ) : slaStatus === 'DUE_TODAY' ? (
-                                <span className="text-[9px] font-black uppercase px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-300 flex items-center gap-0.5">
-                                  <Clock className="w-2.5 h-2.5 text-amber-600" />
-                                  <span>Hari Ini</span>
-                                </span>
-                              ) : null}
-
-                              <span
-                                className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded border ${isPaid
-                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                  : isPartial
-                                    ? 'bg-amber-50 text-amber-900 border-amber-200'
-                                    : 'bg-rose-50 text-rose-800 border-rose-200'
-                                  }`}
-                              >
-                                {isPaid
-                                  ? `LUNAS${item.paymentMethod && item.paymentMethod !== 'UNPAID' ? ` • ${formatPaymentMethodLabel(item.paymentMethod, item.paymentStatus)}` : ''}`
-                                  : isPartial
-                                    ? `DP${item.paymentMethod && item.paymentMethod !== 'UNPAID' ? ` • ${formatPaymentMethodLabel(item.paymentMethod, item.paymentStatus)}` : ''}`
-                                    : 'BELUM BAYAR'}
-                              </span>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedOrderForReceipt(item);
-                                  setReceiptInitialTab('RECEIPT');
-                                  setReceiptModalOpen(true);
-                                }}
-                                className="text-slate-400 hover:text-blue-900 transition-colors p-1 cursor-pointer"
-                                title="Cetak Struk Thermal"
-                              >
-                                <Printer className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-
-                          <div>
-                            <p className="font-extrabold text-slate-900 leading-tight">{item.customerName}</p>
-                            {item.customerPhone && (
-                              <p className="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5">
-                                <Phone className="w-2.5 h-2.5" />
-                                {item.customerPhone}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="pt-1 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                            <span className="font-semibold text-slate-600 truncate max-w-[140px]" title={item.serviceSummary || item.serviceName}>
-                              {item.serviceSummary || item.serviceName}
-                            </span>
-                            <span className="font-bold text-blue-950 shrink-0">
-                              {item.totalWeightKg ? `${item.totalWeightKg} Kg` : `${item.totalPieces} Pcs`}
-                            </span>
-                          </div>
-
-                          {/* Indikator Ringkas Tahapan & Status (Read-Only) */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedOrderForTracker(item);
-                              setStageTrackerModalOpen(true);
-                            }}
-                            className="w-full text-left px-2 py-1 rounded-lg bg-blue-50/80 hover:bg-blue-100/80 border border-blue-200/80 text-blue-950 text-[10px] font-bold flex items-center justify-between transition-colors cursor-pointer"
-                            title="Klik untuk melihat progres tahapan & audit trail (Read-Only)"
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
-                              <span className="truncate">
-                                {(() => {
-                                  const rawStg = String(item.currentStage || 'SORTING').toUpperCase();
-                                  const aliasMap: Record<string, string> = {
-                                    TAGGING: 'LABEL',
-                                    SORTING: 'SORTIR',
-                                    WASHING: 'CUCI',
-                                    DRYING: 'KERING',
-                                    IRONING: 'SETRIKA',
-                                    FOLDING: 'LIPAT',
-                                    PACKING: 'PENGEMASAN',
-                                  };
-                                  const canonStg = aliasMap[rawStg] || rawStg;
-                                  return (
-                                    item.resolvedStages?.find((s) => {
-                                      const k = String(s.key || '').toUpperCase();
-                                      return k === rawStg || (aliasMap[k] || k) === canonStg;
-                                    })?.name ||
-                                    LAUNDRY_11_STAGES.find((s) => {
-                                      const k = String(s.key || '').toUpperCase();
-                                      return k === rawStg || (aliasMap[k] || k) === canonStg;
-                                    })?.label ||
-                                    (canonStg === 'SORTIR' ? 'Sortir & QC Helai' : item.currentStage || 'Sortir & QC Helai')
-                                  );
-                                })()}
-                              </span>
-                            </div>
-                            <span className="text-[9px] text-blue-700 font-extrabold uppercase shrink-0">Detail</span>
-                          </button>
-
-                          {(item.isSorted ||
-                            item.rackCode ||
-                            (item as any).qcStatus ||
-                            (item as any).finalWeightKg != null ||
-                            (item.transferStatus && item.transferStatus !== 'AT_OUTLET')) && (
-                              <div className="flex items-center gap-1 flex-wrap">
-                                {item.isSorted && (
-                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                    ✓ Sortir ({summarizeGarmentUnits(item.garmentCounts, item.totalPieces).formatted})
-                                  </span>
-                                )}
-                                {item.rackCode && (
-                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200 inline-flex items-center gap-1">
-                                    <Archive className="w-2.5 h-2.5 text-emerald-700" />
-                                    <span>Rak {item.rackCode}</span>
-                                  </span>
-                                )}
-                                {(item.packageCount || 1) > 1 && (
-                                  <span
-                                    title={item.packageNotes || ''}
-                                    className="px-1.5 py-0.5 rounded text-[9.5px] font-black bg-amber-100 text-amber-900 border border-amber-300 inline-flex items-center gap-1"
-                                  >
-                                    <span>📦 {item.packageCount} Bungkusan</span>
-                                  </span>
-                                )}
-                                {(item as any).qcStatus === 'PASSED' && (
-                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                    ✓ QC Lolos
-                                  </span>
-                                )}
-                                {(item as any).qcStatus === 'REWASH_REQUIRED' && (
-                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                                    Perlu Rewash
-                                  </span>
-                                )}
-                                {(item as any).finalWeightKg != null && (
-                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                                    Akhir: {(item as any).finalWeightKg} kg
-                                  </span>
-                                )}
-                                {item.transferStatus && item.transferStatus !== 'AT_OUTLET' && (
-                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-purple-50 text-purple-900 border border-purple-200 inline-flex items-center gap-1">
-                                    <Truck className="w-2.5 h-2.5 text-purple-700" />
-                                    <span>
-                                      {item.transferStatus === 'IN_TRANSIT_TO_WORKSHOP'
-                                        ? 'OTW Workshop'
-                                        : item.transferStatus === 'AT_WORKSHOP'
-                                          ? 'Di Workshop'
-                                          : item.transferStatus === 'IN_TRANSIT_TO_OUTLET'
-                                            ? 'OTW Balik'
-                                            : item.transferStatus}
-                                    </span>
-                                  </span>
-                                )}
-                              </div>
-                            )}
-
-                          <div className="pt-1 flex items-center justify-between text-[10px] text-slate-400">
-                            <span>Aroma: {item.perfumeVariant}</span>
-                            <span className="font-bold text-slate-700">Rp {item.grandTotal.toLocaleString('id-ID')}</span>
-                          </div>
-
-                          {/* Baris Aksi Ringkas: Handover Kasir (jika siap ambil) / Lihat Progres (Read-Only) + Aksi */}
-                          <div className="flex items-center gap-2 pt-1.5">
-                            {item.status === 'READY_FOR_PICKUP' ? (
-                              <button
-                                type="button"
-                                onClick={() => handleOpenHandover(item)}
-                                className="flex-1 min-h-[42px] sm:min-h-[34px] py-1.5 px-2.5 bg-blue-900 hover:bg-blue-800 text-white font-extrabold rounded-xl text-xs sm:text-[11px] flex items-center justify-center gap-1 transition-all cursor-pointer active:scale-95"
-                              >
-                                <span className="truncate">Serahkan</span>
-                                <ChevronRight className="w-3.5 h-3.5 shrink-0" />
-                              </button>
-                            ) : item.status !== 'COMPLETED' ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedOrderForTracker(item);
-                                  setStageTrackerModalOpen(true);
-                                }}
-                                className="flex-1 min-h-[42px] sm:min-h-[34px] py-1.5 px-2.5 bg-blue-50 hover:bg-blue-100 text-blue-950 border border-blue-200 font-extrabold rounded-xl text-xs sm:text-[11px] flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-95"
-                                title="Lihat progres tahapan produksi & audit trail (Read-Only)"
-                              >
-                                <Eye className="w-3.5 h-3.5 text-blue-800 shrink-0" />
-                                <span className="truncate">Lihat Progres</span>
-                              </button>
-                            ) : null}
-                            <button
-                              type="button"
-                              onClick={() => setActionMenuOrder(item)}
-                              className={`${item.status === 'COMPLETED' ? 'w-full' : 'shrink-0'
-                                } min-h-[42px] sm:min-h-[34px] px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl font-bold text-xs sm:text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-95`}
-                              title="Buka menu aksi lanjutan untuk nota ini"
-                            >
-                              <MoreHorizontal className="w-4 h-4 text-slate-600 shrink-0" />
-                              <span>Aksi</span>
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })
+                    colItems.map((item) => renderQueueCard(item, false))
                   )}
                 </div>
               </div>
@@ -1094,6 +1370,14 @@ export const LaundryQueueView: React.FC<LaundryQueueViewProps> = ({ activeOutlet
           order={selectedOrderForReceipt}
           outlet={activeOutlet}
           initialTab={receiptInitialTab}
+          requireDropoffLabel={Boolean(
+            selectedOrderForReceipt &&
+              !selectedOrderForReceipt.isLabelPrinted &&
+              ['DROP_OFF', 'LABEL', 'TAGGING'].includes(String(selectedOrderForReceipt.currentStage || '').toUpperCase())
+          )}
+          onLabelConfirmed={() => {
+            fetchOrders();
+          }}
         />
       )}
 

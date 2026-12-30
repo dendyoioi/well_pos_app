@@ -25,13 +25,23 @@ export type LaundryTransferStatus =
 export type LaundryProductionStageKey =
   | 'DROP_OFF'
   | 'TAGGING'
+  | 'LABEL'
   | 'SORTING'
+  | 'SORTIR'
+  | 'CLEANING'
   | 'SPOTTING'
+  | 'DETAILING'
   | 'WASHING'
+  | 'CUCI'
   | 'DRYING'
+  | 'KERING'
   | 'IRONING'
+  | 'SETRIKA'
+  | 'EXTRA_SETRIKA'
   | 'FOLDING'
+  | 'LIPAT'
   | 'PACKING'
+  | 'PENGEMASAN'
   | 'RACK_STORAGE'
   | 'HANDOVER';
 
@@ -72,7 +82,7 @@ export interface ProductionStageDefinition {
 }
 
 export const DEFAULT_PRODUCTION_STAGES: ProductionStageDefinition[] = [
-  { key: 'LABEL', code: '2000', name: 'Label & Tagging', sequence: 1, isActive: true, isDefault: true, macroStatus: 'RECEIVED', icon: 'Tag', description: 'Pemasangan tag label barcode pita anti-luntur pada pakaian' },
+  { key: 'LABEL', code: '2000', name: 'Label & Tagging', sequence: 1, isActive: true, isDefault: true, macroStatus: 'RECEIVED', icon: 'Tag', description: 'Cetak & tempel label keranjang/nota wajib saat Drop-off (atau pita item)' },
   { key: 'SORTIR', code: '3000', name: 'Sortir & QC Helai', sequence: 2, isActive: true, isDefault: true, macroStatus: 'RECEIVED', icon: 'Filter', description: 'Penghitungan jumlah helai, pemisahan warna/bahan, dan cek kendala fisik' },
   { key: 'CLEANING', code: '3100', name: 'Cleaning (Pembersihan Awal)', sequence: 3, isActive: true, isDefault: true, macroStatus: 'RECEIVED', icon: 'Sparkles', description: 'Pembersihan awal untuk kotoran berat, sepatu, tas, atau stroller' },
   { key: 'SPOTTING', code: '4000', name: 'Spotting (Treatment Noda)', sequence: 4, isActive: true, isDefault: true, macroStatus: 'RECEIVED', icon: 'ShieldAlert', description: 'Penanganan noda membandel (darah, tinta, karat, minyak) dengan bahan kimia khusus' },
@@ -185,6 +195,7 @@ export interface LaundryGarmentCountItem {
 export interface LaundryQueueOrder {
   id: string;
   orderId: string;
+  outletId?: string;
   invoiceNumber: string;
   status: LaundryStatus;
   customerName: string;
@@ -221,6 +232,17 @@ export interface LaundryQueueOrder {
   currentStage?: LaundryProductionStageKey;
   resolvedStageKeys?: string[];
   resolvedStages?: Array<{ key: string; name: string; sequence: number }>;
+  completedStageKeys?: string[];
+  inProgressStageKey?: string | null;
+  isLabelPrinted?: boolean;
+  stageLogs?: Array<{
+    stage: string;
+    canonicalStage?: string;
+    startedAt?: string | null;
+    completedAt?: string | null;
+    operatorName?: string | null;
+    machineName?: string | null;
+  }>;
   transferStatus?: LaundryTransferStatus;
   workshopOutletId?: string | null;
   customerNotes?: string | null;

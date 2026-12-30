@@ -13,6 +13,7 @@ import {
   SYSTEM_LAUNDRY_PERMISSIONS,
 } from '../services/role.service';
 import { resolveOutletVertical } from '../utils/businessVertical';
+import { STAFF_CODE_REGEX, generateNextStaffCode } from '../utils/staffCode.util';
 
 export const checkTenantIsLaundry = async (tenantId: string): Promise<boolean> => {
   try {
@@ -64,7 +65,7 @@ const createUserSchema = z.object({
   name: z.string().min(2, 'Nama minimal 2 karakter'),
   email: z.string().email('Format email tidak valid'),
   password: z.string().min(6, 'Kata sandi minimal 6 karakter').optional(),
-  userCode: z.string().regex(/^\d{5}$/, 'ID Staf harus tepat 5 digit angka, contoh: 10001').optional(),
+  userCode: z.string().regex(STAFF_CODE_REGEX, 'ID Staf harus tepat 5 digit angka, contoh: 10001').optional(),
   pin: z.string().min(4, 'PIN minimal 4 digit').max(6, 'PIN maksimal 6 digit').regex(/^\d{4,6}$/, 'PIN harus berupa angka'),
   voidPin: z.string().regex(/^\d{6}$/, 'PIN Khusus Void harus tepat 6 digit angka').optional().nullable().or(z.literal('')),
   role: z.string().default('CASHIER'),
@@ -77,7 +78,7 @@ const updateUserSchema = z.object({
   name: z.string().min(2, 'Nama minimal 2 karakter').optional(),
   email: z.string().email('Format email tidak valid').optional(),
   password: z.string().min(6, 'Kata sandi minimal 6 karakter').optional().or(z.literal('')),
-  userCode: z.string().regex(/^\d{5}$/, 'ID Staf harus tepat 5 digit angka, contoh: 10001').optional(),
+  userCode: z.string().trim().min(1, 'ID Staf tidak boleh kosong').max(32, 'ID Staf terlalu panjang').optional(),
   pin: z.string().min(4).max(6).regex(/^\d{4,6}$/, 'PIN harus berupa angka').optional().nullable(),
   voidPin: z.string().regex(/^\d{6}$/, 'PIN Khusus Void harus tepat 6 digit angka').optional().nullable().or(z.literal('')),
   clearVoidPin: z.boolean().optional(),
@@ -362,9 +363,16 @@ export const updateUser = async (req: Request, res: Response) => {
       select: { userCode: true, role: true, pinHash: true, voidPinHash: true },
     });
 
-    // Jika userCode diubah, pastikan tidak duplikat di tenant
+    // Jika userCode diubah (atau belum memiliki kode 5-digit), validasi format 5-digit dan keunikannya di tenant
     if (userCode) {
-      if (currentCredentialRecord && userCode !== currentCredentialRecord.userCode) {
+      const isChangingCode = !currentCredentialRecord || userCode !== currentCredentialRecord.userCode;
+      if (isChangingCode) {
+        if (!STAFF_CODE_REGEX.test(userCode)) {
+          return res.status(400).json({
+            status: 'error',
+            message: 'ID Staf baru harus tepat 5 digit angka, contoh: 10001',
+          });
+        }
         const existingCode = await prisma.user.findFirst({
           where: { tenantId, userCode, id: { not: id } },
         });
@@ -676,34 +684,7 @@ export const getNextUserCode = async (req: Request, res: Response) => {
     }
 
     const roleParam = ((req.query.role as string) || 'CASHIER').toUpperCase();
-    const existingUsers = await prisma.user.findMany({
-      where: { tenantId },
-      select: { userCode: true },
-    });
-    const existingSet = new Set(existingUsers.map((u) => u.userCode).filter(Boolean));
-
-    let start = 50001;
-    let end = 99999;
-    if (roleParam === 'OWNER' || roleParam === 'ADMIN') {
-      start = 1;
-      end = 9999;
-    } else if (roleParam === 'CASHIER') {
-      start = 10001;
-      end = 49999;
-    }
-
-    let nextCode = '';
-    for (let i = start; i <= end; i++) {
-      const candidate = String(i).padStart(5, '0');
-      if (!existingSet.has(candidate)) {
-        nextCode = candidate;
-        break;
-      }
-    }
-
-    if (!nextCode) {
-      nextCode = String(Date.now()).slice(-5);
-    }
+    const nextCode = await generateNextStaffCode(prisma, tenantId, roleParam);
 
     return res.status(200).json({
       status: 'success',

@@ -730,9 +730,10 @@ async function main() {
     }
   }
 
-  const [passwordHash, pinHash] = await Promise.all([
+  const [passwordHash, pinHash, voidPinHash] = await Promise.all([
     bcrypt.hash(DEFAULT_PASSWORD, 10),
     bcrypt.hash(DEFAULT_PIN, 10),
+    bcrypt.hash('654321', 10),
   ]);
 
   let proPlan = await prisma.subscriptionPlan.findUnique({ where: { code: 'PRO' } });
@@ -885,13 +886,13 @@ async function main() {
         data: {
           tenantId: newTenant.id,
           outletId: null,
-          userCode: 'OWN-SIM-01',
+          userCode: '00001',
           name: 'Owner Simulasi Laundry',
           email: SIM_OWNER_EMAIL,
           phone: '+6281200009901',
           passwordHash,
-          pinHash: null,
-          voidPinHash: pinHash,
+          pinHash,
+          voidPinHash,
           role: Role.OWNER,
           isActive: true,
           tokenVersion: 1,
@@ -902,7 +903,7 @@ async function main() {
         data: {
           tenantId: newTenant.id,
           outletId: newOutlet.id,
-          userCode: 'KSR-SIM-01',
+          userCode: '10001',
           name: 'Kasir Outlet Simulasi',
           email: SIM_OUTLET_EMAIL,
           phone: '+6281200009902',

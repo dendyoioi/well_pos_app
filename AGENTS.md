@@ -127,6 +127,15 @@ AI Agent **DILARANG KERAS** melakukan hal-hal berikut di repositori ini:
     - **ZERO DOUBLE ICON + SIMBOL TEKS**: Jika tombol sudah memiliki ikon Lucide (mis. `<Plus />`, `<Trash2 />`, `<Check />`, `<Search />`), **DILARANG KERAS** menulis ulang simbol/karakter teks serupa di dalam label `<span>` (contoh terlarang: `<Plus /><span>+ Drop-off</span>` atau `<Plus /><span>+ Terima Cucian</span>`). Wajib tulis teks bersih: `<Plus /><span>Drop-off</span>` atau `<Plus /><span>Terima Cucian</span>`.
     - **KONSISTENSI PALET WARNA BRAND (DEEP NAVY `blue-900`)**: **DILARANG** menggunakan warna biru cerah acak (`bg-blue-500`, `bg-blue-600`, `bg-sky-500`) untuk tombol aksi primer. Gunakan Deep Navy resmi Well POS (`bg-blue-900 hover:bg-blue-800 text-white`), atau jika berada di atas kartu gelap (`bg-blue-950`/`slate-900`), gunakan tombol kontras bersih `bg-white text-blue-950 hover:bg-blue-50` (atau `bg-emerald-600` khusus aksi konfirmasi sukses/bayar).
     - **WAJIB CUSTOM SELECT CHEVRON (ANTI-CHEVRON MEPET)**: **DILARANG** merender elemen `<select>` dengan panah native browser yang menempel ke border kanan. Setiap `<select>` wajib dibungkus `<div className="relative">`, memakai kelas `appearance-none pr-10` (padding kanan lega), dan merender ikon `<ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />`.
+18. 🆔 **STANDAR KANONIKAL ID STAFF 5-DIGIT NUMERIK & KELOLA STAF (ZERO ALPHANUMERIC LEGACY DRIFT)**:
+    - **Format Wajib 5-Digit Numerik (`^\d{5}$`)**: Seluruh kode staf (`User.userCode`) yang dibuat melalui onboarding, registrasi, Manajemen Staf (`UsersView`), Dual-Write, maupun seeder WAJIB tepat **5 digit angka** karena Numpad Terminal Kasir & Pairing Perangkat (`LoginPage` / `PinNumpad`) bersifat murni numerik 0–9.
+    - **Rentang Peran Kanonikal (`pos_apps/server/src/utils/staffCode.util.ts`)**:
+      - `OWNER` / `ADMIN` : `00001` – `09999`
+      - `CASHIER`         : `10001` – `49999`
+      - Peran lainnya (`SUPERVISOR`, `KITCHEN`, `WAITER`, `WAREHOUSE`, custom) : `50001` – `99999`
+    - **Single Source of Truth**: DILARANG menduplikasi logika generator `userCode` atau menulis string alfanumerik (`SPV-xxx`, `KSR-xxx`, `OWN001`, `OWN-SIM-01`) di controller onboarding, seeder, maupun service baru di seluruh vertikal (F&B, Retail, Laundry, atau layanan baru apa pun). Selalu gunakan `generateNextStaffCode` / `pickNextStaffCodeFromSet` / `STAFF_CODE_REGEX` dari `staffCode.util.ts`.
+    - **Keamanan Edit Akun Lama (Graceful Legacy Handling)**: Form edit di `UsersView` dan endpoint `PUT /api/users/:id` dilarang memblokir penyimpanan profil (nama, email, peran, PIN, status) milik akun lama berformat alfanumerik apabila `userCode` tidak diubah; validasi `/^\d{5}$/` tetap ketat saat `CREATE` atau ketika `userCode` diubah, dan UI wajib menyediakan tombol migrasi cepat **"Buat 5-Digit"**.
+    - **Autentikasi Endpoint `GET /api/auth/paired-cashiers`**: Tetap wajib terautentikasi (Bearer JWT Backoffice atau `X-Pairing-Token` bertanda tangan JWT dari `pair-device`), tidak pernah terbuka tanpa token, dan header wajib dikirim oleh klien (`api.ts`).
 
 ---
 

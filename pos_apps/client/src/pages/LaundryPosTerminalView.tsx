@@ -1560,7 +1560,7 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
           deliveryDistanceKm: 0,
           deliveryFee: cartTotals.deliveryFee,
           status: orderData.laundryDetail?.status || 'RECEIVED',
-          currentStage: (orderData.laundryDetail as any)?.currentStage || 'SORTING',
+          currentStage: (orderData.laundryDetail as any)?.currentStage || 'LABEL',
           serviceName: cartItems[0]?.name || 'Layanan Laundry',
           totalWeightKg: orderData.laundryDetail?.totalWeightKg ? Number(orderData.laundryDetail.totalWeightKg) : cartTotals.totalKg,
           totalPieces: orderData.laundryDetail?.totalPieces || cartTotals.totalPcs,
@@ -4325,12 +4325,29 @@ export const LaundryPosTerminalView: React.FC<LaundryPosTerminalViewProps> = ({
         activeOutlet={activeOutlet}
       />
 
-      {/* 6. Modal Struk Thermal Laundry Penerimaan */}
+      {/* 6. Modal Struk Thermal Laundry Penerimaan (Wajib Cetak Label Keranjang Drop-off) */}
       <LaundryReceiptModal
         isOpen={receiptModalOpen}
         onClose={() => setReceiptModalOpen(false)}
         order={completedOrder}
         outlet={activeOutlet}
+        requireDropoffLabel={Boolean(
+          completedOrder &&
+            !completedOrder.isLabelPrinted &&
+            ['DROP_OFF', 'LABEL', 'TAGGING'].includes(String(completedOrder.currentStage || '').toUpperCase())
+        )}
+        onLabelConfirmed={() => {
+          setCompletedOrder((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  isLabelPrinted: true,
+                  currentStage: 'LABEL' as any,
+                  completedStageKeys: Array.from(new Set([...(prev.completedStageKeys || ['DROP_OFF']), 'LABEL'])),
+                }
+              : prev
+          );
+        }}
       />
 
       {/* 6B. Modal Manajemen Antrean Transaksi Offline Kasir Laundry */}

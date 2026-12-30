@@ -598,9 +598,25 @@ export function buildLaundryProductionTagEscPos(order: any, options: EscPosOptio
     builder.twoColumns('Layanan:', order.serviceName);
   }
   const weightStr = order.totalWeightKg ? `${order.totalWeightKg} Kg` : '-';
-  const piecesStr = `${order.totalPieces || 0} Pcs`;
-  builder.twoColumns('Berat / Pcs:', `${weightStr} / ${piecesStr}`);
+  const hasSortedGarments = Array.isArray(order.garmentCounts) && order.garmentCounts.length > 0;
+  const hasPieces = Boolean(order.isSorted || hasSortedGarments || (order.totalPieces || 0) > 0);
+  if (hasPieces) {
+    builder.twoColumns('Berat / Helai:', `${weightStr} / ${order.totalPieces || 0} Pcs`);
+  } else {
+    builder.twoColumns('Berat / Status:', `${weightStr} (Menunggu Sortir)`);
+  }
   builder.twoColumns('Parfum:', order.perfumeVariant || 'Reguler');
+
+  if (hasSortedGarments) {
+    builder.divider('-');
+    builder.bold(true).line('RINCIAN SORTIR:');
+    builder.bold(false);
+    for (const g of order.garmentCounts) {
+      if (g && Number(g.qty) > 0) {
+        builder.twoColumns(`- ${g.type}`, `${g.qty} ${g.unit || 'Pcs'}`);
+      }
+    }
+  }
 
   if (order.rackCode) {
     builder.twoColumns('Lokasi Rak:', order.rackCode);

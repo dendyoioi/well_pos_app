@@ -25,129 +25,6 @@ interface LaundryRacksViewProps {
   activeOutlet: Outlet | null;
 }
 
-const INITIAL_MOCK_RACKS: LaundryRack[] = [
-  {
-    id: 'rack-01',
-    outletId: '',
-    code: 'RAK-A1',
-    name: 'Rak Kiloan Reguler A1',
-    category: 'KILOAN',
-    capacity: 10,
-    currentCount: 8,
-    locationNote: 'Lantai 1 - Sebelah Kasir',
-    isActive: true,
-    activeOrders: [
-      {
-        orderId: '1',
-        orderNumber: 'LD-241101-002',
-        customerName: 'Siti Aminah',
-        customerPhone: '081234567890',
-        totalPieces: 14,
-        totalWeightKg: 4.8,
-        status: 'READY_FOR_PICKUP',
-        paymentStatus: 'PAID',
-        readyAt: new Date(Date.now() - 9 * 86400000).toISOString(),
-      },
-      {
-        orderId: '2',
-        orderNumber: 'LD-241101-007',
-        customerName: 'Budi Hartono',
-        customerPhone: '081298765432',
-        totalPieces: 9,
-        totalWeightKg: 3.2,
-        status: 'READY_FOR_PICKUP',
-        paymentStatus: 'UNPAID',
-        remainingAmount: 45000,
-        readyAt: new Date(Date.now() - 16 * 86400000).toISOString(),
-      },
-    ],
-  },
-  {
-    id: 'rack-02',
-    outletId: '',
-    code: 'RAK-A2',
-    name: 'Rak Kiloan Reguler A2',
-    category: 'KILOAN',
-    capacity: 10,
-    currentCount: 4,
-    locationNote: 'Lantai 1 - Sebelah Rak A1',
-    isActive: true,
-    activeOrders: [
-      {
-        orderId: '3',
-        orderNumber: 'LD-241101-011',
-        customerName: 'Rina Wijaya',
-        customerPhone: '081311223344',
-        totalPieces: 7,
-        totalWeightKg: 2.5,
-        status: 'READY_FOR_PICKUP',
-        paymentStatus: 'PARTIALLY_PAID',
-        remainingAmount: 20000,
-        readyAt: new Date(Date.now() - 3 * 86400000).toISOString(),
-      },
-    ],
-  },
-  {
-    id: 'rack-03',
-    outletId: '',
-    code: 'RAK-B1',
-    name: 'Hanger Satuan & Jas B1',
-    category: 'SATUAN',
-    capacity: 15,
-    currentCount: 5,
-    locationNote: 'Gantungan Khusus Jas & Gaun',
-    isActive: true,
-    activeOrders: [
-      {
-        orderId: '4',
-        orderNumber: 'LD-241101-005',
-        customerName: 'Dra. Maya',
-        customerPhone: '081255667788',
-        totalPieces: 2,
-        status: 'READY_FOR_PICKUP',
-        paymentStatus: 'PAID',
-        readyAt: new Date(Date.now() - 8 * 86400000).toISOString(),
-      },
-    ],
-  },
-  {
-    id: 'rack-04',
-    outletId: '',
-    code: 'RAK-EXP',
-    name: 'Slot Khusus Kilat (Express)',
-    category: 'EXPRESS',
-    capacity: 6,
-    currentCount: 5,
-    locationNote: 'Area Meja Pengemasan Depan',
-    isActive: true,
-    activeOrders: [
-      {
-        orderId: '5',
-        orderNumber: 'LD-241101-019',
-        customerName: 'David Lee',
-        customerPhone: '081900112233',
-        totalPieces: 6,
-        totalWeightKg: 2.1,
-        status: 'READY_FOR_PICKUP',
-        paymentStatus: 'PAID',
-        readyAt: new Date().toISOString(),
-      },
-    ],
-  },
-  {
-    id: 'rack-05',
-    outletId: '',
-    code: 'RAK-S1',
-    name: 'Rak Sepatu & Tas S1',
-    category: 'SEPATU_TAS',
-    capacity: 8,
-    currentCount: 0,
-    locationNote: 'Lantai 2 - Ruang Treatment',
-    isActive: true,
-    activeOrders: [],
-  },
-];
-
 export const LaundryRacksView: React.FC<LaundryRacksViewProps> = ({ activeOutlet }) => {
   const dialog = useDialog();
   const [racks, setRacks] = useState<LaundryRack[]>([]);
@@ -222,16 +99,16 @@ export const LaundryRacksView: React.FC<LaundryRacksViewProps> = ({ activeOutlet
     try {
       setLoading(true);
       const res = await api.getLaundryRacks(activeOutlet?.id);
-      if (res.status === 'success' && Array.isArray(res.data) && res.data.length > 0) {
+      if (res.status === 'success' && Array.isArray(res.data)) {
         setRacks(res.data);
-        setSelectedRack(res.data[0]);
+        setSelectedRack(res.data[0] || null);
       } else {
-        setRacks(INITIAL_MOCK_RACKS);
-        setSelectedRack(INITIAL_MOCK_RACKS[0]);
+        setRacks([]);
+        setSelectedRack(null);
       }
     } catch {
-      setRacks(INITIAL_MOCK_RACKS);
-      setSelectedRack(INITIAL_MOCK_RACKS[0]);
+      setRacks([]);
+      setSelectedRack(null);
     } finally {
       setLoading(false);
     }

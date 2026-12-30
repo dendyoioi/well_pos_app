@@ -527,10 +527,11 @@ export const UsersView: React.FC<UsersViewProps> = ({ activeOutlet, activeBusine
   };
 
   const filteredStaff = staffList.filter((s) => {
+    const q = searchQuery.toLowerCase();
     const matchQuery =
-      s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      s.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (s.userCode && s.userCode.includes(searchQuery));
+      s.name.toLowerCase().includes(q) ||
+      s.email.toLowerCase().includes(q) ||
+      (s.userCode && s.userCode.toLowerCase().includes(q));
 
     const matchRole = roleFilter === 'ALL' || s.role.toUpperCase() === roleFilter.toUpperCase();
     const staffOutletId = s.outletId || s.outlet?.id;
@@ -755,9 +756,16 @@ export const UsersView: React.FC<UsersViewProps> = ({ activeOutlet, activeBusine
                 <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
                   ID Staf {formMode === 'CREATE' && <span className="text-rose-500">*</span>}
                 </label>
-                <span className={`text-[11px] font-mono font-bold ${formData.userCode.length === 5 ? 'text-emerald-700' : 'text-slate-400'}`}>
-                  {formData.userCode.length}/5 digit
-                </span>
+                <div className="flex items-center gap-2">
+                  {formMode === 'EDIT' && formData.userCode && !/^\d{5}$/.test(formData.userCode) && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                      Format Lama (Disarankan 5-Digit)
+                    </span>
+                  )}
+                  <span className={`text-[11px] font-mono font-bold ${/^\d{5}$/.test(formData.userCode) ? 'text-emerald-700' : 'text-slate-400'}`}>
+                    {formData.userCode.length}/5 digit
+                  </span>
+                </div>
               </div>
               <div className="flex items-center gap-2">
                 <div className="relative flex-1">
@@ -765,27 +773,27 @@ export const UsersView: React.FC<UsersViewProps> = ({ activeOutlet, activeBusine
                   <input
                     type="text"
                     inputMode="numeric"
-                    maxLength={5}
-                    pattern="\d{5}"
+                    maxLength={formMode === 'EDIT' && formData.userCode === originalUserCode && !/^\d{5}$/.test(originalUserCode) ? 32 : 5}
+                    pattern={formMode === 'CREATE' || formData.userCode !== originalUserCode ? '\\d{5}' : undefined}
                     value={formData.userCode}
                     onChange={(e) => {
                       const val = e.target.value.replace(/\D/g, '').slice(0, 5);
                       setFormData({ ...formData, userCode: val });
                     }}
-                    placeholder={formMode === 'CREATE' ? 'Contoh: 10001 (Kasir), 20001 (SPV)' : 'ID Staf (5-digit)'}
+                    placeholder={formMode === 'CREATE' ? 'Contoh: 10001 (Kasir), 50001 (SPV)' : 'ID Staf (5-digit)'}
                     className="w-full pl-9 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-mono font-bold text-blue-950 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 tracking-wider"
-                    required
+                    required={formMode === 'CREATE'}
                   />
                 </div>
-                {formMode === 'CREATE' && (
+                {(formMode === 'CREATE' || !/^\d{5}$/.test(formData.userCode)) && (
                   <button
                     type="button"
                     onClick={() => generateRandomStaffId()}
-                    className="px-5 py-3 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 font-bold text-xs rounded-2xl transition-colors shrink-0 shadow-xs flex items-center gap-1.5 cursor-pointer"
+                    className="px-4 sm:px-5 py-3 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 font-bold text-xs rounded-2xl transition-colors shrink-0 shadow-xs flex items-center gap-1.5 cursor-pointer"
                     title="Generate ID 5-Digit Sesuai Peran Otomatis"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-blue-700" />
-                    <span>Acak</span>
+                    <span>{formMode === 'EDIT' ? 'Buat 5-Digit' : 'Acak'}</span>
                   </button>
                 )}
               </div>

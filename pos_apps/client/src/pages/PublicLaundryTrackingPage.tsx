@@ -535,11 +535,14 @@ export const PublicLaundryTrackingPage: React.FC<PublicLaundryTrackingPageProps>
 
             {/* Ringkasan Stepper Status Cucian (3 Langkah Reguler / 4 Langkah Delivery) */}
             {(() => {
-              const NON_PROD_STAGE_KEYS = new Set(['DROP_OFF', 'RACK_STORAGE', 'HANDOVER', 'REWASH']);
+              const NON_PROD_STAGE_KEYS = new Set(['DROP_OFF', 'LABEL', 'RACK_STORAGE', 'HANDOVER', 'REWASH']);
               const stagesList: any[] = Array.isArray(data.stages) ? data.stages : [];
               const stageLogsList: any[] = Array.isArray(data.stageLogs) ? data.stageLogs : [];
               const canonicalCurrent = normalizeStageKey(data.canonicalCurrentStage || data.currentStage);
-              const isPreProduction = !canonicalCurrent || canonicalCurrent === 'DROP_OFF';
+              const isPreProduction =
+                !canonicalCurrent ||
+                canonicalCurrent === 'DROP_OFF' ||
+                (canonicalCurrent === 'LABEL' && !data.isSorted);
               const isCompleted = data.status === 'COMPLETED' || canonicalCurrent === 'HANDOVER';
               const isPostProduction =
                 isCompleted ||

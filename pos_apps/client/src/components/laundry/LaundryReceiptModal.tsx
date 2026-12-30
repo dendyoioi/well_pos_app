@@ -18,12 +18,14 @@ import {
 } from 'lucide-react';
 import type { LaundryQueueOrder } from '../../types/laundry';
 import type { Outlet } from '../../types/outlet';
+import { api, authStorage } from '../../services/api';
 import { useThermalPrinterHub } from '../../hooks/useThermalPrinterHub';
 import { printElementViaThermalIframe } from '../../utils/thermalPrinter';
 import { buildLaundryProductionTagEscPos, buildReceiptEscPos } from '../../utils/escpos';
 import { useDialog } from '../../context/DialogContext';
 import { WhatsAppSendPreviewModal } from '../ui/WhatsAppSendPreviewModal';
 import { generateQrDataUrl } from '../../utils/qrGenerator';
+import { summarizeGarmentUnits } from '../../utils/laundrySorting';
 import {
   formatPaymentMethodLabel,
   getDefaultBankAccount,
@@ -36,6 +38,8 @@ interface LaundryReceiptModalProps {
   order: LaundryQueueOrder | null;
   outlet?: Outlet | null;
   initialTab?: 'RECEIPT' | 'PRODUCTION_TAG';
+  requireDropoffLabel?: boolean;
+  onLabelConfirmed?: (orderId: string) => void;
 }
 
 export const LaundryReceiptModal: React.FC<LaundryReceiptModalProps> = ({
@@ -44,6 +48,8 @@ export const LaundryReceiptModal: React.FC<LaundryReceiptModalProps> = ({
   order,
   outlet,
   initialTab = 'RECEIPT',
+  requireDropoffLabel = false,
+  onLabelConfirmed,
 }) => {
   const dialog = useDialog();
   const [paperSize, setPaperSize] = useState<'58mm' | '80mm'>('58mm');
@@ -53,6 +59,9 @@ export const LaundryReceiptModal: React.FC<LaundryReceiptModalProps> = ({
   const [waPreviewOpen, setWaPreviewOpen] = useState(false);
   const [waPreviewMessage, setWaPreviewMessage] = useState('');
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
+  const [labelConfirmed, setLabelConfirmed] = useState(false);
+  const [confirmingLabel, setConfirmingLabel] = useState(false);
+  const [showUnprintedCloseWarn, setShowUnprintedCloseWarn] = useState(false);
   const [trackingQrDataUrl, setTrackingQrDataUrl] = useState('');
   const [tagQrDataUrl, setTagQrDataUrl] = useState('');
   const receiptPrintRef = useRef<HTMLDivElement>(null);
@@ -100,10 +109,47 @@ export const LaundryReceiptModal: React.FC<LaundryReceiptModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
+      setLabelConfirmed(Boolean(order?.isLabelPrinted));
+      setShowUnprintedCloseWarn(false);
     } else {
       setActionMenuOpen(false);
+      setShowUnprintedCloseWarn(false);
     }
-  }, [isOpen, initialTab]);
+  }, [isOpen, initialTab, order?.id, order?.isLabelPrinted]);
+
+  const confirmDropoffLabelDone = async () => {
+    if (!order || labelConfirmed || confirmingLabel) return;
+    const targetOrderId = order.orderId || order.id;
+    try {
+      setConfirmingLabel(true);
+      const currentUser = authStorage.getUser();
+      const res = await api.advanceLaundryStage(targetOrderId, {
+        nextStage: 'LABEL',
+        action: 'COMPLETE',
+        operatorName: currentUser?.name || 'Kasir Drop-off',
+        notes: 'Label / tag keranjang dicetak & ditempel saat Drop-off',
+      });
+      if (res.status === 'success') {
+        setLabelConfirmed(true);
+        setShowUnprintedCloseWarn(false);
+        onLabelConfirmed?.(targetOrderId);
+        window.dispatchEvent(new CustomEvent('wellpos:laundry_order_created'));
+      }
+    } catch {
+      // Offline / network edge case: keep UI responsive
+    } finally {
+      setConfirmingLabel(false);
+    }
+  };
+
+  const handleRequestClose = () => {
+    if (requireDropoffLabel && !labelConfirmed && !showUnprintedCloseWarn) {
+      setShowUnprintedCloseWarn(true);
+      setActiveTab('PRODUCTION_TAG');
+      return;
+    }
+    onClose();
+  };
 
   useEffect(() => {
     if (!actionMenuOpen) return;
@@ -338,6 +384,9 @@ export const LaundryReceiptModal: React.FC<LaundryReceiptModalProps> = ({
       setPrintStatusMsg('Fallback ke cetak sistem');
       setTimeout(() => setPrintStatusMsg(null), 3000);
     }
+    if (!labelConfirmed) {
+      await confirmDropoffLabelDone();
+    }
   };
 
   const handlePrintRawBt = (type: 'RECEIPT' | 'PRODUCTION_TAG') => {
@@ -353,6 +402,9 @@ export const LaundryReceiptModal: React.FC<LaundryReceiptModalProps> = ({
       printerHub.printViaRawBt(rawBytes);
     } catch {
       window.print();
+    }
+    if (type === 'PRODUCTION_TAG' && !labelConfirmed) {
+      confirmDropoffLabelDone();
     }
   };
 
@@ -472,13 +524,83 @@ Harap simpan pesan tanda terima ini saat pengambilan cucian. Terima kasih!`;
             </div>
 
             <button
-              onClick={onClose}
+              type="button"
+              onClick={handleRequestClose}
               className="text-slate-400 hover:text-slate-600 text-sm font-bold p-1 ml-1 cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
+
+        {/* Banner Wajib Cetak Label Drop-off */}
+        {requireDropoffLabel && (
+          <div
+            className={`px-4 py-2.5 border-b text-xs shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+              labelConfirmed
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : showUnprintedCloseWarn
+                ? 'bg-rose-50 border-rose-200 text-rose-900'
+                : 'bg-amber-50 border-amber-200 text-amber-950'
+            }`}
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <Tag
+                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                  labelConfirmed
+                    ? 'text-emerald-600'
+                    : showUnprintedCloseWarn
+                    ? 'text-rose-600'
+                    : 'text-amber-700'
+                }`}
+              />
+              <div className="min-w-0">
+                {labelConfirmed ? (
+                  <span className="font-bold block">
+                    ✓ Label keranjang selesai dicetak/dikonfirmasi — order siap masuk antrean Sortir &amp; QC.
+                  </span>
+                ) : showUnprintedCloseWarn ? (
+                  <span className="font-bold block">
+                    Wajib Drop-off: Label keranjang belum dicetak! Cetak label di bawah atau konfirmasi jika sudah ditempel manual.
+                  </span>
+                ) : (
+                  <span className="font-bold block">
+                    Wajib Drop-off: Cetak &amp; tempel Label Keranjang (Tag Produksi) sebelum dikirim ke Sortir &amp; QC.
+                  </span>
+                )}
+              </div>
+            </div>
+            {!labelConfirmed ? (
+              <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                <button
+                  type="button"
+                  onClick={handlePrintProductionTag}
+                  disabled={confirmingLabel}
+                  className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-black cursor-pointer transition-colors"
+                >
+                  {confirmingLabel ? 'Menyimpan...' : 'Cetak Label Wajib'}
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmDropoffLabelDone}
+                  disabled={confirmingLabel}
+                  className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-bold cursor-pointer transition-colors"
+                >
+                  Sudah Ditempel
+                </button>
+                {showUnprintedCloseWarn && (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-rose-100 border border-rose-300 text-rose-800 text-[11px] font-bold cursor-pointer transition-colors"
+                  >
+                    Tutup Nanti
+                  </button>
+                )}
+              </div>
+            ) : null}
+          </div>
+        )}
 
         {/* Tab Switcher: Nota Pelanggan vs Tag Produksi */}
         <div className="flex border-b border-slate-200 bg-slate-50 px-4 shrink-0">
@@ -574,16 +696,37 @@ Harap simpan pesan tanda terima ini saat pengambilan cucian. Terima kasih!`;
                     <span className="font-bold text-slate-900 text-right">{order.serviceName}</span>
                   </div>
 
-                  <div className="flex justify-between border-b border-dotted border-slate-300 pb-1">
-                    <span className="text-slate-500 font-bold">Bobot &amp; Helai:</span>
-                    <span className="font-black text-blue-950">
-                      {order.totalWeightKg ? `${order.totalWeightKg} Kg` : '-'} / {order.totalPieces || 0} Pcs
+                  <div className="flex justify-between gap-2 border-b border-dotted border-slate-300 pb-1">
+                    <span className="text-slate-500 font-bold shrink-0">Bobot &amp; Sortir:</span>
+                    <span className="font-black text-blue-950 text-right">
+                      {order.totalWeightKg ? `${order.totalWeightKg} Kg` : '-'}
+                      {order.isSorted ||
+                      (Array.isArray(order.garmentCounts) && order.garmentCounts.length > 0) ||
+                      (order.totalPieces || 0) > 0
+                        ? ` • ${summarizeGarmentUnits(order.garmentCounts, order.totalPieces).formatted}`
+                        : ' • Menunggu Sortir'}
                     </span>
                   </div>
 
+                  {Array.isArray(order.garmentCounts) && order.garmentCounts.length > 0 && (
+                    <div className="p-1.5 rounded bg-emerald-50/80 border border-emerald-200 space-y-0.5 text-[9px]">
+                      <div className="font-black text-emerald-900 uppercase">Rincian Item Sortir:</div>
+                      <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-slate-800">
+                        {order.garmentCounts.map((g, idx) => (
+                          <div key={`${g.type}-${idx}`} className="flex justify-between gap-1">
+                            <span className="truncate">{g.type}</span>
+                            <span className="font-bold shrink-0">
+                              {g.qty} {g.unit || 'Pcs'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex justify-between border-b border-dotted border-slate-300 pb-1">
                     <span className="text-slate-500 font-bold">Aroma Parfum:</span>
-                    <span className="font-bold text-purple-950">{order.perfumeVariant || 'Reguler'}</span>
+                    <span className="font-bold text-purple-950">{order.perfumeVariant || 'Tanpa Parfum'}</span>
                   </div>
 
                   {order.rackCode && (

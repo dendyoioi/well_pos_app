@@ -671,6 +671,16 @@ export const pairDevice = async (req: Request, res: Response) => {
       { expiresIn: JWT_EXPIRES_IN }
     );
 
+    // Token pairing khusus perangkat terpasang (untuk mengambil daftar kasir di layar PIN sebelum login)
+    const pairingToken = jwt.sign(
+      {
+        purpose: 'PAIRED_DEVICE_CASHIERS',
+        tenantId: tenant.id,
+      },
+      JWT_SECRET,
+      { expiresIn: '90d' }
+    );
+
     const subscriptionInfo = await getTenantSubscriptionInfo(tenant.id);
 
     return res.status(200).json({
@@ -684,6 +694,7 @@ export const pairDevice = async (req: Request, res: Response) => {
         },
         outlets: tenant.outlets,
         authorizedBy: authorizedUser.name,
+        pairingToken,
         token,
         user: {
           id: authorizedUser.id,
@@ -718,7 +729,11 @@ export const getPairedOutletCashiers = async (req: Request, res: Response) => {
   try {
     const { outletId } = req.query;
     const queryTenantId = req.query.tenantId as string;
-    const tenantId = (req as any).user?.tenantId || (req as any).tenantId || queryTenantId;
+    const authTenantId = (req as any).user?.tenantId || (req as any).tenantId;
+    if (authTenantId && queryTenantId && authTenantId !== queryTenantId) {
+      return res.status(403).json({ status: 'error', message: 'Tenant ID tidak sesuai dengan sesi/pairing perangkat' });
+    }
+    const tenantId = authTenantId || queryTenantId;
     if (!tenantId || typeof tenantId !== 'string') {
       return res.status(400).json({ status: 'error', message: 'Tenant ID wajib disertakan' });
     }

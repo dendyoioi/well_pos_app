@@ -957,10 +957,10 @@ export const LaundryServicesView: React.FC<LaundryServicesViewProps> = ({ active
                                     type="button"
                                     onClick={() => setOutletPricingModalOpen(true)}
                                     className="w-full sm:w-auto h-10 px-4 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-xs sm:text-sm shadow-2xs active:scale-95 transition-all flex items-center justify-center gap-2 shrink-0 cursor-pointer"
-                                    title="Atur tarif khusus untuk cabang aktif yang berbeda dari master"
+                                    title="Atur tarif khusus untuk Toko / Outlet aktif yang berbeda dari master"
                                 >
                                     <Tags className="w-4 h-4 text-amber-700" />
-                                    <span>Tarif Cabang</span>
+                                    <span>Tarif Toko</span>
                                 </button>
                             )}
                             <button
@@ -1274,7 +1274,7 @@ export const LaundryServicesView: React.FC<LaundryServicesViewProps> = ({ active
                                                         </div>
                                                         {(service as any).priceOverride != null && (
                                                             <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded-md block mt-0.5">
-                                                                Tarif Cabang (Master: Rp {Number((service as any).basePrice).toLocaleString('id-ID')})
+                                                                Tarif Toko (Master: Rp {Number((service as any).basePrice).toLocaleString('id-ID')})
                                                             </span>
                                                         )}
                                                     </div>
@@ -2779,7 +2779,7 @@ export const LaundryServicesView: React.FC<LaundryServicesViewProps> = ({ active
                 }}
             />
 
-            {/* Modal Tarif Khusus Cabang (Core Phase 1) */}
+            {/* Modal Tarif Khusus Toko / Outlet (Core Phase 1) */}
             {outletPricingModalOpen && activeOutlet && (
                 <OutletServicePricingModal
                     isOpen={outletPricingModalOpen}
@@ -2788,7 +2788,7 @@ export const LaundryServicesView: React.FC<LaundryServicesViewProps> = ({ active
                     activeOutletName={activeOutlet.name}
                     onSaved={() => {
                         fetchServices();
-                        showToast('Tarif khusus cabang berhasil diperbarui!');
+                        showToast('Tarif khusus Toko / Outlet berhasil diperbarui!');
                     }}
                 />
             )}

@@ -10,6 +10,7 @@ import { billingService } from '../services/billing.service';
 import { pakasirService } from '../services/pakasir.service';
 import { readPlatformPaymentConfig, readPlatformNotifications } from './platform.controller';
 import { generateCompanyId } from '../utils/companyId.util';
+import { generateNextStaffCode } from '../utils/staffCode.util';
 import { validateBusinessEmail } from '../utils/disposableEmailValidator';
 import { sendVerificationOtpEmail, sendWelcomeAndReceiptEmail, sendTokenTopUpInvoiceEmail } from '../services/mail.service';
 
@@ -698,7 +699,7 @@ export const onboardingClient = async (req: Request, res: Response) => {
       const salt = await bcrypt.genSalt(10);
       const passwordHash = await bcrypt.hash('spv123456', salt);
       const spvPinHash = await bcrypt.hash(spvPin, salt);
-      const userCode = `SPV-${Math.floor(100 + Math.random() * 900)}`;
+      const userCode = await generateNextStaffCode(prisma, tenantId, Role.SUPERVISOR);
 
       createdSpv = await prisma.user.create({
         data: {
@@ -729,7 +730,7 @@ export const onboardingClient = async (req: Request, res: Response) => {
       const salt = await bcrypt.genSalt(10);
       const passwordHash = await bcrypt.hash('kasir123', salt);
       const cashierPinHash = await bcrypt.hash(cashierPin, salt);
-      const userCode = `KSR-${Math.floor(100 + Math.random() * 900)}`;
+      const userCode = await generateNextStaffCode(prisma, tenantId, Role.CASHIER);
 
       createdCashier = await prisma.user.create({
         data: {

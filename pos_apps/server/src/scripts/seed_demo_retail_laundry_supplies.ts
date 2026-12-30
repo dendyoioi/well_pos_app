@@ -243,7 +243,7 @@ async function main() {
 
   const ownerUser = await upsertUser({
     email: 'demo.retail@wellpos.id',
-    userCode: 'OWN001',
+    userCode: '00001',
     name: 'Budi Santoso (Owner)',
     firstName: 'Budi',
     lastName: 'Santoso',
@@ -257,7 +257,7 @@ async function main() {
 
   const spvUser = await upsertUser({
     email: 'spv.retail@wellpos.id',
-    userCode: 'SPV001',
+    userCode: '50001',
     name: 'Dewi Lestari (Supervisor)',
     firstName: 'Dewi',
     lastName: 'Lestari',
@@ -271,7 +271,7 @@ async function main() {
 
   const cashierUser = await upsertUser({
     email: 'kasir.retail@wellpos.id',
-    userCode: 'KSR001',
+    userCode: '10001',
     name: 'Rina Kasir Toko',
     firstName: 'Rina',
     lastName: 'Wijaya',
@@ -284,7 +284,7 @@ async function main() {
 
   await upsertUser({
     email: 'gudang.retail@wellpos.id',
-    userCode: 'GDG001',
+    userCode: '50002',
     name: 'Agus Staf Gudang',
     firstName: 'Agus',
     lastName: 'Pratama',

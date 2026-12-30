@@ -8,7 +8,7 @@ import {
   requestPasswordReset,
   confirmPasswordReset,
 } from '../controllers/auth.controller';
-import { authenticate } from '../middlewares/auth.middleware';
+import { authenticate, authenticatePairedCashiers } from '../middlewares/auth.middleware';
 
 export const authRouter = Router();
 
@@ -47,7 +47,7 @@ authRouter.post('/pair-device', pairDevice);
  * @desc Mengambil daftar staf kasir aktif pada outlet yang terpasang di perangkat ini
  * @security BUG-K1 Fix: Endpoint ini memerlukan token yang valid untuk mencegah enumerasi staf
  */
-authRouter.get('/paired-cashiers', authenticate, getPairedOutletCashiers);
+authRouter.get('/paired-cashiers', authenticatePairedCashiers, getPairedOutletCashiers);
 
 /**
  * @route GET /api/auth/me
