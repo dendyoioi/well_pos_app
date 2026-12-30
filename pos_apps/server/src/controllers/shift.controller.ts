@@ -1159,6 +1159,38 @@ export const getShiftById = async (req: Request, res: Response) => {
       };
     });
 
+    const totalRevenue = cashSales + nonCashSales;
+    const totalOrdersAllCountRows = await prisma.$queryRawUnsafe<any[]>(
+      `SELECT count(*)::int as count FROM "orders"
+       WHERE shift_id = $1 AND order_status NOT IN ('CANCELLED', 'VOIDED');`,
+      id
+    );
+    const totalTransactionsCount = totalOrdersAllCountRows[0]?.count || formattedOrders.length;
+    const avgOrderValue =
+      totalTransactionsCount > 0 ? Math.round(totalRevenue / totalTransactionsCount) : 0;
+
+    const channelMap = new Map<string, { channel: string; count: number; revenue: number }>();
+    for (const o of shiftOrders) {
+      const ch = o.channel || o.orderType || 'DINE_IN';
+      const cur = channelMap.get(ch) || { channel: ch, count: 0, revenue: 0 };
+      cur.count += 1;
+      cur.revenue += Number(o.totalAmount || 0);
+      channelMap.set(ch, cur);
+    }
+    const channelBreakdown = Array.from(channelMap.values()).sort((a, b) => b.revenue - a.revenue);
+
+    const unpaidOrdersForShift = await prisma.order.findMany({
+      where: {
+        shiftId: shift.id,
+        paymentStatus: { in: ['UNPAID', 'PARTIALLY_PAID'] },
+        orderStatus: { notIn: ['CANCELLED', 'VOIDED'] },
+      },
+      select: { totalAmount: true, paidAmount: true },
+    });
+    const totalUnpaidReceivables = unpaidOrdersForShift.reduce((sum, o) => {
+      return sum + Math.max(0, Number(o.totalAmount || 0) - Number(o.paidAmount || 0));
+    }, 0);
+
     return res.status(200).json({
       status: 'success',
       data: {
@@ -1177,8 +1209,13 @@ export const getShiftById = async (req: Request, res: Response) => {
         orders: formattedOrders,
         soldItemsSummary,
         cashMovements,
+        channelBreakdown,
+        receivablesSummary: {
+          unpaidCount: unpaidOrdersForShift.length,
+          totalReceivables: totalUnpaidReceivables,
+        },
         stats: {
-          totalOrders: formattedOrders.length,
+          totalOrders: totalTransactionsCount,
           cashSales,
           qrisSales,
           transferSales,
@@ -1187,7 +1224,11 @@ export const getShiftById = async (req: Request, res: Response) => {
           otherNonCashSales,
           nonCashSales,
           paymentBreakdown,
-          totalRevenue: cashSales + nonCashSales,
+          totalRevenue,
+          avgOrderValue,
+          totalCashOut,
+          totalCashIn,
+          totalDebtCashIn,
         },
       },
     });

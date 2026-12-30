@@ -22,9 +22,14 @@ import {
   Check,
   XCircle,
   Shield,
+  Printer,
+  Zap,
+  Loader2,
+  ArrowLeft,
 } from 'lucide-react';
 import { api } from '../services/api';
 import type { Outlet } from '../types/outlet';
+import type { ZReportData } from '../types/shift';
 import { TablePagination } from '../components/TablePagination';
 import { CurrencyInput } from '../components/ui/CurrencyInput';
 import { computePresetDateRange } from '../utils/date';
@@ -32,6 +37,9 @@ import { checkIsLaundry } from '../utils/businessType';
 import { GlobalAuditTrailPanel } from '../components/enterprise/GlobalAuditTrailPanel';
 import { useDialog } from '../context/DialogContext';
 import { formatPaymentMethodLabel } from '../utils/paymentMethod';
+import { ZReportSlipPrintBody } from '../components/shift/ZReportSlipPrintBody';
+import { printElementViaThermalIframe } from '../utils/thermalPrinter';
+import { useThermalPrinterHub } from '../hooks/useThermalPrinterHub';
 
 export const TARGET_ACCOUNTS_MAP: Record<string, string> = {
   KAS_BESAR: 'Kas Besar / Brankas Pusat',
@@ -63,6 +71,84 @@ const getShiftCashierName = (s: any) =>
 const getShiftOutletName = (s: any) =>
   s.outletName || (typeof s.outlet === 'string' ? s.outlet : s.outlet?.name) || '-';
 
+const buildZReportFromShiftDetail = (detail: any): ZReportData => {
+  const startingCash = Number(detail.startingCash || 0);
+  const cashSales = Number(detail.stats?.cashSales || 0);
+  const qrisSales = Number(detail.stats?.qrisSales || 0);
+  const transferSales = Number(detail.stats?.transferSales ?? detail.stats?.transferSalesTotal ?? 0);
+  const otherNonCash = Number(detail.stats?.otherNonCashSales || 0);
+  const nonCashSales = Number(detail.stats?.nonCashSales ?? qrisSales + transferSales + otherNonCash);
+  const totalRevenue = Number(detail.stats?.totalRevenue ?? cashSales + nonCashSales);
+  const totalCashOut = Number(detail.totalCashOut ?? detail.stats?.totalCashOut ?? 0);
+  const totalCashIn = Number(detail.totalCashIn ?? detail.stats?.totalCashIn ?? 0);
+  const totalDebtCashIn = Number(detail.totalDebtCashIn ?? detail.stats?.totalDebtCashIn ?? 0);
+  const expectedCash =
+    detail.expectedCash != null
+      ? Number(detail.expectedCash)
+      : detail.expectedEnding != null
+      ? Number(detail.expectedEnding)
+      : startingCash + cashSales + totalCashIn + totalDebtCashIn - totalCashOut;
+  const actualCash =
+    detail.actualCash != null
+      ? Number(detail.actualCash)
+      : detail.actualEnding != null
+      ? Number(detail.actualEnding)
+      : expectedCash;
+  const difference =
+    detail.difference != null
+      ? Number(detail.difference)
+      : detail.cashDifference != null
+      ? Number(detail.cashDifference)
+      : actualCash - expectedCash;
+
+  const cashierName =
+    detail.cashierName ||
+    (typeof detail.cashier === 'string' ? detail.cashier : detail.cashier?.name) ||
+    detail.user?.name ||
+    'Kasir';
+  const outletName =
+    detail.outletName ||
+    (typeof detail.outlet === 'string' ? detail.outlet : detail.outlet?.name) ||
+    'Outlet';
+
+  return {
+    reportType: 'Z-REPORT (Laporan Tutup Shift Kasir)',
+    shiftId: detail.id,
+    startTime: detail.startTime,
+    endTime: detail.endTime || detail.updatedAt || detail.startTime,
+    outlet: outletName,
+    cashier: cashierName,
+    cashDrawer: {
+      startingCash,
+      totalCashSales: cashSales,
+      totalCashOut,
+      totalCashIn,
+      totalDebtCashIn,
+      expectedCash,
+      actualCash,
+      difference,
+      differenceLabel:
+        difference === 0 ? 'COCOK (Pas)' : difference > 0 ? 'LEBIH (+)' : 'KURANG (-)',
+    },
+    debtPayments: detail.debtPayments || [],
+    totalDebtCashIn,
+    cashMovements: detail.cashMovements || [],
+    nonCashSummary: {
+      totalQrisSales: qrisSales,
+      totalTransferSales: transferSales,
+      transferSalesCount: Number(detail.stats?.transferSalesCount || 0),
+      totalOtherNonCashSales: otherNonCash,
+      totalNonCashSales: nonCashSales,
+      totalRevenue,
+      avgOrderValue: Number(detail.stats?.avgOrderValue || 0),
+    },
+    receivablesSummary: detail.receivablesSummary,
+    channelBreakdown: detail.channelBreakdown || [],
+    totalTransactions: Number(detail.stats?.totalOrders ?? detail.orders?.length ?? 0),
+    notes: detail.notes || null,
+  };
+};
+
 export const ShiftsAuditView: React.FC<ShiftsAuditViewProps> = ({ activeOutlet, currentUser }) => {
   const dialog = useDialog();
   const isLaundryMode = React.useMemo(() => {
@@ -79,6 +165,13 @@ export const ShiftsAuditView: React.FC<ShiftsAuditViewProps> = ({ activeOutlet, 
     return currentUser?.role === 'CASHIER' && currentUser?.name ? currentUser.name : 'ALL';
   });
   const [selectedShift, setSelectedShift] = useState<any | null>(null);
+  const [zReportModalData, setZReportModalData] = useState<ZReportData | null>(null);
+  const [zReportDetailSource, setZReportDetailSource] = useState<any | null>(null);
+  const [loadingZReportId, setLoadingZReportId] = useState<string | null>(null);
+  const [paperWidth, setPaperWidth] = useState<'58mm' | '80mm'>('58mm');
+  const [printSuccessMsg, setPrintSuccessMsg] = useState<string | null>(null);
+  const [printErrMsg, setPrintErrMsg] = useState<string | null>(null);
+  const printerHub = useThermalPrinterHub();
 
   // Daftar nama kasir unik dari riwayat shift untuk filter
   const cashierOptions = React.useMemo(() => {
@@ -364,6 +457,80 @@ export const ShiftsAuditView: React.FC<ShiftsAuditViewProps> = ({ activeOutlet, 
     } catch (err) {
       console.error('Error fetching shift detail:', err);
     }
+  };
+
+  const handleOpenReprintZReport = async (shiftOrDetail: any) => {
+    const shiftId = shiftOrDetail?.id;
+    if (!shiftId) return;
+    setPrintErrMsg(null);
+    setPrintSuccessMsg(null);
+
+    // Jika detail lengkap sudah tersedia (dari modal Detail Shift), pakai langsung tanpa menumpuk modal
+    if (shiftOrDetail.stats && shiftOrDetail.cashMovements) {
+      const detailSnap = shiftOrDetail;
+      setSelectedShift(null);
+      setZReportDetailSource(detailSnap);
+      setZReportModalData(buildZReportFromShiftDetail(detailSnap));
+      return;
+    }
+
+    setLoadingZReportId(shiftId);
+    try {
+      const res = await api.getShiftById(shiftId);
+      if (res.status === 'success' && res.data) {
+        setSelectedShift(null);
+        setZReportDetailSource(res.data);
+        setZReportModalData(buildZReportFromShiftDetail(res.data));
+      } else {
+        dialog.toast(res.message || 'Gagal memuat data Z-Report shift', 'error');
+      }
+    } catch (err: any) {
+      dialog.toast(err.message || 'Gagal memuat data Z-Report shift', 'error');
+    } finally {
+      setLoadingZReportId(null);
+    }
+  };
+
+  const handleDirectReprintZReport = async () => {
+    if (!zReportModalData) return;
+    setPrintErrMsg(null);
+    setPrintSuccessMsg(null);
+    try {
+      if (!printerHub.isConnected) {
+        const reconnected = await printerHub.tryAutoReconnect();
+        if (!reconnected) {
+          if (printerHub.connectionType === 'usb' && printerHub.isUsbSupported) {
+            const ok = await printerHub.connectUsb();
+            if (!ok) return;
+          } else if (printerHub.isBluetoothSupported) {
+            const ok = await printerHub.connectBluetooth();
+            if (!ok) return;
+          }
+        }
+      }
+
+      const res = await printerHub.printXZReport(zReportModalData, 'Z', {
+        paperSize: paperWidth,
+      });
+
+      if (res.mode === 'bluetooth' || res.mode === 'usb') {
+        setPrintSuccessMsg(
+          `Slip Z-Report Berhasil Dicetak ke Printer ${res.mode === 'bluetooth' ? 'Bluetooth' : 'USB'}!`
+        );
+        setTimeout(() => setPrintSuccessMsg(null), 3500);
+      }
+    } catch (err: any) {
+      setPrintErrMsg(err.message || 'Gagal mencetak ulang Z-Report');
+      setTimeout(() => setPrintErrMsg(null), 4000);
+    }
+  };
+
+  const handleBrowserReprintZReport = () => {
+    if (!zReportModalData) return;
+    printElementViaThermalIframe('z-report-printable', {
+      paperWidth,
+      title: `Cetak Ulang Z-Report #${zReportModalData.shiftId.slice(0, 8)} - ${zReportModalData.outlet}`,
+    });
   };
 
   // Ekspor Data Rekapitulasi Shift Kasir ke File CSV (UTF-8 BOM)
@@ -857,13 +1024,31 @@ export const ShiftsAuditView: React.FC<ShiftsAuditViewProps> = ({ activeOutlet, 
 
                       {/* Action */}
                       <td className="px-5 py-4 text-center whitespace-nowrap">
-                        <button
-                          onClick={() => handleViewDetail(shift.id)}
-                          className="px-3 py-1.5 bg-blue-50 hover:bg-blue-900 text-blue-900 hover:text-white rounded-xl text-xs font-bold transition-all inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>Detail</span>
-                        </button>
+                        <div className="inline-flex items-center justify-center gap-1.5">
+                          <button
+                            onClick={() => handleViewDetail(shift.id)}
+                            className="px-3 py-1.5 bg-blue-50 hover:bg-blue-900 text-blue-900 hover:text-white rounded-xl text-xs font-bold transition-all inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Detail</span>
+                          </button>
+                          {isClosed && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenReprintZReport(shift)}
+                              disabled={loadingZReportId === shift.id}
+                              className="px-3 py-1.5 bg-slate-100 hover:bg-slate-800 text-slate-800 hover:text-white rounded-xl text-xs font-bold transition-all inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              title="Cetak Ulang Slip Tutup Shift (Z-Report)"
+                            >
+                              {loadingZReportId === shift.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Printer className="w-3.5 h-3.5" />
+                              )}
+                              <span>Z-Report</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -992,14 +1177,32 @@ export const ShiftsAuditView: React.FC<ShiftsAuditViewProps> = ({ activeOutlet, 
                     </div>
                   )}
 
-                  {/* Action Button */}
-                  <button
-                    onClick={() => handleViewDetail(shift.id)}
-                    className="w-full py-2.5 bg-blue-50 hover:bg-blue-900 text-blue-900 hover:text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
-                  >
-                    <Eye className="w-4 h-4" />
-                    <span>Lihat Rincian Audit</span>
-                  </button>
+                  {/* Action Buttons */}
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => handleViewDetail(shift.id)}
+                      className="flex-1 py-2.5 bg-blue-50 hover:bg-blue-900 text-blue-900 hover:text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
+                    >
+                      <Eye className="w-4 h-4" />
+                      <span>Lihat Rincian Audit</span>
+                    </button>
+                    {isClosed && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenReprintZReport(shift)}
+                        disabled={loadingZReportId === shift.id}
+                        className="py-2.5 px-3.5 bg-slate-100 hover:bg-slate-800 text-slate-800 hover:text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-50 shrink-0"
+                        title="Cetak Ulang Slip Z-Report"
+                      >
+                        {loadingZReportId === shift.id ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Printer className="w-4 h-4" />
+                        )}
+                        <span>Z-Report</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })
@@ -1982,22 +2185,195 @@ export const ShiftsAuditView: React.FC<ShiftsAuditViewProps> = ({ activeOutlet, 
             </div>
 
             {/* Sticky Action Footer (Safe Area iPhone Compliant) */}
-            <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-3">
+            <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5">
               <div className="text-xs text-slate-500 font-medium hidden sm:block truncate">
                 <span>Shift ID: </span>
                 <strong className="text-slate-800 font-mono">#{selectedShift.id.slice(0, 8)}</strong>
               </div>
-              <button
-                onClick={() => setSelectedShift(null)}
-                className="w-full sm:w-auto px-6 py-2.5 bg-blue-900 hover:bg-blue-950 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-900/20 transition-all cursor-pointer active:scale-95 text-center"
-              >
-                Tutup
-              </button>
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                {isModalClosed && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenReprintZReport(selectedShift)}
+                    className="flex-1 sm:flex-initial px-4 py-2.5 bg-white hover:bg-slate-100 text-blue-900 border border-blue-200 rounded-xl text-xs font-bold transition-all cursor-pointer active:scale-95 flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Printer className="w-4 h-4 shrink-0" />
+                    <span>Cetak Ulang Z-Report</span>
+                  </button>
+                )}
+                <button
+                  onClick={() => setSelectedShift(null)}
+                  className="flex-1 sm:flex-initial px-6 py-2.5 bg-blue-900 hover:bg-blue-950 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-900/20 transition-all cursor-pointer active:scale-95 text-center"
+                >
+                  Tutup
+                </button>
+              </div>
             </div>
           </div>
         </div>
       );
     })()}
+
+      {/* Modal Cetak Ulang Z-Report (Pure Summary Thermal Preview + ESC/POS Print) */}
+      {zReportModalData && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh]">
+            {/* Modal Header */}
+            <div className="bg-gradient-to-r from-blue-950 via-slate-900 to-blue-900 text-white p-4 sm:p-5 flex items-center justify-between gap-3 no-print shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-blue-800/80 flex items-center justify-center text-blue-200 shrink-0">
+                  <Printer className="w-5 h-5 stroke-[2.5]" />
+                </div>
+                <div className="min-w-0">
+                  <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-800/80 text-[10px] font-bold text-blue-200 uppercase tracking-wider mb-0.5">
+                    Shift #{zReportModalData.shiftId.slice(0, 8)}
+                  </div>
+                  <h3 className="font-black text-base text-white truncate">
+                    Cetak Ulang Z-Report
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setZReportModalData(null);
+                  setZReportDetailSource(null);
+                }}
+                className="p-1.5 rounded-xl text-blue-200 hover:text-white hover:bg-blue-800/60 transition-colors cursor-pointer shrink-0"
+                title="Tutup"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Body Preview */}
+            <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 bg-slate-100 flex flex-col items-center">
+              <div className="flex items-center gap-2 mb-4 no-print">
+                <span className="text-xs font-bold text-slate-500">Lebar Kertas:</span>
+                <div className="flex items-center bg-white rounded-xl p-0.5 border border-slate-300 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setPaperWidth('58mm')}
+                    className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                      paperWidth === '58mm'
+                        ? 'bg-blue-900 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    58mm
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaperWidth('80mm')}
+                    className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                      paperWidth === '80mm'
+                        ? 'bg-blue-900 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    80mm
+                  </button>
+                </div>
+              </div>
+
+              <ZReportSlipPrintBody zReportData={zReportModalData} paperWidth={paperWidth} />
+            </div>
+
+            {(printSuccessMsg || printErrMsg) && (
+              <div className="px-4 sm:px-6 pt-3 no-print bg-white">
+                {printSuccessMsg && (
+                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-semibold">
+                    {printSuccessMsg}
+                  </div>
+                )}
+                {printErrMsg && (
+                  <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs font-semibold">
+                    {printErrMsg}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Sticky Footer */}
+            <div className="p-4 sm:px-5 bg-white border-t border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 no-print shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] w-full">
+              <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0">
+                <button
+                  type="button"
+                  onClick={handleBrowserReprintZReport}
+                  className="h-10 px-3 border border-slate-200 hover:border-blue-300 bg-white hover:bg-blue-50/50 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+                  title="Cetak via dialog browser standar"
+                >
+                  <Printer className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>Browser</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDirectReprintZReport}
+                  disabled={printerHub.isPrinting}
+                  className={`h-10 flex-1 sm:flex-initial min-w-0 px-3.5 sm:px-4 rounded-xl text-xs font-black shadow-md transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer active:scale-[0.99] ${
+                    printerHub.isConnected
+                      ? 'bg-blue-900 hover:bg-blue-950 text-white shadow-blue-900/20'
+                      : 'bg-slate-900 hover:bg-slate-800 text-white shadow-slate-900/20'
+                  }`}
+                >
+                  {printerHub.isPrinting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-blue-200 shrink-0" />
+                      <span className="truncate">Mencetak Z-Report...</span>
+                    </>
+                  ) : printerHub.isConnected ? (
+                    <>
+                      <Zap className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span className="truncate">
+                        Cetak {printerHub.connectionType === 'usb' ? 'USB' : 'BT'} ({printerHub.deviceName || paperWidth})
+                      </span>
+                    </>
+                  ) : printerHub.deviceName ? (
+                    <>
+                      <Zap className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span className="truncate">Sambungkan &amp; Cetak</span>
+                    </>
+                  ) : (
+                    <>
+                      <Printer className="w-4 h-4 text-blue-300 shrink-0" />
+                      <span className="truncate">Hubungkan &amp; Cetak ({paperWidth})</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                {zReportDetailSource && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const detail = zReportDetailSource;
+                      setZReportModalData(null);
+                      setZReportDetailSource(null);
+                      setSelectedShift(detail);
+                    }}
+                    className="h-10 flex-1 sm:flex-initial px-3.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                    <span>Rincian</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setZReportModalData(null);
+                    setZReportDetailSource(null);
+                  }}
+                  className="h-10 flex-1 sm:flex-initial px-4 bg-blue-900 hover:bg-blue-950 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-900/20 transition-all flex items-center justify-center cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -294,7 +294,7 @@ export const getCashFlowSummary = async (req: Request, res: Response) => {
     const totalDebtRepayments = debtRepaymentsRows.reduce((sum, r) => sum + Number(r.amount), 0);
 
     // 3. Mutasi Kas Masuk & Kas Keluar Kasir (cash_movements: CASH_IN vs CASH_OUT)
-    const cashMovements = await prisma.cashMovement.findMany({
+    const cashMovementsRaw = await prisma.cashMovement.findMany({
       where: {
         tenantId,
         createdAt: { gte: start, lte: end },
@@ -303,9 +303,32 @@ export const getCashFlowSummary = async (req: Request, res: Response) => {
       include: {
         user: { select: { id: true, name: true } },
         outlet: { select: { id: true, name: true } },
+        shift: {
+          select: {
+            id: true,
+            status: true,
+            startTime: true,
+            endTime: true,
+            user: { select: { id: true, name: true } },
+          },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    const cashMovements = cashMovementsRaw.map((mov) => ({
+      ...mov,
+      shift: mov.shift
+        ? {
+            id: mov.shift.id,
+            status: mov.shift.status,
+            startTime: mov.shift.startTime,
+            endTime: mov.shift.endTime,
+            cashier: mov.shift.user || mov.user || null,
+            user: mov.shift.user || mov.user || null,
+          }
+        : undefined,
+    }));
 
     let totalManualCashIn = 0;
     let totalCashOut = 0;

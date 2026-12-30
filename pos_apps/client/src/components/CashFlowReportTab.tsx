@@ -48,9 +48,21 @@ interface RecentMovementRow {
   amount: number;
   notes?: string | null;
   createdAt: string;
+  user?: {
+    id: string;
+    name: string;
+  };
+  outlet?: {
+    id: string;
+    name: string;
+  };
   shift?: {
     id: string;
+    status?: string;
     cashier?: {
+      name: string;
+    };
+    user?: {
       name: string;
     };
   };
@@ -218,14 +230,18 @@ export const CashFlowReportTab: React.FC<CashFlowReportTabProps> = ({ activeOutl
       [''],
       ['MUTASI KAS TERKINI'],
       ['Waktu', 'Jenis Mutasi', 'Kategori', 'Nominal', 'Kasir / Shift', 'Keterangan'],
-      ...recentMovements.map((m) => [
-        m.createdAt,
-        m.type,
-        m.category || '-',
-        m.amount,
-        m.shift?.cashier?.name || '-',
-        `"${(m.notes || '').replace(/"/g, '""')}"`,
-      ]),
+      ...recentMovements.map((m) => {
+        const cashierLbl = m.shift?.cashier?.name || m.shift?.user?.name || m.user?.name || '-';
+        const shiftSuffix = m.shift?.id ? ` (#${String(m.shift.id).slice(0, 8)})` : '';
+        return [
+          m.createdAt,
+          m.type,
+          m.category || '-',
+          m.amount,
+          `"${cashierLbl}${shiftSuffix}"`,
+          `"${(m.notes || '').replace(/"/g, '""')}"`,
+        ];
+      }),
     ];
 
     const csvContent = '\uFEFF' + rows.map((e) => e.join(',')).join('\n');
@@ -817,7 +833,24 @@ export const CashFlowReportTab: React.FC<CashFlowReportTabProps> = ({ activeOutl
                         </span>
                       </td>
                       <td className="py-3 px-4 font-medium text-slate-700">
-                        {m.shift?.cashier?.name || '-'}
+                        {(() => {
+                          const cashierLabel =
+                            m.shift?.cashier?.name || m.shift?.user?.name || m.user?.name || null;
+                          const shortShiftId = m.shift?.id ? `#${String(m.shift.id).slice(0, 8)}` : null;
+                          if (!cashierLabel && !shortShiftId) {
+                            return <span className="text-slate-400">-</span>;
+                          }
+                          return (
+                            <div className="flex flex-col gap-0.5">
+                              <span className="font-bold text-slate-800">{cashierLabel || '-'}</span>
+                              {shortShiftId && (
+                                <span className="text-[11px] font-mono text-slate-400">
+                                  Shift {shortShiftId}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="py-3 px-4 text-slate-600 max-w-xs truncate">
                         {m.notes || '-'}

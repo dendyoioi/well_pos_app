@@ -555,9 +555,15 @@ export function buildXZReportEscPos(
   builder.align('center');
   builder.line('LEMBAR PENGESAHAN:');
   builder.feed(1);
-  builder.twoColumns('Kasir Bertugas,', 'Supervisor/Owner,');
-  builder.feed(3);
-  builder.twoColumns('(...............)', '(...............)');
+  if (paperSize === '58mm') {
+    builder.twoColumns('Kasir,', 'Spv / Owner,');
+    builder.feed(3);
+    builder.twoColumns('(...........)', '(...........)');
+  } else {
+    builder.twoColumns('Kasir Bertugas,', 'Supervisor/Owner,');
+    builder.feed(3);
+    builder.twoColumns('(...............)', '(...............)');
+  }
 
   // 8. Footer Watermark
   builder.feed(1);
