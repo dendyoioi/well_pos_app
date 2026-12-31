@@ -369,9 +369,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             if (userOutlet) return userOutlet;
           }
 
-          // Jika outlet yang saat ini aktif valid dan BUKAN gudang, pertahankan (agar tidak snap-back saat refetch/edit outlet)
-          if (current && !current.isWarehouse) {
-            const found = outletList.find((o: Outlet) => o.id === current.id && !o.isWarehouse);
+          // Jika outlet yang saat ini aktif masih ada dalam daftar (termasuk Gudang), pertahankan agar tidak snap-back saat refetch
+          if (current) {
+            const found = outletList.find((o: Outlet) => o.id === current.id);
             if (found) return found;
           }
 
@@ -870,6 +870,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           ) : activeTab === 'warehouses' ? (
             <WarehousesView
               activeOutletId={activeOutlet?.id}
+              activeBusiness={activeBusiness}
               onSelectActiveOutlet={(id) => {
                 handleOutletSelect(id);
               }}
@@ -2491,6 +2492,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           ) : activeTab === 'warehouses' ? (
             <WarehousesView
               activeOutletId={activeOutlet?.id}
+              activeBusiness={activeBusiness}
               onSelectActiveOutlet={(id) => {
                 handleOutletSelect(id);
               }}

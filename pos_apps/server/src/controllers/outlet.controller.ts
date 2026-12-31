@@ -246,17 +246,27 @@ export const createOutlet = async (req: Request, res: Response) => {
       });
     }
 
-    // Guardrail: Validasi businessId jika dikirimkan
+    // Guardrail: Validasi businessId jika dikirimkan, atau auto-tautkan ke bisnis tunggal tenant
     let targetBusiness: any = null;
-    if (businessId) {
+    let effectiveBusinessId: string | null = businessId || null;
+    if (effectiveBusinessId) {
       targetBusiness = await prisma.business.findFirst({
-        where: { id: businessId, tenantId },
+        where: { id: effectiveBusinessId, tenantId },
       });
       if (!targetBusiness) {
         return res.status(400).json({
           status: 'error',
           message: 'Bisnis yang dipilih tidak valid atau tidak ditemukan.',
         });
+      }
+    } else {
+      const tenantBusinesses = await prisma.business.findMany({
+        where: { tenantId },
+        take: 2,
+      });
+      if (tenantBusinesses.length === 1) {
+        targetBusiness = tenantBusinesses[0];
+        effectiveBusinessId = targetBusiness.id;
       }
     }
 
@@ -346,16 +356,16 @@ export const createOutlet = async (req: Request, res: Response) => {
         outlet.warehouseId = effectiveWarehouseId;
       }
 
-      if (businessId || effectiveIndustries || operatingHoursConfig !== undefined) {
+      if (effectiveBusinessId || effectiveIndustries || operatingHoursConfig !== undefined) {
         await tx.outlet.update({
           where: { id: outlet.id },
           data: {
-            ...(businessId && { businessId }),
+            ...(effectiveBusinessId && { businessId: effectiveBusinessId }),
             ...(effectiveIndustries && { industries: effectiveIndustries }),
             ...(operatingHoursConfig !== undefined && { operatingHoursConfig: operatingHoursConfig as any }),
           },
         });
-        if (businessId) outlet.businessId = businessId;
+        if (effectiveBusinessId) outlet.businessId = effectiveBusinessId;
         if (effectiveIndustries) outlet.industries = effectiveIndustries;
         if (operatingHoursConfig !== undefined) outlet.operatingHoursConfig = operatingHoursConfig;
       }

@@ -21,15 +21,18 @@ import { useDialog } from '../context/DialogContext';
 import { WhatsAppInput } from '../components/ui';
 import { TablePagination } from '../components/TablePagination';
 import type { Outlet } from '../types/outlet';
+import type { BusinessItem } from '../types/business';
 
 interface WarehousesViewProps {
   activeOutletId?: string;
+  activeBusiness?: BusinessItem | null;
   onSelectActiveOutlet: (outletId: string) => void;
   onWarehousesUpdated?: () => void;
 }
 
 export const WarehousesView: React.FC<WarehousesViewProps> = ({
   activeOutletId,
+  activeBusiness,
   onSelectActiveOutlet,
   onWarehousesUpdated,
 }) => {
@@ -60,7 +63,7 @@ export const WarehousesView: React.FC<WarehousesViewProps> = ({
   const fetchOutlets = async () => {
     setLoading(true);
     try {
-      const res = await api.getOutlets();
+      const res = await api.getOutlets(activeBusiness?.id);
       if (res.status === 'success' && res.data) {
         setOutlets(res.data);
       }
@@ -73,7 +76,7 @@ export const WarehousesView: React.FC<WarehousesViewProps> = ({
 
   useEffect(() => {
     fetchOutlets();
-  }, []);
+  }, [activeBusiness?.id]);
 
   // Filter khusus gudang
   const warehouses = outlets.filter((o) => !!o.isWarehouse);
@@ -140,6 +143,7 @@ export const WarehousesView: React.FC<WarehousesViewProps> = ({
         phone: formData.phone.trim() || undefined,
         isWarehouse: true,
         warehouseId: null,
+        businessId: activeBusiness?.id || undefined,
       } as any);
 
       if (res.status === 'success') {
