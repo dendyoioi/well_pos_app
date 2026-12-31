@@ -32,7 +32,7 @@ import type { RecipeInventoryItem } from '../types/recipe';
 import { INVENTORY_USAGE_LABELS } from '../types/recipe';
 import type { User } from '../types/auth';
 import { TablePagination } from '../components/TablePagination';
-import { CurrencyInput, EmptyState, TableSkeleton } from '../components/ui';
+import { CurrencyInput, EmptyState, SearchableSelect, TableSkeleton } from '../components/ui';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useDialog } from '../context/DialogContext';
 import { formatRupiah } from '../utils/currency';
@@ -1019,46 +1019,44 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
               {/* Header Info Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     Outlet / Gudang Tujuan <span className="text-rose-500">*</span>
                   </label>
-                  <div className="relative">
-                    <select
-                      value={poFormOutletId}
-                      onChange={(e) => setPoFormOutletId(e.target.value)}
-                      required
-                      className="w-full h-10 pl-3.5 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900 appearance-none cursor-pointer"
-                    >
-                      {outlets.map((o) => (
-                        <option key={o.id} value={o.id}>
-                          {o.name} {o.isWarehouse ? '(Gudang)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  </div>
+                  <SearchableSelect
+                    value={poFormOutletId}
+                    onChange={(val) => setPoFormOutletId(val)}
+                    allowEmpty={false}
+                    accentColor="blue"
+                    placeholder="Pilih outlet / gudang..."
+                    searchPlaceholder="Cari lokasi tujuan..."
+                    triggerClassName="h-10 rounded-xl text-xs bg-slate-50 border-slate-200"
+                    options={outlets.map((o) => ({
+                      value: o.id,
+                      label: o.name,
+                      badge: o.isWarehouse ? 'Gudang' : 'Toko',
+                    }))}
+                  />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     Pemasok (Supplier) <span className="text-rose-500">*</span>
                   </label>
-                  <div className="relative">
-                    <select
-                      value={poFormSupplierId}
-                      onChange={(e) => setPoFormSupplierId(e.target.value)}
-                      required
-                      className="w-full h-10 pl-3.5 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900 appearance-none cursor-pointer"
-                    >
-                      <option value="">-- Pilih Pemasok --</option>
-                      {suppliers.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name} ({s.code})
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  </div>
+                  <SearchableSelect
+                    value={poFormSupplierId}
+                    onChange={(val) => setPoFormSupplierId(val)}
+                    allowEmpty={false}
+                    accentColor="blue"
+                    placeholder="Pilih pemasok..."
+                    searchPlaceholder="Cari nama atau kode pemasok..."
+                    emptyMessage="Pemasok tidak ditemukan"
+                    triggerClassName="h-10 rounded-xl text-xs bg-slate-50 border-slate-200"
+                    options={suppliers.map((s) => ({
+                      value: s.id,
+                      label: s.name,
+                      sublabel: s.code || undefined,
+                    }))}
+                  />
                 </div>
 
                 <div>
@@ -1122,24 +1120,29 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({ activeOu
                               Bahan Baku
                             </label>
                             <div className="relative">
-                              <select
-                                value={item.inventoryItemId}
-                                onChange={(e) => handleUpdateItemField(idx, 'inventoryItemId', e.target.value)}
-                                className="w-full h-10 pl-3 pr-8 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 appearance-none cursor-pointer"
-                              >
-                                {inventoryItems.map((it) => {
-                                  const factor = Number(it.purchaseConversionFactor || 1);
-                                  const uomLabel = factor > 1 && it.purchaseUom
+                            <SearchableSelect
+                              value={item.inventoryItemId}
+                              onChange={(val) => handleUpdateItemField(idx, 'inventoryItemId', val)}
+                              allowEmpty={false}
+                              accentColor="blue"
+                              placeholder="Pilih item..."
+                              searchPlaceholder="Cari nama item, satuan, atau peran..."
+                              emptyMessage="Item tidak ditemukan"
+                              triggerClassName="h-10 rounded-xl text-xs bg-white border-slate-200"
+                              options={inventoryItems.map((it) => {
+                                const factor = Number(it.purchaseConversionFactor || 1);
+                                const uomLabel =
+                                  factor > 1 && it.purchaseUom
                                     ? `1 ${it.purchaseUom} = ${factor.toLocaleString('id-ID')} ${it.canonicalUom}`
                                     : it.canonicalUom;
-                                  return (
-                                    <option key={it.id} value={it.id}>
-                                      {it.name} ({uomLabel}) — {INVENTORY_USAGE_LABELS[it.usageType || 'RAW_MATERIAL']}
-                                    </option>
-                                  );
-                                })}
-                              </select>
-                              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                return {
+                                  value: it.id,
+                                  label: it.name,
+                                  sublabel: uomLabel,
+                                  badge: INVENTORY_USAGE_LABELS[it.usageType || 'RAW_MATERIAL'],
+                                };
+                              })}
+                            />
                             </div>
                           </div>
 

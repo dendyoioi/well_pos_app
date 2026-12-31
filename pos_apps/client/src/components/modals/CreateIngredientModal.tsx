@@ -5,14 +5,13 @@ import {
   AlertCircle,
   Save,
   Loader2,
-  ChevronDown,
   Calculator,
   Sparkles,
   CheckCircle2,
   Info,
 } from 'lucide-react';
 import { api } from '../../services/api';
-import { CurrencyInput } from '../ui/CurrencyInput';
+import { CurrencyInput, SearchableSelect } from '../ui';
 import type { RecipeInventoryItem, InventoryUsageType } from '../../types/recipe';
 
 interface CreateIngredientModalProps {
@@ -455,7 +454,7 @@ export const CreateIngredientModal: React.FC<CreateIngredientModalProps> = ({
             {/* Peran / Klasifikasi Item (Opsi B — khusus non-Laundry) */}
             {!isLaundryMode && (
               <div className="space-y-2">
-                <label className="block text-xs font-bold text-slate-700">
+                <label className="block text-xs font-semibold text-slate-700">
                   Peran / Klasifikasi Item <span className="text-rose-500">*</span>
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -474,17 +473,17 @@ export const CreateIngredientModal: React.FC<CreateIngredientModalProps> = ({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-extrabold text-slate-900">{cfg.label}</span>
+                          <span className="text-xs font-bold text-slate-900">{cfg.label}</span>
                           {isSelected && (
                             <span
-                              className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md ${cfg.activeBadgeClass}`}
+                              className={`inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md ${cfg.activeBadgeClass}`}
                             >
                               <CheckCircle2 className="w-3 h-3 shrink-0" />
                               Dipilih
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">{cfg.desc}</p>
+                        <p className="text-[11px] font-normal text-slate-500 mt-0.5 leading-snug">{cfg.desc}</p>
                       </button>
                     );
                   })}
@@ -492,7 +491,7 @@ export const CreateIngredientModal: React.FC<CreateIngredientModalProps> = ({
 
                 {/* Info Kontekstual Peran Aktif */}
                 <div
-                  className={`flex items-start gap-2 px-3 py-2 rounded-xl border text-[11px] font-medium leading-snug ${activeRoleCfg.infoClass}`}
+                  className={`flex items-start gap-2 px-3 py-2 rounded-xl border text-[11px] font-normal leading-snug ${activeRoleCfg.infoClass}`}
                 >
                   <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                   <span>{activeRoleCfg.infoText}</span>
@@ -502,7 +501,7 @@ export const CreateIngredientModal: React.FC<CreateIngredientModalProps> = ({
 
             {/* Nama Item */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 {isLaundryMode ? LAUNDRY_CONFIG.nameLabel : activeRoleCfg.nameLabel}{' '}
                 <span className="text-rose-500">*</span>
               </label>
@@ -514,14 +513,14 @@ export const CreateIngredientModal: React.FC<CreateIngredientModalProps> = ({
                 placeholder={
                   isLaundryMode ? LAUNDRY_CONFIG.namePlaceholder : activeRoleCfg.namePlaceholder
                 }
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 focus:bg-white focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 transition-all"
+                className="w-full h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:bg-white focus:ring-2 focus:ring-blue-900/15 focus:border-blue-900 transition-all outline-none"
               />
             </div>
 
             {/* Kode & Satuan Dasar */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   {isLaundryMode ? LAUNDRY_CONFIG.codeLabel : activeRoleCfg.codeLabel}
                 </label>
                 <input
@@ -531,32 +530,38 @@ export const CreateIngredientModal: React.FC<CreateIngredientModalProps> = ({
                   placeholder={
                     isLaundryMode ? LAUNDRY_CONFIG.codePlaceholder : activeRoleCfg.codePlaceholder
                   }
-                  className="w-full h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 focus:bg-white focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 transition-all"
+                  className="w-full h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:bg-white focus:ring-2 focus:ring-blue-900/15 focus:border-blue-900 transition-all outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 whitespace-nowrap">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5 whitespace-nowrap">
                   {isLaundryMode ? LAUNDRY_CONFIG.uomLabel : activeRoleCfg.uomLabel}{' '}
                   <span className="text-rose-500">*</span>
                 </label>
-                <div className="relative">
-                  <select
-                    value={canonicalUom}
-                    onChange={(e) => setCanonicalUom(e.target.value)}
-                    className="w-full h-10 pl-3.5 pr-10 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 transition-all appearance-none cursor-pointer"
-                  >
-                    {!hasCurrentUomInOptions && canonicalUom && (
-                      <option value={canonicalUom}>{canonicalUom}</option>
-                    )}
-                    {uomOptions.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
-                </div>
+                <SearchableSelect
+                  value={canonicalUom}
+                  onChange={(val) => setCanonicalUom(val)}
+                  allowEmpty={false}
+                  accentColor="blue"
+                  placeholder="Pilih satuan..."
+                  searchPlaceholder="Cari satuan (mis. PCS, BOTOL, GRAM)..."
+                  emptyMessage="Satuan tidak ditemukan"
+                  triggerClassName="h-10 rounded-xl text-sm bg-slate-50 border-slate-200"
+                  options={[
+                    ...(!hasCurrentUomInOptions && canonicalUom
+                      ? [{ value: canonicalUom, label: canonicalUom }]
+                      : []),
+                    ...uomOptions.map((opt) => {
+                      const [code, desc] = opt.label.split(' — ');
+                      return {
+                        value: opt.value,
+                        label: code || opt.value,
+                        sublabel: desc || undefined,
+                      };
+                    }),
+                  ]}
+                />
               </div>
             </div>
 
@@ -568,10 +573,10 @@ export const CreateIngredientModal: React.FC<CreateIngredientModalProps> = ({
                     <Calculator className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <span className="block text-xs font-extrabold text-slate-900">
+                    <span className="block text-xs font-semibold text-slate-900">
                       Gunakan Konversi Satuan Beli (Opsional)
                     </span>
-                    <span className="block text-[11px] text-slate-500">
+                    <span className="block text-[11px] font-normal text-slate-500">
                       Saat ini 1 beli = 1 {canonicalUom}. Aktifkan jika kulakan dalam dus/pack/karton.
                     </span>
                   </div>
@@ -708,7 +713,7 @@ export const CreateIngredientModal: React.FC<CreateIngredientModalProps> = ({
             {/* HPP & Reorder Point */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   {isLaundryMode
                     ? LAUNDRY_CONFIG.costLabel(canonicalUom)
                     : activeRoleCfg.costLabel(canonicalUom)}
@@ -717,15 +722,15 @@ export const CreateIngredientModal: React.FC<CreateIngredientModalProps> = ({
                   value={averageCost}
                   onChange={(val) => setAverageCost(val)}
                   placeholder="0"
-                  inputClassName="h-10 py-2 bg-slate-50 border-slate-200 rounded-xl text-sm font-bold text-slate-900 focus:bg-white focus:border-blue-900 focus:ring-2 focus:ring-blue-900/15"
+                  inputClassName="h-10 pl-14 py-2 bg-slate-50 border-slate-200 rounded-xl text-sm font-medium text-slate-900 focus:bg-white focus:border-blue-900 focus:ring-2 focus:ring-blue-900/15"
                 />
-                <p className="text-[11px] text-slate-400 mt-1">
+                <p className="text-[11px] font-normal text-slate-500 mt-1">
                   {isLaundryMode ? LAUNDRY_CONFIG.costHelper : activeRoleCfg.costHelper}
                 </p>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Batas Alert Stok Minimum ({canonicalUom})
                 </label>
                 <input
@@ -733,9 +738,9 @@ export const CreateIngredientModal: React.FC<CreateIngredientModalProps> = ({
                   min="0"
                   value={reorderPoint}
                   onChange={(e) => setReorderPoint(Number(e.target.value))}
-                  className="w-full h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 focus:bg-white focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 transition-all"
+                  className="w-full h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 focus:bg-white focus:ring-2 focus:ring-blue-900/15 focus:border-blue-900 transition-all outline-none"
                 />
-                <p className="text-[11px] text-slate-400 mt-1">
+                <p className="text-[11px] font-normal text-slate-500 mt-1">
                   Peringatan saat stok mulai menipis
                 </p>
               </div>
@@ -744,7 +749,7 @@ export const CreateIngredientModal: React.FC<CreateIngredientModalProps> = ({
             {/* Saldo Stok Awal (hanya saat tambah baru) */}
             {!isEditing && (
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Saldo Stok Awal di Lokasi Aktif ({canonicalUom})
                 </label>
                 <div className="relative">
@@ -754,14 +759,14 @@ export const CreateIngredientModal: React.FC<CreateIngredientModalProps> = ({
                     value={initialStock}
                     onChange={(e) => setInitialStock(Number(e.target.value))}
                     placeholder="0 jika belum ada fisik di gudang/toko"
-                    className="w-full h-10 pl-3.5 pr-16 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 focus:bg-white focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 transition-all"
+                    className="w-full h-10 pl-3.5 pr-16 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:bg-white focus:ring-2 focus:ring-blue-900/15 focus:border-blue-900 transition-all outline-none"
                   />
-                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 pointer-events-none">
+                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-400 pointer-events-none">
                     {canonicalUom}
                   </span>
                 </div>
                 {conversionEnabled && factorNumber > 1 && initialStock > 0 && (
-                  <p className="text-[11px] text-blue-700 font-semibold mt-1">
+                  <p className="text-[11px] text-blue-700 font-medium mt-1">
                     Setara dengan {(initialStock / factorNumber).toFixed(2)} {purchaseUom}
                   </p>
                 )}

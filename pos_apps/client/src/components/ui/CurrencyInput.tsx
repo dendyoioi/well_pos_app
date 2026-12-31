@@ -73,6 +73,7 @@ export const CurrencyInput: React.FC<CurrencyInputProps> = ({
   const hasCustomPr = /\bpr-/.test(inputClassName);
   const hasCustomPy = /\bpy-/.test(inputClassName);
   const hasCustomTextSize = /\btext-(xs|sm|base|lg|xl|2xl|3xl|\[)/.test(inputClassName);
+  const hasCustomWeight = /\bfont-(normal|medium|semibold|bold|extrabold|black)/.test(inputClassName);
   const hasCustomRounded = /\brounded(-|\b)/.test(inputClassName);
   const defaultPl = prefix ? 'pl-16' : 'pl-3.5';
 
@@ -112,7 +113,7 @@ export const CurrencyInput: React.FC<CurrencyInputProps> = ({
             hasCustomPl ? '' : defaultPl
           } ${hasCustomPr ? '' : 'pr-3.5'} ${hasCustomPy ? '' : 'py-2.5'} ${
             hasCustomTextSize ? '' : 'text-sm'
-          } font-semibold transition-all outline-none placeholder:text-slate-400 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed ${inputClassName}`}
+          } ${hasCustomWeight ? '' : 'font-semibold'} transition-all outline-none placeholder:text-slate-400 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed ${inputClassName}`}
         />
       </div>
       {error ? (

@@ -29,7 +29,7 @@ import type { Outlet } from '../types/outlet';
 import type { RecipeInventoryItem } from '../types/recipe';
 import { TablePagination } from '../components/TablePagination';
 import { ConfirmModal } from '../components/ConfirmModal';
-import { EmptyState, TableSkeleton } from '../components/ui';
+import { EmptyState, SearchableSelect, TableSkeleton } from '../components/ui';
 import { useDialog } from '../context/DialogContext';
 import { downloadTransferNotePdf } from '../utils/procurementPdf';
 
@@ -885,47 +885,45 @@ export const StockTransfersView: React.FC<StockTransfersViewProps> = ({ activeOu
               {/* Location Selector Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     Lokasi Asal Pengiriman <span className="text-rose-500">*</span>
                   </label>
-                  <div className="relative">
-                    <select
-                      value={sourceOutletId}
-                      onChange={(e) => setSourceOutletId(e.target.value)}
-                      required
-                      className="w-full h-10 pl-3.5 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900 appearance-none cursor-pointer"
-                    >
-                      {outlets.map((o) => (
-                        <option key={o.id} value={o.id}>
-                          {o.name} {o.isWarehouse ? '(Gudang)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  </div>
+                  <SearchableSelect
+                    value={sourceOutletId}
+                    onChange={(val) => setSourceOutletId(val)}
+                    allowEmpty={false}
+                    accentColor="blue"
+                    placeholder="Pilih lokasi asal..."
+                    searchPlaceholder="Cari toko / gudang asal..."
+                    triggerClassName="h-10 rounded-xl text-xs bg-slate-50 border-slate-200"
+                    options={outlets.map((o) => ({
+                      value: o.id,
+                      label: o.name,
+                      badge: o.isWarehouse ? 'Gudang' : 'Toko',
+                    }))}
+                  />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     Lokasi Tujuan Penerimaan <span className="text-rose-500">*</span>
                   </label>
-                  <div className="relative">
-                    <select
-                      value={targetOutletId}
-                      onChange={(e) => setTargetOutletId(e.target.value)}
-                      required
-                      className="w-full h-10 pl-3.5 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900 appearance-none cursor-pointer"
-                    >
-                      {outlets
-                        .filter((o) => o.id !== sourceOutletId)
-                        .map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {o.name} {o.isWarehouse ? '(Gudang)' : ''}
-                          </option>
-                        ))}
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  </div>
+                  <SearchableSelect
+                    value={targetOutletId}
+                    onChange={(val) => setTargetOutletId(val)}
+                    allowEmpty={false}
+                    accentColor="blue"
+                    placeholder="Pilih lokasi tujuan..."
+                    searchPlaceholder="Cari toko / gudang tujuan..."
+                    triggerClassName="h-10 rounded-xl text-xs bg-slate-50 border-slate-200"
+                    options={outlets
+                      .filter((o) => o.id !== sourceOutletId)
+                      .map((o) => ({
+                        value: o.id,
+                        label: o.name,
+                        badge: o.isWarehouse ? 'Gudang' : 'Toko',
+                      }))}
+                  />
                 </div>
               </div>
 
@@ -985,23 +983,24 @@ export const StockTransfersView: React.FC<StockTransfersViewProps> = ({ activeOu
                           className="p-3.5 bg-slate-50/80 border border-slate-200 rounded-2xl grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
                         >
                           <div className="sm:col-span-7">
-                            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
-                              Pilih Bahan Baku
+                            <label className="block text-[10px] font-semibold text-slate-500 uppercase mb-1">
+                              Pilih Item Persediaan
                             </label>
-                            <div className="relative">
-                              <select
-                                value={item.inventoryItemId}
-                                onChange={(e) => handleUpdateItem(idx, 'inventoryItemId', e.target.value)}
-                                className="w-full h-10 pl-2.5 pr-8 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 appearance-none cursor-pointer"
-                              >
-                                {sourceItems.map((it) => (
-                                  <option key={it.id} value={it.id}>
-                                    {it.name} (Tersedia: {it.stock ?? it.warehouseStock ?? 0} {it.canonicalUom})
-                                  </option>
-                                ))}
-                              </select>
-                              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                            </div>
+                            <SearchableSelect
+                              value={item.inventoryItemId}
+                              onChange={(val) => handleUpdateItem(idx, 'inventoryItemId', val)}
+                              allowEmpty={false}
+                              accentColor="blue"
+                              placeholder="Pilih item..."
+                              searchPlaceholder="Cari nama atau kode item..."
+                              emptyMessage="Item tidak ditemukan"
+                              triggerClassName="h-10 rounded-xl text-xs bg-white border-slate-200"
+                              options={sourceItems.map((it) => ({
+                                value: it.id,
+                                label: it.name,
+                                sublabel: `Tersedia: ${Number(it.stock ?? it.warehouseStock ?? 0).toLocaleString('id-ID')} ${it.canonicalUom}`,
+                              }))}
+                            />
                           </div>
 
                           <div className="sm:col-span-3">

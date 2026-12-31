@@ -14,7 +14,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { api, enterpriseCore4Api } from '../../services/api';
-import { CurrencyInput } from '../ui';
+import { CurrencyInput, SearchableSelect } from '../ui';
 import { useDialog } from '../../context/DialogContext';
 import { formatRupiah } from '../../utils/currency';
 import type { ApprovalFlowRule } from '../../types/enterprise_core4';
@@ -401,24 +401,25 @@ export const ApprovalLinePanel: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Atau User Spesifik (Opsional)
                   </label>
-                  <div className="relative">
-                    <select
-                      value={rule.approverUserId || ''}
-                      onChange={(e) => handleUpdateRule(idx, { approverUserId: e.target.value || null })}
-                      className="w-full h-10 pl-3 pr-10 appearance-none bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900 cursor-pointer"
-                    >
-                      <option value="">— Siapa saja sesuai peran —</option>
-                      {staffList.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name} ({u.role})
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
-                  </div>
+                  <SearchableSelect
+                    value={rule.approverUserId || ''}
+                    onChange={(val) => handleUpdateRule(idx, { approverUserId: val || null })}
+                    allowEmpty
+                    emptyLabel="— Siapa saja sesuai peran —"
+                    accentColor="blue"
+                    placeholder="— Siapa saja sesuai peran —"
+                    searchPlaceholder="Cari nama staf atau peran..."
+                    emptyMessage="Staf tidak ditemukan"
+                    triggerClassName="h-10 rounded-xl text-xs bg-slate-50 border-slate-200"
+                    options={staffList.map((u) => ({
+                      value: u.id,
+                      label: u.name,
+                      badge: u.role,
+                    }))}
+                  />
                 </div>
 
                 <div>
