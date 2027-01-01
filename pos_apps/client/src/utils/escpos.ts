@@ -534,9 +534,9 @@ export function buildXZReportEscPos(
     reportData.transactionSummary?.totalOrders ??
     0
   );
+  builder.divider('-');
+  builder.twoColumns('Jumlah Transaksi:', `${totalTx} Nota`);
   if (totalTx > 0) {
-    builder.divider('-');
-    builder.twoColumns('Jumlah Transaksi:', `${totalTx} Nota`);
     const avgTicket = Math.round(totalRevenue / totalTx);
     builder.twoColumns('Rata-rata per Nota:', `Rp ${avgTicket.toLocaleString('id-ID')}`);
   }

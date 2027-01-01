@@ -40,6 +40,7 @@ import { formatPaymentMethodLabel } from '../utils/paymentMethod';
 import { ZReportSlipPrintBody } from '../components/shift/ZReportSlipPrintBody';
 import { printElementViaThermalIframe } from '../utils/thermalPrinter';
 import { useThermalPrinterHub } from '../hooks/useThermalPrinterHub';
+import { downloadShiftDetailPdf } from '../utils/shiftDetailPdf';
 
 export const TARGET_ACCOUNTS_MAP: Record<string, string> = {
   KAS_BESAR: 'Kas Besar / Brankas Pusat',
@@ -2190,7 +2191,16 @@ export const ShiftsAuditView: React.FC<ShiftsAuditViewProps> = ({ activeOutlet, 
                 <span>Shift ID: </span>
                 <strong className="text-slate-800 font-mono">#{selectedShift.id.slice(0, 8)}</strong>
               </div>
-              <div className="flex items-center gap-2 w-full sm:w-auto">
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => downloadShiftDetailPdf(selectedShift)}
+                  className="flex-1 sm:flex-initial px-4 py-2.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold transition-all cursor-pointer active:scale-95 flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  title="Unduh rincian shift & daftar transaksi per nota dalam format A4 PDF"
+                >
+                  <FileText className="w-4 h-4 shrink-0 text-slate-600" />
+                  <span>Ekspor PDF (A4)</span>
+                </button>
                 {isModalClosed && (
                   <button
                     type="button"

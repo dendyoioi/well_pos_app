@@ -28,6 +28,12 @@ export const ZReportSlipPrintBody: React.FC<ZReportSlipPrintBodyProps> = ({
 
       {/* Meta */}
       <div className="space-y-1 text-[11px] border-b border-dashed border-slate-300 pb-3">
+        {zReportData.shiftId && (
+          <div className="flex justify-between">
+            <span className="text-slate-500">ID Shift:</span>
+            <span className="font-bold">#{String(zReportData.shiftId).slice(0, 8)}</span>
+          </div>
+        )}
         <div className="flex justify-between">
           <span className="text-slate-500">Kasir:</span>
           <span className="font-bold">
