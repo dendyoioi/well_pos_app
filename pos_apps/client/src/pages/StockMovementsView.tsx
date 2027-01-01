@@ -9,6 +9,7 @@ import {
   Store,
   User,
   Download,
+  FileText,
   AlertTriangle,
   RotateCcw,
   ChefHat,
@@ -16,6 +17,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { api, authStorage } from '../services/api';
+import { downloadStockMovementsPdf } from '../utils/procurementPdf';
 import { checkIsLaundry } from '../utils/businessType';
 import { TablePagination } from '../components/TablePagination';
 import { EmptyState, TableSkeleton } from '../components/ui';
@@ -326,6 +328,82 @@ export const StockMovementsView: React.FC<StockMovementsViewProps> = ({ activeOu
     document.body.removeChild(link);
   };
 
+  // PDF Export Utility
+  const handleExportPDF = () => {
+    if (filteredMovements.length === 0) return;
+
+    const outletLabel =
+      selectedOutletId === 'ALL'
+        ? 'Semua Lokasi'
+        : outlets.find((o) => o.id === selectedOutletId)?.name || 'Lokasi Dipilih';
+
+    const typeLabels: Record<string, string> = {
+      ALL: 'Semua Tipe',
+      SALE_OUT: 'Penjualan Kasir',
+      PURCHASE_IN: 'Stok Masuk (PO)',
+      TRANSFER_IN: 'Mutasi Masuk Toko',
+      TRANSFER_OUT: 'Mutasi Keluar Toko',
+      ADJUSTMENT: 'Stock Opname',
+      DAMAGE_OUT: 'Rusak / Kadaluarsa',
+      PRODUCTION_OUTPUT: isLaundryMode ? 'Pemakaian Cuci' : 'Resep Dapur (BOM)',
+      SALE_VOID: 'Retur / Batal Kasir',
+    };
+
+    const periodLabels: Record<string, string> = {
+      ALL: 'Semua Periode',
+      TODAY: 'Hari Ini',
+      '7D': '7 Hari Terakhir',
+      '30D': '30 Hari Terakhir',
+      THIS_MONTH: 'Bulan Ini',
+    };
+
+    const tabLabel =
+      itemTypeTab === 'ALL'
+        ? 'Semua Mutasi'
+        : itemTypeTab === 'INGREDIENTS'
+        ? isLaundryMode
+          ? 'Bahan Cuci'
+          : 'Bahan Baku'
+        : isLaundryMode
+        ? 'Produk Retail'
+        : 'Produk Jadi';
+
+    downloadStockMovementsPdf({
+      rows: filteredMovements.map((m) => {
+        const badge = getBadgeType(m.type);
+        const dateStr = new Date(m.createdAt).toLocaleString('id-ID', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        const outletName = m.outlet?.name || outlets.find((o) => o.id === m.outletId)?.name || '-';
+        return {
+          createdAt: dateStr,
+          itemName: m.product?.name || 'Item Dihapus',
+          sku: m.product?.sku || '-',
+          outletName,
+          typeLabel: badge.label,
+          quantity: Number(m.quantity || 0),
+          unit: m.product?.unit || 'PCS',
+          stockBefore: m.stockBefore !== undefined && m.stockBefore !== null ? Number(m.stockBefore).toLocaleString('id-ID') : '-',
+          stockAfter: m.stockAfter !== undefined && m.stockAfter !== null ? Number(m.stockAfter).toLocaleString('id-ID') : '-',
+          actorName: m.user?.name || 'Sistem',
+          notes: m.notes || '-',
+        };
+      }),
+      metrics,
+      filters: {
+        outletLabel,
+        typeLabel: typeLabels[typeFilter] || typeFilter,
+        periodLabel: periodLabels[dateFilter] || dateFilter,
+        tabLabel,
+        searchQuery,
+      },
+    });
+  };
+
   return (
     <div className="space-y-4">
       {/* Header Ringkas */}
@@ -341,16 +419,29 @@ export const StockMovementsView: React.FC<StockMovementsViewProps> = ({ activeOu
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleExportCSV}
-          disabled={filteredMovements.length === 0}
-          className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap self-start sm:self-auto"
-          title="Unduh data mutasi format Excel/CSV"
-        >
-          <Download className="w-3.5 h-3.5 shrink-0" />
-          <span>Ekspor CSV</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={handleExportCSV}
+            disabled={filteredMovements.length === 0}
+            className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap"
+            title="Unduh data mutasi format Excel/CSV"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span>Ekspor CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportPDF}
+            disabled={filteredMovements.length === 0}
+            className="h-9 px-3.5 rounded-xl bg-blue-900 hover:bg-blue-800 active:scale-95 text-white text-xs font-bold shadow-sm transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap"
+            title="Unduh laporan mutasi format PDF A4 Landscape"
+          >
+            <FileText className="w-3.5 h-3.5 shrink-0" />
+            <span>Ekspor PDF</span>
+          </button>
+        </div>
       </div>
 
       {/* Tab Underline Bersih */}

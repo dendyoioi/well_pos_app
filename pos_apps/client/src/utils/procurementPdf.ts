@@ -341,3 +341,255 @@ export function downloadTransferNotePdf(transfer: StockTransfer): void {
 
   doc.save(`SuratJalan-${transfer.transferNumber.replace(/[/\\:*?"<>|]/g, '-')}.pdf`);
 }
+
+export interface StockMovementPdfRow {
+  createdAt: string;
+  itemName: string;
+  sku: string;
+  outletName: string;
+  typeLabel: string;
+  quantity: number;
+  unit: string;
+  stockBefore: string;
+  stockAfter: string;
+  actorName: string;
+  notes: string;
+}
+
+export interface StockMovementsPdfInput {
+  rows: StockMovementPdfRow[];
+  metrics: {
+    totalRecords: number;
+    totalInflow: number;
+    totalOutflow: number;
+    totalAdjustments: number;
+  };
+  filters: {
+    outletLabel: string;
+    typeLabel: string;
+    periodLabel: string;
+    tabLabel: string;
+    searchQuery?: string;
+  };
+}
+
+/**
+ * Unduh laporan Riwayat & Kartu Mutasi Stok format A4 Landscape (PDF).
+ */
+export function downloadStockMovementsPdf(input: StockMovementsPdfInput): void {
+  const { rows, metrics, filters } = input;
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth(); // 297
+  const pageHeight = doc.internal.pageSize.getHeight(); // 210
+  const margin = 12;
+  const contentWidth = pageWidth - margin * 2; // 273
+
+  const drawHeader = () => {
+    doc.setFillColor(30, 58, 138); // Deep Navy blue-900
+    doc.rect(0, 0, pageWidth, 24, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(14);
+    doc.text('LAPORAN RIWAYAT MUTASI STOK', margin, 10.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.text('Well POS • Audit Trail Persediaan & Logistik', margin, 17);
+
+    const printedAt = new Date().toLocaleString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.text(`Dicetak: ${printedAt}`, pageWidth - margin, 10.5, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.text(`Kategori: ${filters.tabLabel}`, pageWidth - margin, 17, { align: 'right' });
+  };
+
+  // Definisi kolom (total = 273 mm)
+  const cols = [
+    { label: 'WAKTU', x: margin, w: 28, align: 'left' as const },
+    { label: 'ITEM & SKU', x: margin + 28, w: 54, align: 'left' as const },
+    { label: 'LOKASI', x: margin + 82, w: 34, align: 'left' as const },
+    { label: 'TIPE MUTASI', x: margin + 116, w: 36, align: 'left' as const },
+    { label: 'QTY', x: margin + 152, w: 22, align: 'right' as const },
+    { label: 'SEBELUM -> SESUDAH', x: margin + 174, w: 31, align: 'center' as const },
+    { label: 'PETUGAS', x: margin + 205, w: 24, align: 'left' as const },
+    { label: 'CATATAN', x: margin + 229, w: 44, align: 'left' as const },
+  ];
+
+  const drawTableHeader = (startY: number): number => {
+    doc.setFillColor(241, 245, 249);
+    doc.rect(margin, startY, contentWidth, 7.5, 'F');
+    doc.setDrawColor(203, 213, 225);
+    doc.line(margin, startY, pageWidth - margin, startY);
+    doc.line(margin, startY + 7.5, pageWidth - margin, startY + 7.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.8);
+    doc.setTextColor(51, 65, 85);
+    cols.forEach((c) => {
+      if (c.align === 'right') {
+        doc.text(c.label, c.x + c.w - 1.5, startY + 5, { align: 'right' });
+      } else if (c.align === 'center') {
+        doc.text(c.label, c.x + c.w / 2, startY + 5, { align: 'center' });
+      } else {
+        doc.text(c.label, c.x + 1.5, startY + 5);
+      }
+    });
+    return startY + 7.5;
+  };
+
+  drawHeader();
+
+  // Filter metadata strip
+  let y = 30;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  doc.setTextColor(71, 85, 105);
+  const filterParts = [
+    `Lokasi: ${filters.outletLabel}`,
+    `Tipe: ${filters.typeLabel}`,
+    `Periode: ${filters.periodLabel}`,
+  ];
+  if (filters.searchQuery?.trim()) {
+    filterParts.push(`Pencarian: "${filters.searchQuery.trim()}"`);
+  }
+  doc.text(filterParts.join('   |   '), margin, y);
+  y += 5;
+
+  // Compact KPI cards (4 boxes across 273 mm)
+  const kpiGap = 4;
+  const kpiW = (contentWidth - kpiGap * 3) / 4;
+  const kpis = [
+    { label: 'TOTAL MUTASI', value: metrics.totalRecords.toLocaleString('id-ID'), color: [15, 23, 42] as const },
+    { label: 'STOK MASUK', value: `+${metrics.totalInflow.toLocaleString('id-ID')}`, color: [4, 120, 87] as const },
+    { label: 'STOK KELUAR', value: `-${metrics.totalOutflow.toLocaleString('id-ID')}`, color: [225, 29, 72] as const },
+    { label: 'OPNAME / KOREKSI', value: metrics.totalAdjustments.toLocaleString('id-ID'), color: [180, 83, 9] as const },
+  ];
+  kpis.forEach((k, idx) => {
+    const kx = margin + idx * (kpiW + kpiGap);
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(kx, y, kpiW, 13, 2, 2, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(k.label, kx + 3.5, y + 4.5);
+    doc.setFontSize(10.5);
+    doc.setTextColor(k.color[0], k.color[1], k.color[2]);
+    doc.text(k.value, kx + 3.5, y + 10.2);
+  });
+  y += 18;
+
+  y = drawTableHeader(y);
+
+  // Table rows
+  rows.forEach((row, idx) => {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+
+    const itemLines = doc.splitTextToSize(row.itemName, cols[1].w - 3);
+    const outletLines = doc.splitTextToSize(row.outletName, cols[2].w - 3);
+    const typeLines = doc.splitTextToSize(row.typeLabel, cols[3].w - 3);
+    const actorLines = doc.splitTextToSize(row.actorName, cols[6].w - 3);
+    const noteLines = doc.splitTextToSize(row.notes || '-', cols[7].w - 3);
+
+    const maxLines = Math.max(
+      itemLines.length + 1, // +1 untuk SKU di bawah nama
+      outletLines.length,
+      typeLines.length,
+      actorLines.length,
+      noteLines.length,
+      1
+    );
+    const rowHeight = Math.max(7.5, maxLines * 3.3 + 2.8);
+
+    if (y + rowHeight > pageHeight - 14) {
+      doc.addPage('a4', 'landscape');
+      drawHeader();
+      y = drawTableHeader(30);
+    }
+
+    if (idx % 2 === 1) {
+      doc.setFillColor(248, 250, 252);
+      doc.rect(margin, y, contentWidth, rowHeight, 'F');
+    }
+
+    const textY = y + 4.1;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(51, 65, 85);
+    doc.text(row.createdAt, cols[0].x + 1.5, textY);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(itemLines, cols[1].x + 1.5, textY);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.1);
+    doc.setTextColor(100, 116, 139);
+    doc.text(row.sku, cols[1].x + 1.5, textY + itemLines.length * 3.3);
+
+    doc.setFontSize(6.8);
+    doc.setTextColor(51, 65, 85);
+    doc.text(outletLines, cols[2].x + 1.5, textY);
+    doc.text(typeLines, cols[3].x + 1.5, textY);
+
+    const isPositive = row.quantity > 0;
+    const isNegative = row.quantity < 0;
+    doc.setFont('helvetica', 'bold');
+    if (isPositive) doc.setTextColor(4, 120, 87);
+    else if (isNegative) doc.setTextColor(225, 29, 72);
+    else doc.setTextColor(51, 65, 85);
+    const qtyPrefix = isPositive ? '+' : '';
+    doc.text(
+      `${qtyPrefix}${row.quantity.toLocaleString('id-ID')} ${row.unit}`,
+      cols[4].x + cols[4].w - 1.5,
+      textY,
+      { align: 'right' }
+    );
+
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(71, 85, 105);
+    doc.text(
+      `${row.stockBefore} -> ${row.stockAfter}`,
+      cols[5].x + cols[5].w / 2,
+      textY,
+      { align: 'center' }
+    );
+
+    doc.setTextColor(51, 65, 85);
+    doc.text(actorLines, cols[6].x + 1.5, textY);
+    doc.setTextColor(71, 85, 105);
+    doc.text(noteLines, cols[7].x + 1.5, textY);
+
+    doc.setDrawColor(226, 232, 240);
+    doc.line(margin, y + rowHeight, pageWidth - margin, y + rowHeight);
+    y += rowHeight;
+  });
+
+  // Footer page numbers on all pages
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(148, 163, 184);
+    doc.text(
+      'Well POS — Laporan Riwayat Mutasi Stok',
+      margin,
+      pageHeight - 6
+    );
+    doc.text(
+      `Halaman ${p} dari ${totalPages}`,
+      pageWidth - margin,
+      pageHeight - 6,
+      { align: 'right' }
+    );
+  }
+
+  doc.save(`kartu_mutasi_stok_${new Date().toISOString().slice(0, 10)}.pdf`);
+}
