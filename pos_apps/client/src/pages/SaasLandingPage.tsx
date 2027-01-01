@@ -204,6 +204,8 @@ export const SaasLandingPage: React.FC<SaasLandingPageProps> = ({
 
     const invoiceNum = registerSuccessData.payment.invoiceNumber;
     let isMounted = true;
+    const pollStartedAt = Date.now();
+    const MAX_POLL_DURATION_MS = 15 * 60 * 1000; // Hentikan auto-polling setelah 15 menit (hemat egress)
 
     const checkRegistrationStatus = async () => {
       try {
@@ -219,13 +221,19 @@ export const SaasLandingPage: React.FC<SaasLandingPageProps> = ({
     };
 
     const interval = setInterval(() => {
+      if (Date.now() - pollStartedAt >= MAX_POLL_DURATION_MS) {
+        clearInterval(interval);
+        return;
+      }
       if (typeof document !== 'undefined' && document.hidden) return; // Hemat bandwidth saat tab tidak aktif
       checkRegistrationStatus();
-    }, 4000);
+    }, 5000);
 
     const handleVisibility = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
-        checkRegistrationStatus();
+        if (Date.now() - pollStartedAt < MAX_POLL_DURATION_MS) {
+          checkRegistrationStatus();
+        }
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);

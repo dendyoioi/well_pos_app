@@ -2,8 +2,9 @@ name: Keep Alive Backend Render
 
 on:
   schedule:
-    # Berjalan setiap 10 menit agar server Render free tier tidak sleep
-    - cron: '*/10 * * * *'
+    # Berjalan setiap 10 menit hanya pada jam operasional 07:00–22:50 WIB (00:00–15:50 UTC)
+    # Menghemat kuota Render Free Tier dari ~744 jam/bulan menjadi ~496 jam/bulan (buffer ~254 jam dari limit 750 jam)
+    - cron: '*/10 0-15 * * *'
   workflow_dispatch: # Mengizinkan pengujian manual via GitHub Actions tab
 
 jobs:

@@ -317,7 +317,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
 
     loadTablesAndOrders();
 
-    let interval: ReturnType<typeof setInterval> | null = setInterval(loadTablesAndOrders, 10000);
+    let interval: ReturnType<typeof setInterval> | null = setInterval(loadTablesAndOrders, 25000);
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
@@ -330,7 +330,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
         // Tab kembali aktif — fetch langsung + mulai ulang polling
         loadTablesAndOrders();
         if (!interval) {
-          interval = setInterval(loadTablesAndOrders, 10000);
+          interval = setInterval(loadTablesAndOrders, 25000);
         }
       }
     };

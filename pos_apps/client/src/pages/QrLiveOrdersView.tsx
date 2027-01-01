@@ -64,13 +64,13 @@ export const QrLiveOrdersView: React.FC<QrLiveOrdersViewProps> = ({ activeOutlet
     fetchOrders();
   }, [activeOutlet?.id]);
 
-  // Polling auto-refresh every 10 seconds for kitchen real-time feed
+  // Polling auto-refresh every 20 seconds for kitchen real-time feed (hemat kuota Render/Supabase)
   useEffect(() => {
     if (!autoRefresh || !activeOutlet) return;
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       fetchOrders();
-    }, 10000);
+    }, 20000);
 
     const handleVisibilityChange = () => {
       if (!document.hidden) {

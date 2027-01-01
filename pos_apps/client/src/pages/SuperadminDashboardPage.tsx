@@ -605,15 +605,20 @@ export const SuperadminDashboardPage: React.FC<SuperadminDashboardPageProps> = (
 
   useEffect(() => {
     if (isLoggedIn) {
+      let lastFetchAt = Date.now();
+      const FOCUS_COOLDOWN_MS = 30000;
       loadPlatformData();
 
       // Auto-refresh hening di latar belakang setiap 60 detik tanpa flicker/kedip UI
       const interval = setInterval(() => {
         if (typeof document !== 'undefined' && document.hidden) return;
+        lastFetchAt = Date.now();
         loadPlatformData(true);
       }, 60000);
 
       const handleFocus = () => {
+        if (Date.now() - lastFetchAt < FOCUS_COOLDOWN_MS) return;
+        lastFetchAt = Date.now();
         loadPlatformData(true);
       };
       window.addEventListener('focus', handleFocus);
