@@ -457,9 +457,9 @@ export class SalesDualWriteService extends BaseDualWriteService {
             tx,
             `INSERT INTO "inventory_items" (
               "id", "tenant_id", "item_code", "name", "description", "canonical_uom", "purchase_uom",
-              "reorder_point", "target_level", "average_cost", "allow_negative_stock", "is_batched", "is_active",
+              "reorder_point", "target_level", "average_cost", "allow_negative_stock", "is_batched", "is_active", "usage_type",
               "created_at", "updated_at"
-            ) VALUES ($1, $2, $3, $4, null, $5, null, 5, 0, $6, null, false, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            ) VALUES ($1, $2, $3, $4, null, $5, null, 5, 0, $6, null, false, true, 'FINISHED_GOOD', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
             ON CONFLICT ("id") DO NOTHING;`,
             inventoryItemId,
             tenantId,
@@ -502,7 +502,7 @@ export class SalesDualWriteService extends BaseDualWriteService {
         }
 
         // Resolusi Modifiers Snapshot jika ada
-        let modifiersSnapshotJson: string | null = null;
+        const snapshotItems: Array<{ id: string; name: string; price_adjustment: string | number; group_name: string }> = [];
         if (item.modifierItemIds && item.modifierItemIds.length > 0) {
           const modRows = await this.queryRaw<{ id: string; name: string; price_adjustment: string | number; group_name: string }>(
             tx,
@@ -513,10 +513,89 @@ export class SalesDualWriteService extends BaseDualWriteService {
             item.modifierItemIds,
             tenantId
           );
-          if (modRows.length > 0) {
-            modifiersSnapshotJson = JSON.stringify(modRows);
+          snapshotItems.push(...modRows);
+        }
+
+        // Resolusi Komponen Bundle (Kitting Fixed & Dynamic Slot Combo)
+        const bundleRows = await this.queryRaw<{
+          id: string;
+          child_product_id: string;
+          child_variant_id: string | null;
+          quantity: string | number;
+          slot_name: string | null;
+          price_adjustment: string | number;
+          is_default: boolean;
+          child_product_name: string;
+          child_unit: string;
+          child_variant_id_actual: string;
+          child_variant_name: string;
+          child_inventory_item_id: string | null;
+          child_multiplier: string | number;
+          child_average_cost: string | number;
+        }>(
+          tx,
+          `SELECT pbi.id, pbi.child_product_id, pbi.child_variant_id, pbi.quantity,
+                  pbi.slot_name, COALESCE(pbi.price_adjustment, 0) as price_adjustment, COALESCE(pbi.is_default, false) as is_default,
+                  p.name as child_product_name, COALESCE(p.unit, 'Pcs') as child_unit,
+                  pv.id as child_variant_id_actual, pv.name as child_variant_name,
+                  pv.inventory_item_id as child_inventory_item_id,
+                  COALESCE(pv.inventory_quantity_multiplier, 1.000) as child_multiplier,
+                  COALESCE(ii.average_cost, 0) as child_average_cost
+           FROM "product_bundle_items" pbi
+           JOIN "products" p ON p.id = pbi.child_product_id
+           LEFT JOIN "product_variants" pv ON pv.id = COALESCE(
+             pbi.child_variant_id,
+             (SELECT id FROM "product_variants" WHERE product_id = p.id AND tenant_id = $2 ORDER BY created_at ASC LIMIT 1)
+           )
+           LEFT JOIN "inventory_items" ii ON ii.id = pv.inventory_item_id
+           WHERE pbi.bundle_product_id = $1 AND pbi.tenant_id = $2;`,
+          item.productId,
+          tenantId
+        );
+
+        // Filter komponen bundle aktif (Komponen tetap selalu dipotong, komponen slot hanya yang dipilih)
+        const activeBundleRows: typeof bundleRows = [];
+        if (bundleRows.length > 0) {
+          const slotGroups = new Map<string, typeof bundleRows>();
+          for (const bRow of bundleRows) {
+            if (!bRow.slot_name || bRow.slot_name.trim() === '') {
+              activeBundleRows.push(bRow);
+            } else {
+              const sName = bRow.slot_name.trim();
+              if (!slotGroups.has(sName)) slotGroups.set(sName, []);
+              slotGroups.get(sName)!.push(bRow);
+            }
+          }
+
+          const selectedIds = new Set(item.selectedBundleItemIds || []);
+          for (const [sName, sItems] of slotGroups.entries()) {
+            const chosen = sItems.filter((it) => selectedIds.has(it.id));
+            if (chosen.length > 0) {
+              activeBundleRows.push(...chosen);
+              for (const ch of chosen) {
+                snapshotItems.push({
+                  id: ch.id,
+                  name: ch.child_product_name,
+                  price_adjustment: ch.price_adjustment,
+                  group_name: sName,
+                });
+              }
+            } else {
+              const defaultItem = sItems.find((it) => it.is_default) || sItems[0];
+              if (defaultItem) {
+                activeBundleRows.push(defaultItem);
+                snapshotItems.push({
+                  id: defaultItem.id,
+                  name: defaultItem.child_product_name,
+                  price_adjustment: defaultItem.price_adjustment,
+                  group_name: sName,
+                });
+              }
+            }
           }
         }
+
+        const modifiersSnapshotJson = snapshotItems.length > 0 ? JSON.stringify(snapshotItems) : null;
 
         // Insert target order_items (termasuk modifiers_snapshot & notes)
         await this.executeRaw(
@@ -553,15 +632,227 @@ export class SalesDualWriteService extends BaseDualWriteService {
           unitPrice: item.unitPrice,
         });
 
-        // 2. RECIPE (BOM) & MODIFIER STOCK DEDUCTION OR DIRECT RETAIL FALLBACK
-        const recipeRows = await this.queryRaw<{ id: string; yield_quantity: string | number }>(
-          tx,
-          `SELECT id, yield_quantity FROM "recipes" WHERE product_variant_id = $1 AND tenant_id = $2 LIMIT 1;`,
-          defaultVariantId,
-          tenantId
-        );
+        if (activeBundleRows.length > 0) {
+          // =========================================================================
+          // A. COMPOSITE BUNDLE STOCK DEDUCTION (Fixed + Selected Slot Options)
+          // =========================================================================
+          for (let bIdx = 0; bIdx < activeBundleRows.length; bIdx++) {
+            const bItem = activeBundleRows[bIdx];
+            const bundleRatio = Number(bItem.quantity || 1);
+            const totalChildQty = item.quantity * bundleRatio;
+            const targetChildLocId = warehouseStorageLocationId || storageLocationId;
+            const targetChildLocName = warehouseName ? `Gudang [${warehouseName}]` : `Toko [${outletName}]`;
 
-        if (recipeRows.length > 0) {
+            // Cek apakah produk anak memiliki resep (BOM)
+            const childRecipeRows = await this.queryRaw<{ id: string; yield_quantity: string | number }>(
+              tx,
+              `SELECT id, yield_quantity FROM "recipes" WHERE product_variant_id = $1 AND tenant_id = $2 LIMIT 1;`,
+              bItem.child_variant_id_actual,
+              tenantId
+            );
+
+            if (childRecipeRows.length > 0) {
+              const childRecipe = childRecipeRows[0];
+              const childYieldQty = Math.max(0.001, Number(childRecipe.yield_quantity || 1.000));
+              const childRecipeItems = await this.queryRaw<{
+                inventory_item_id: string;
+                quantity: string | number;
+                ingredient_name: string;
+                canonical_uom: string;
+                average_cost: string | number;
+              }>(
+                tx,
+                `SELECT ri.inventory_item_id, ri.quantity, ii.name as ingredient_name, ii.canonical_uom, ii.average_cost
+                 FROM "recipe_items" ri
+                 JOIN "inventory_items" ii ON ii.id = ri.inventory_item_id
+                 WHERE ri.recipe_id = $1 AND ri.tenant_id = $2;`,
+                childRecipe.id,
+                tenantId
+              );
+
+              for (const cri of childRecipeItems) {
+                const rawChildNeeded = (Number(cri.quantity) / childYieldQty) * totalChildQty;
+                const childIngBalRows = await this.queryRaw<{ id: string; quantity_on_hand: string | number }>(
+                  tx,
+                  `SELECT id, quantity_on_hand FROM "inventory_balances"
+                   WHERE tenant_id = $1 AND inventory_item_id = $2 AND storage_location_id = $3 AND inventory_batch_id IS NULL
+                   FOR UPDATE;`,
+                  tenantId,
+                  cri.inventory_item_id,
+                  targetChildLocId
+                );
+
+                let cBalId: string;
+                let cBalBefore: number;
+                if (childIngBalRows.length > 0) {
+                  cBalId = childIngBalRows[0].id;
+                  cBalBefore = Number(childIngBalRows[0].quantity_on_hand || 0);
+                } else {
+                  cBalId = this.generateDeterministicUuid(`${cri.inventory_item_id}:${targetChildLocId}:unbatched_balance`);
+                  await this.executeRaw(
+                    tx,
+                    `INSERT INTO "inventory_balances" (
+                      "id", "tenant_id", "inventory_item_id", "storage_location_id", "inventory_batch_id",
+                      "quantity_on_hand", "quantity_reserved", "updated_at"
+                    ) VALUES ($1, $2, $3, $4, null, 0, 0, CURRENT_TIMESTAMP)
+                    ON CONFLICT ("id") DO NOTHING;`,
+                    cBalId,
+                    tenantId,
+                    cri.inventory_item_id,
+                    targetChildLocId
+                  );
+                  cBalBefore = 0;
+                }
+
+                const cBalAfter = cBalBefore - rawChildNeeded;
+                if (cBalAfter < 0) {
+                  const allowNeg = await this.checkNegativeStockAllowed(tx, tenantId, targetChildLocId, cri.inventory_item_id);
+                  if (!allowNeg) {
+                    throw new Error(
+                      `Stok bahan "${cri.ingredient_name}" di ${targetChildLocName} tidak mencukupi untuk komponen paket "${bItem.child_product_name}". Tersedia: ${cBalBefore} ${cri.canonical_uom}, Dibutuhkan: ${rawChildNeeded} ${cri.canonical_uom}.`
+                    );
+                  }
+                }
+
+                await this.executeRaw(
+                  tx,
+                  `UPDATE "inventory_balances" SET "quantity_on_hand" = $1, "updated_at" = CURRENT_TIMESTAMP WHERE "id" = $2;`,
+                  cBalAfter,
+                  cBalId
+                );
+                targetRecordsAffected++;
+
+                const cLedgerId = this.generateDeterministicUuid(`${cBalId}:${orderId}:${idx}:${bIdx}:${cri.inventory_item_id}:bundle_bom`);
+                await this.executeRaw(
+                  tx,
+                  `INSERT INTO "inventory_ledgers" (
+                    "id", "tenant_id", "inventory_item_id", "storage_location_id", "inventory_batch_id",
+                    "quantity_delta", "balance_before", "balance_after", "unit_cost",
+                    "movement_type", "reference_type", "reference_id",
+                    "actor_type", "actor_user_id", "is_negative_balance", "notes", "created_at"
+                  ) VALUES (
+                    $1, $2, $3, $4, null,
+                    $5, $6, $7, $8,
+                    'SALE'::"StockMovementType", 'ORDER'::"InventoryRefType", $9,
+                    'USER'::"ActorType", $10, $11, $12, CURRENT_TIMESTAMP
+                  )
+                  ON CONFLICT ("id") DO NOTHING;`,
+                  cLedgerId,
+                  tenantId,
+                  cri.inventory_item_id,
+                  targetChildLocId,
+                  -rawChildNeeded,
+                  cBalBefore,
+                  cBalAfter,
+                  Number(cri.average_cost || 0),
+                  orderId,
+                  actorUserId,
+                  cBalAfter < 0,
+                  `BOM Paket [${prodName}] (${item.quantity}x) -> Komponen "${bItem.child_product_name}" di ${targetChildLocName}`
+                );
+                targetRecordsAffected++;
+              }
+            } else {
+              // Item anak adalah Produk Ritel Standar (Non-Recipe)
+              let childInvItemId = bItem.child_inventory_item_id;
+              if (!childInvItemId) {
+                childInvItemId = this.generateDeterministicUuid(`${bItem.child_product_id}:inventory_item`);
+              }
+
+              const childMultiplier = Number(bItem.child_multiplier || 1.000);
+              const deductedChildQty = totalChildQty * childMultiplier;
+
+              const existingChildRows = await this.queryRaw<{ id: string; quantity_on_hand: string | number }>(
+                tx,
+                `SELECT id, quantity_on_hand FROM "inventory_balances"
+                 WHERE tenant_id = $1 AND inventory_item_id = $2 AND storage_location_id = $3 AND inventory_batch_id IS NULL
+                 FOR UPDATE;`,
+                tenantId,
+                childInvItemId,
+                storageLocationId
+              );
+
+              let cBalId: string;
+              let cBalBefore: number;
+              if (existingChildRows.length > 0) {
+                cBalId = existingChildRows[0].id;
+                cBalBefore = Number(existingChildRows[0].quantity_on_hand || 0);
+              } else {
+                cBalId = this.generateDeterministicUuid(`${childInvItemId}:${storageLocationId}:unbatched_balance`);
+                await this.executeRaw(
+                  tx,
+                  `INSERT INTO "inventory_balances" (
+                    "id", "tenant_id", "inventory_item_id", "storage_location_id", "inventory_batch_id",
+                    "quantity_on_hand", "quantity_reserved", "updated_at"
+                  ) VALUES ($1, $2, $3, $4, null, 0, 0, CURRENT_TIMESTAMP)
+                  ON CONFLICT ("id") DO NOTHING;`,
+                  cBalId,
+                  tenantId,
+                  childInvItemId,
+                  storageLocationId
+                );
+                cBalBefore = 0;
+              }
+
+              const cBalAfter = cBalBefore - deductedChildQty;
+              if (cBalAfter < 0) {
+                const allowNeg = await this.checkNegativeStockAllowed(tx, tenantId, storageLocationId, childInvItemId);
+                if (!allowNeg) {
+                  throw new Error(
+                    `Stok barang komposit "${bItem.child_product_name}" di Toko [${outletName}] tidak mencukupi untuk paket "${prodName}". Tersedia: ${cBalBefore} ${bItem.child_unit}, Dibutuhkan: ${deductedChildQty} ${bItem.child_unit}.`
+                  );
+                }
+              }
+
+              await this.executeRaw(
+                tx,
+                `UPDATE "inventory_balances" SET "quantity_on_hand" = $1, "updated_at" = CURRENT_TIMESTAMP WHERE "id" = $2;`,
+                cBalAfter,
+                cBalId
+              );
+              targetRecordsAffected++;
+
+              const cLedgerId = this.generateDeterministicUuid(`${cBalId}:${orderId}:${idx}:${bIdx}:bundle_retail`);
+              await this.executeRaw(
+                tx,
+                `INSERT INTO "inventory_ledgers" (
+                  "id", "tenant_id", "inventory_item_id", "storage_location_id", "inventory_batch_id",
+                  "quantity_delta", "balance_before", "balance_after", "unit_cost",
+                  "movement_type", "reference_type", "reference_id",
+                  "actor_type", "actor_user_id", "is_negative_balance", "notes", "created_at"
+                ) VALUES (
+                  $1, $2, $3, $4, null,
+                  $5, $6, $7, $8,
+                  'SALE'::"StockMovementType", 'ORDER'::"InventoryRefType", $9,
+                  'USER'::"ActorType", $10, $11, $12, CURRENT_TIMESTAMP
+                )
+                ON CONFLICT ("id") DO NOTHING;`,
+                cLedgerId,
+                tenantId,
+                childInvItemId,
+                storageLocationId,
+                -deductedChildQty,
+                cBalBefore,
+                cBalAfter,
+                Number(bItem.child_average_cost || 0),
+                orderId,
+                actorUserId,
+                cBalAfter < 0,
+                `Penjualan Paket: ${prodName} (${item.quantity}x) -> ${bItem.child_product_name} (${deductedChildQty} ${bItem.child_unit}) di [${outletName}]`
+              );
+              targetRecordsAffected++;
+            }
+          }
+        } else {
+          // 3. SINGLE ITEM: RECIPE (BOM) DEDUCTION OR DIRECT RETAIL FALLBACK
+          const recipeRows = await this.queryRaw<{ id: string; yield_quantity: string | number }>(
+            tx,
+            `SELECT id, yield_quantity FROM "recipes" WHERE product_variant_id = $1 AND tenant_id = $2 LIMIT 1;`,
+            defaultVariantId,
+            tenantId
+          );
+
+          if (recipeRows.length > 0) {
           // A. F&B BOM RECIPE DEDUCTION
           const recipe = recipeRows[0];
           const yieldQty = Math.max(0.001, Number(recipe.yield_quantity || 1.000));
@@ -935,7 +1226,8 @@ export class SalesDualWriteService extends BaseDualWriteService {
           );
           targetRecordsAffected++;
         }
-      }
+      } // end bundleRows else
+    } // end for dto.items
 
       // Payments processing -> payment_transactions
       const createdPayments: Array<{
@@ -957,10 +1249,12 @@ export class SalesDualWriteService extends BaseDualWriteService {
           tx,
           `INSERT INTO "payment_transactions" (
             "id", "tenant_id", "order_id", "payment_method", "amount",
-            "reference_number", "gateway_provider", "status", "metadata", "paid_at", "created_at"
+            "reference_number", "gateway_provider", "status", "metadata", "paid_at", "created_at",
+            "shift_id", "outlet_id", "cashier_id"
           ) VALUES (
             $1, $2, $3, $4::"PaymentMethod", $5,
-            $6, $7, $8::"PaymentTxStatus", null, (NOW() AT TIME ZONE 'UTC'), (NOW() AT TIME ZONE 'UTC')
+            $6, $7, $8::"PaymentTxStatus", null, (NOW() AT TIME ZONE 'UTC'), (NOW() AT TIME ZONE 'UTC'),
+            $9, $10, $11
           )
           ON CONFLICT ("id") DO NOTHING;`,
           paymentId,
@@ -970,7 +1264,10 @@ export class SalesDualWriteService extends BaseDualWriteService {
           netAmount,
           p.qrisReference || `PAY-${paymentId.substring(0, 8)}`,
           p.method === 'QRIS' ? 'STATIC_QRIS' : null,
-          p.status || 'CAPTURED'
+          p.status || 'CAPTURED',
+          dto.shiftId || null,
+          dto.targetOutletId || null,
+          dto.cashierId || null
         );
         targetRecordsAffected++;
 

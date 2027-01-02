@@ -101,20 +101,20 @@ export const LoyaltySettingsView: React.FC<LoyaltySettingsViewProps> = ({
   const sampleRedeemDiscount = sampleRedeemPoints * (pointValueIdr || 100);
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto pb-28 sm:pb-16 font-sans animate-in fade-in duration-300">
+    <div className="space-y-6 max-w-5xl mx-auto pb-32 sm:pb-16 font-sans animate-in fade-in duration-300">
       {/* 1. Header Section */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-xs">
-        <div className="min-w-0">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-xs">
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-900 flex items-center justify-center font-bold shrink-0">
               <Award className="w-5 h-5 text-amber-600 shrink-0" />
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
                   Program Loyalitas &amp; Poin Member
                 </h1>
-                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap shrink-0">
                   Per-Outlet
                 </span>
               </div>
@@ -126,10 +126,10 @@ export const LoyaltySettingsView: React.FC<LoyaltySettingsViewProps> = ({
         </div>
 
         {/* Current Active Outlet Badge */}
-        <div className="flex items-center gap-2 px-3 py-2 bg-blue-50 border border-blue-200 rounded-xl text-xs shrink-0 self-start sm:self-auto">
-          <Store className="w-4 h-4 text-blue-900" />
-          <span className="text-blue-950 font-medium">Toko:</span>
-          <span className="font-extrabold text-blue-900">{activeOutlet?.name || 'Belum Dipilih'}</span>
+        <div className="flex items-center gap-2 px-3 py-2 bg-blue-50 border border-blue-200 rounded-xl text-xs w-full lg:w-auto shrink-0 justify-center sm:justify-start min-w-0">
+          <Store className="w-4 h-4 text-blue-900 shrink-0" />
+          <span className="text-blue-950 font-medium shrink-0">Toko:</span>
+          <span className="font-extrabold text-blue-900 truncate">{activeOutlet?.name || 'Belum Dipilih'}</span>
         </div>
       </div>
 
@@ -292,24 +292,12 @@ export const LoyaltySettingsView: React.FC<LoyaltySettingsViewProps> = ({
           </div>
         )}
 
-        {/* Desktop Submit Button */}
-        <div className="hidden sm:flex justify-end">
+        {/* Submit Action Bar (Dalam alur form agar aman di atas bottom navigation bar mobile) */}
+        <div className="flex justify-end pt-2">
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center justify-center gap-2 h-10 px-6 rounded-xl bg-blue-900 hover:bg-blue-800 active:scale-95 text-white font-extrabold text-xs sm:text-sm shadow-md shadow-blue-900/20 transition-all cursor-pointer disabled:opacity-50"
-          >
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            <span>{saving ? 'Menyimpan...' : 'Simpan Pengaturan Loyalitas Toko'}</span>
-          </button>
-        </div>
-
-        {/* Mobile Sticky Action Footer (Rule 10 AGENTS.md) */}
-        <div className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-lg flex items-center justify-end">
-          <button
-            type="submit"
-            disabled={saving}
-            className="w-full h-11 inline-flex items-center justify-center gap-2 px-5 rounded-xl bg-blue-900 hover:bg-blue-800 active:scale-95 text-white font-extrabold text-xs shadow-md shadow-blue-900/20 transition-all cursor-pointer disabled:opacity-50"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-11 sm:h-10 px-6 rounded-xl bg-blue-900 hover:bg-blue-800 active:scale-95 text-white font-extrabold text-xs sm:text-sm shadow-md shadow-blue-900/20 transition-all cursor-pointer disabled:opacity-50"
           >
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
             <span>{saving ? 'Menyimpan...' : 'Simpan Pengaturan Loyalitas Toko'}</span>

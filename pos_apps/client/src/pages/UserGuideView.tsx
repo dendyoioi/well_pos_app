@@ -14,6 +14,7 @@ import {
   ArrowUp,
 } from 'lucide-react';
 import type { UserRole } from '../types/auth';
+import { checkIsLaundry } from '../utils/businessType';
 
 export interface GuideSection {
   id: string;
@@ -35,6 +36,225 @@ export interface GuideSection {
   tips?: string;
   warning?: string;
 }
+
+export const LAUNDRY_GUIDE_SECTIONS: GuideSection[] = [
+  {
+    id: 'laundry_pos_3step',
+    title: '2. Kasir 3-Langkah: Drop-off & Penerimaan Cepat',
+    category: 'CASHIER',
+    categoryLabel: 'Kasir & Penerimaan Cucian',
+    targetRoles: ['OWNER', 'ADMIN', 'CASHIER', 'SUPERVISOR'],
+    shortDesc: 'Alur cepat melayani pelanggan di kasir laundry: timbang kiloan atau hitung satuan, pilih layanan, dan cetak struk/nota digital.',
+    actionTab: 'pos',
+    actionLabel: 'Buka Kasir Drop-off',
+    steps: [
+      {
+        number: 1,
+        title: 'Timbang Kiloan atau Hitung Satuan',
+        description: 'Timbang pakaian kotor di atas timbangan digital untuk layanan kiloan (Kg) atau hitung jumlah helai untuk layanan satuan/dry clean/bedcover.',
+        highlight: 'Berat Kg dan pcs satuan otomatis dikalkulasi ke nominal tarif kasir.',
+      },
+      {
+        number: 2,
+        title: 'Pilih Paket Layanan & Add-on Treatment',
+        description: 'Tentukan kecepatan layanan (Reguler, Kilat 1 Hari, atau Express 4-6 Jam). Tambahkan add-on jika dibutuhkan seperti Parfum Premium, Ekstra Softener, atau Anti-Bakteri.',
+        highlight: 'Add-on treatment tercatat detail per nota sebagai panduan operator cuci.',
+      },
+      {
+        number: 3,
+        title: 'Penerbitan Nota & Pilihan Pembayaran',
+        description: 'Pilih Bayar di Muka (Tunai/QRIS) atau Bayar Nanti saat pakaian diambil (Pay on Pickup). Kirim struk digital otomatis via WhatsApp ke nomor pelanggan.',
+        highlight: 'Nomor nota dan estimasi waktu selesai tercetak jelas di struk kasir.',
+      },
+    ],
+    tips: 'Gunakan modal Cepat Drop-off di halaman Beranda untuk melayani pelanggan buru-buru dalam waktu kurang dari 30 detik.',
+  },
+  {
+    id: 'laundry_sorting_photos',
+    title: '3. Sortir Pakaian & Foto Bukti Kondisi Awal',
+    category: 'CASHIER',
+    categoryLabel: 'Pemeriksaan & Mutu',
+    targetRoles: ['OWNER', 'ADMIN', 'CASHIER', 'KITCHEN', 'SUPERVISOR'],
+    shortDesc: 'Pemeriksaan teliti saku, noda berat, kelunturan, serta dokumentasi foto bukti pakaian cacat/robek sebelum masuk mesin cuci.',
+    actionTab: 'laundry_queue',
+    actionLabel: 'Buka Antrean Cucian',
+    steps: [
+      {
+        number: 1,
+        title: 'Pemeriksaan Saku & Benda Asing',
+        description: 'Periksa seluruh saku celana dan baju. Amankan uang koin/kertas, pulpen, peniti, atau tisu agar tidak merusak mesin cuci atau mengotori pakaian lain.',
+        highlight: 'Barang berharga yang ditemukan wajib difoto dan dicatat pada nota kasir.',
+      },
+      {
+        number: 2,
+        title: 'Identifikasi Kerusakan Awal & Noda Membandel',
+        description: 'Periksa apakah ada kancing lepas, jahitan robek, luntur, atau noda membandel (oli, getah, darah, karat) sebelum proses pencucian dimulai.',
+        highlight: 'Pemberitahuan awal mencegah kesalahpahaman klaim ganti rugi pelanggan.',
+      },
+      {
+        number: 3,
+        title: 'Dokumentasi Foto Bukti Kondisi Pakaian',
+        description: 'Ambil foto kondisi pakaian yang bernoda atau rusak menggunakan fitur kamera di antarmuka kasir/antrean laundry sebelum cucian dimasukkan ke workshop.',
+        highlight: 'Foto tersimpan permanen di cloud dan dapat diakses melalui link tracking pelanggan.',
+      },
+    ],
+    tips: 'Selalu infokan kemungkinan noda tidak hilang 100% pada pakaian yang nodanya sudah mengendap lama sebelum menerima order.',
+  },
+  {
+    id: 'laundry_11step_production',
+    title: '4. 11 Tahap Alur Workshop & Stasiun Produksi',
+    category: 'SUPERVISOR',
+    categoryLabel: 'Workshop & Stasiun Cuci',
+    targetRoles: ['OWNER', 'ADMIN', 'KITCHEN', 'SUPERVISOR', 'WAREHOUSE'],
+    shortDesc: 'Standar operasional tahapan pengerjaan cucian: Pemilahan, Pre-wash Spotting, Cuci Washer, Dryer, Setrika Uap Boiler, hingga QC Packing.',
+    actionTab: 'laundry_production',
+    actionLabel: 'Buka Workshop Produksi',
+    steps: [
+      {
+        number: 1,
+        title: 'Pemilahan Warna & Jenis Kain',
+        description: 'Kelompokkan pakaian putih, warna terang, dan gelap. Pisahkan bahan halus (sutra/wol) untuk proses Dry Clean khusus.',
+        highlight: 'Mencegah insiden baju luntur antar cucian pelanggan.',
+      },
+      {
+        number: 2,
+        title: 'Pre-Wash & Spotting Noda Kerah',
+        description: 'Sikat lembut kerah kemeja dan area noda membandel menggunakan formula chemical spotting khusus sebelum dimasukkan ke drum cuci.',
+        highlight: 'Memaksimalkan hasil cuci bersih tanpa merusak serat kain.',
+      },
+      {
+        number: 3,
+        title: 'Pencucian Mesin (Washer Cycle) & Pembilasan',
+        description: 'Masukkan pakaian sesuai kapasitas beban mesin. Gunakan dosis deterjen dan softener laundry cair sesuai takaran standar.',
+        highlight: 'Catat ID mesin yang digunakan pada kartu pengerjaan workshop.',
+      },
+      {
+        number: 4,
+        title: 'Pengeringan Mesin (Dryer Cycle)',
+        description: 'Pindahkan ke mesin pengering. Atur suhu hangat untuk bahan katun dan suhu rendah untuk bahan sintetis/kaos sablon.',
+        highlight: 'Pastikan cucian kering 100% untuk menghindari bau apek saat dipacking.',
+      },
+      {
+        number: 5,
+        title: 'Setrika Uap Boiler Bertekanan',
+        description: 'Gunakan setrika uap boiler untuk melicinkan pakaian tanpa meninggalkan bekas mengkilap atau risiko kain terbakar.',
+        highlight: 'Lipat rapi sesuai standar ukuran plastik jinjing toko.',
+      },
+      {
+        number: 6,
+        title: 'Quality Control (QC) & Packing Kedap Debu',
+        description: 'Cek ulang kelengkapan jumlah helai, semprot parfum laundry grade-A, masukkan ke plastik kemasan tebal, dan tempel label segel barcode.',
+        highlight: 'Pakaian higienis, rapi, dan siap disimpan di rak ambil.',
+      },
+    ],
+    tips: 'Operator workshop dapat memperbarui progres cucian secara live dari layar ponsel tanpa mengganggu antrean kasir.',
+  },
+  {
+    id: 'laundry_racks_handover',
+    title: '5. Manajemen Slot Rak & Handover Serah Terima',
+    category: 'CASHIER',
+    categoryLabel: 'Penyimpanan & Serah Ambil',
+    targetRoles: ['OWNER', 'ADMIN', 'CASHIER', 'SUPERVISOR'],
+    shortDesc: 'Penempatan paket cucian di slot rak berkode alfabet/nomor, notifikasi otomatis siap ambil, dan validasi pelunasan nota.',
+    actionTab: 'laundry_racks',
+    actionLabel: 'Buka Manajemen Rak',
+    steps: [
+      {
+        number: 1,
+        title: 'Penempatan di Slot Rak Tersedia',
+        description: 'Setelah lolos QC, tempatkan bungkusan pakaian ke slot rak yang kosong (contoh: Rak A-02, B-05) dan input kode slot di antarmuka sistem.',
+        highlight: 'Memudahkan kasir menemukan paket cucian dalam hitungan detik saat pelanggan datang.',
+      },
+      {
+        number: 2,
+        title: 'Notifikasi Otomatis Cucian Selesai',
+        description: 'Sistem langsung mengirimkan notifikasi WhatsApp otomatis ke nomor pelanggan bahwa cucian telah rapi di rak dan siap diambil.',
+        highlight: 'Pelanggan mendapatkan notifikasi tanpa kasir perlu mengetik chat manual satu per satu.',
+      },
+      {
+        number: 3,
+        title: 'Pemeriksaan Pelunasan Tagihan Kasir',
+        description: 'Saat pelanggan tiba di toko, periksa status pembayaran. Jika berstatus Belum Bayar, proses pembayaran tunai/QRIS terlebih dahulu.',
+        highlight: 'Mencegah kebocoran pendapatan atau pakaian diambil tanpa pelunasan.',
+      },
+      {
+        number: 4,
+        title: 'Handover & Tandai Selesai Diambil',
+        description: 'Serahkan cucian ke pelanggan, cocokkan nomor nota fisik/digital, dan tekan tombol "Selesai & Diambil Pelanggan" di sistem kasir.',
+        highlight: 'Slot rak otomatis kosong kembali dan siap diisi cucian baru.',
+      },
+    ],
+    tips: 'Manfaatkan fitur pencarian cepat nomor nota di menu Rak untuk mempercepat serah terima di jam sibuk sore hari.',
+  },
+  {
+    id: 'laundry_wallet_quota',
+    title: '6. Deposit Saldo & Kuota Kiloan (CRM Member)',
+    category: 'OWNER_ADMIN',
+    categoryLabel: 'Pelanggan & CRM',
+    targetRoles: ['OWNER', 'ADMIN', 'CASHIER', 'SUPERVISOR'],
+    shortDesc: 'Program paket cuci langganan hemat (deposit saldo/kuota Kg) untuk mengikat loyalitas pelanggan dan mengamankan arus kas di muka.',
+    actionTab: 'customers',
+    actionLabel: 'Buka Database Pelanggan',
+    steps: [
+      {
+        number: 1,
+        title: 'Pendaftaran Member & Nomor WhatsApp',
+        description: 'Catat identitas nama dan nomor WhatsApp pelanggan pada database CRM toko saat transaksi pertama kali.',
+        highlight: 'Sistem menggunakan nomor WhatsApp sebagai identitas unik saldo kuota.',
+      },
+      {
+        number: 2,
+        title: 'Pembelian Paket Kuota Hemat',
+        description: 'Tawarkan paket hemat di muka (misal: Paket Cuci Kiloan 50 Kg seharga Rp 350.000 dengan masa aktif 3 bulan).',
+        highlight: 'Toko menerima kas di muka (cash-in upfront) untuk operasional.',
+      },
+      {
+        number: 3,
+        title: 'Potong Saldo Kuota Otomatis Saat Drop-off',
+        description: 'Setiap pelanggan mencuci, kasir cukup menimbang berat cucian dan memilih opsi "Potong Kuota Member" pada metode pembayaran.',
+        highlight: 'Saldo kuota Kg otomatis berkurang secara presisi sesuai berat timbangan.',
+      },
+      {
+        number: 4,
+        title: 'Laporan Sisa Kuota Transparan',
+        description: 'Sisa saldo kuota Kg tercetak otomatis pada struk dan dicantumkan pada pesan WhatsApp notifikasi nota cucian.',
+        highlight: 'Member selalu mengetahui sisa kuota dan terdorong melakukan top-up berkala.',
+      },
+    ],
+    tips: 'Berikan bonus kuota 2 Kg gratis untuk setiap top-up paket 50 Kg guna mendorong pelanggan memilih paket besar.',
+  },
+  {
+    id: 'laundry_tracking_wa',
+    title: '7. Tracking Status QR & Notifikasi WhatsApp',
+    category: 'OWNER_ADMIN',
+    categoryLabel: 'Otomasi Digital & WhatsApp',
+    targetRoles: ['OWNER', 'ADMIN', 'CASHIER', 'SUPERVISOR'],
+    shortDesc: 'Transparansi status pengerjaan cucian pelanggan via portal tracking web live dan pesan otomatis WhatsApp resmi toko.',
+    actionTab: 'settings_receipt',
+    actionLabel: 'Konfigurasi WhatsApp & Resi',
+    steps: [
+      {
+        number: 1,
+        title: 'Pencetakan QR Tracking pada Struk',
+        description: 'Setiap struk kasir thermal mencetak QR Code unik yang dapat di-scan oleh kamera smartphone pelanggan.',
+        highlight: 'Pelanggan langsung diarahkan ke halaman live status tanpa perlu install aplikasi.',
+      },
+      {
+        number: 2,
+        title: 'Pelanggan Memantau Progres Cuci Live',
+        description: 'Pelanggan dapat memantau tahapan pengerjaan secara real-time: Diterima -> Dicuci -> Dikeringkan -> Disetrika -> Di Rak Siap Ambil.',
+        highlight: 'Mengurangi beban chat kasir menanyakan status pakaian.',
+      },
+      {
+        number: 3,
+        title: 'Pesan Otomatis WhatsApp Saat Siap Ambil',
+        description: 'Saat operator memasukkan pakaian ke rak simpan, server otomatis mengirimkan notifikasi WhatsApp ramah beserta rincian nota.',
+        highlight: 'Mempercepat perputaran pakaian di rak dan mempercepat pelunasan piutang kasir.',
+      },
+    ],
+    tips: 'Pastikan koneksi gateway WhatsApp di menu Pengaturan Struk selalu aktif agar pesan notifikasi terkirim tepat waktu.',
+  },
+];
 
 export const GUIDE_SECTIONS: GuideSection[] = [
   {
@@ -382,6 +602,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       },
     ],
     tips: 'Slip cetak X-Report dan Z-Report kasir dirancang murni sebagai ringkasan finansial (Pure Summary) tanpa mencetak nota transaksi individual guna menghemat kertas thermal roll 58mm/80mm. Jika membutuhkan audit detail per nota, gunakan menu Rekap Shift Kasir di Backoffice untuk dicetak dalam format kertas besar (A4/F4) atau diekspor ke file Excel/CSV.',
+    warning: 'KUNCI TUTUP SHIFT (Rule 15): Kasir DILARANG dan TIDAK BISA menutup shift jika masih terdapat tagihan belum lunas (UNPAID / Open Tab Meja). Sistem backend secara otomatis menolak permintaan tutup shift dengan kode UNPAID_ORDERS_REMAINING sampai seluruh pesanan diselesaikan pembayarannya atau dibatalkan (VOID) dengan otorisasi Supervisor.',
   },
   {
     id: 'void',
@@ -522,51 +743,78 @@ export const GUIDE_SECTIONS: GuideSection[] = [
   },
   {
     id: 'bluetooth_printer',
-    title: '14. Printer Kasir Bluetooth Thermal (Web Bluetooth BLE)',
+    title: '14. Printer Thermal Kasir, Kabel USB & Laci Kasir (Hardware Hub ESC/POS)',
     category: 'OWNER_ADMIN',
     categoryLabel: 'Perangkat & Printer',
     targetRoles: ['OWNER', 'ADMIN', 'CASHIER'],
-    shortDesc: 'Koneksi nirkabel printer kasir Bluetooth (58mm / 80mm ESC/POS) langsung dari browser tablet/laptop kasir tanpa kabel USB dan driver tambahan.',
+    shortDesc: 'Integrasi hardware kasir menyeluruh: Koneksi nirkabel Bluetooth (BLE) atau kabel data USB (WebUSB tanpa install driver), cetak otomatis (Auto-Print), pemicu buka laci kasir 24V (Cash Drawer Kick), dan slip murni X/Z-Report.',
     actionTab: 'settings_receipt',
     actionLabel: 'Buka Pengaturan Struk & Printer',
     image: '/guide/onboarding-format-struk.png',
-    imageCaption: 'Konfigurasi Printer Thermal & Tombol Koneksi Bluetooth BLE pada Pengaturan Resto.',
+    imageCaption: 'Hardware Hub: Konfigurasi Printer Bluetooth, Kabel USB, Auto-Print & Laci Kasir.',
     steps: [
       {
         number: 1,
-        title: 'Nyalakan Printer & Aktifkan Bluetooth Perangkat',
+        title: 'Pilih Jalur Koneksi: Kabel USB (WebUSB) atau Bluetooth (BLE)',
         description:
-          'Pastikan printer thermal kasir (58mm atau 80mm) dalam posisi menyala dengan kertas terpasang rapi, dan Bluetooth pada tablet / laptop kasir aktif.',
+          'Well POS mendukung 2 opsi koneksi hardware langsung:\n• Kabel USB (WebUSB): Pasang kabel printer kasir langsung ke Laptop / PC / Tablet Android. Bekerja langsung dari browser Chrome/Edge tanpa perlu instal driver printer Windows/Mac tambahan.\n• Bluetooth (BLE): Hubungkan printer kasir mini portabel secara nirkabel dari tablet atau smartphone kasir.',
+        highlight: 'WebUSB & Web Bluetooth murni — bekerja langsung di browser kasir tanpa aplikasi pihak ketiga.',
       },
       {
         number: 2,
-        title: 'Sambungkan via Web Bluetooth',
+        title: 'Hubungkan Perangkat melalui Modal Printer Kasir',
         description:
-          'Buka menu Pengaturan Resto > Format Struk Kasir (atau tombol sambung di jendela sukses transaksi kasir). Klik tombol "Sambungkan Printer Bluetooth". Pop-up browser Chrome/Edge akan memindai printer terdekat.',
-        highlight: 'Web Bluetooth BLE murni — bekerja langsung di browser tanpa instalasi driver desktop.',
+          'Buka menu Pengaturan Toko > Format Struk & Printer (atau klik tombol "Printer" di header kasir POS). Klik tombol "Hubungkan Printer Kabel USB (WebUSB)" atau "Pindai & Hubungkan Printer Bluetooth". Pop-up native browser akan meminta Anda memilih nama printer kasir.',
       },
       {
         number: 3,
-        title: 'Pilih Nama Printer Kasir & Sandingkan',
+        title: 'Pilih Ukuran Kertas: 58mm (Portabel) vs 80mm (Desktop)',
         description:
-          'Pilih nama printer Anda (misalnya: RPP02N, PT-210, MPT-II, Thermal Printer) lalu klik Sandingkan (Pair). Status indikator printer akan berubah hijau menjadi "Terhubung".',
+          'Pilih format kertas yang sesuai dengan perangkat kasir Anda:\n• 58mm (32 Kolom): Format standar untuk printer mini portabel saku kasir.\n• 80mm (48 Kolom): Format standar untuk printer meja kasir desktop berkecepatan tinggi.',
       },
       {
         number: 4,
-        title: 'Uji Cetak Struk & Buka Laci Kas',
+        title: 'Aktifkan Otomasi Cetak (Auto-Print on Checkout)',
         description:
-          'Tekan tombol "Uji Cetak Struk" untuk memverifikasi keluaran nota thermal, dan tekan "Buka Laci Kas" jika printer tersambung dengan laci kasir RJ11.',
+          'Nyalakan sakelar "Cetak Otomatis (Auto-Print on Checkout)". Setiap kali pembayaran transaksi kasir tuntas, nota belanja langsung otomatis dicetak ke printer dalam 1 detik tanpa perlu kasir menekan tombol cetak lagi.',
+        highlight: 'Mempercepat antrean kasir di jam sibuk hingga 3x lebih cepat.',
       },
       {
         number: 5,
-        title: 'Cetak 1-Klik Saat Transaksi Kasir Selesai',
+        title: 'Pemicu Laci Kasir Otomatis (Cash Drawer Kick 24V)',
         description:
-          'Setiap kali transaksi checkout berhasil di POS, klik tombol "Cetak Struk Bluetooth" di jendela sukses pembayaran. Nota langsung tercetak dalam hitungan detik.',
-        highlight: 'Proses cetak 100% read-only dan tidak membebani mutasi database kasir.',
+          'Nyalakan sakelar "Buka Laci Kasir Otomatis (Auto Kick Drawer)". Setiap kali pembayaran tunai (CASH) diproses, sistem otomatis mengirimkan sinyal pulsa 24V (ESC p 0 25 250) melalui kabel RJ11 printer untuk membuka laci kasir fisik.',
+      },
+      {
+        number: 6,
+        title: 'Uji Coba Cetak (Test Print) & Uji Buka Laci',
+        description:
+          'Gunakan tombol "Cetak Uji Coba" dan "Uji Buka Laci Kasir" pada jendela modal untuk memastikan printer fisik dan laci kasir berfungsi normal sebelum memulai sesi shift toko.',
+      },
+      {
+        number: 7,
+        title: 'Slip Rekapitulasi Murni X-Report & Z-Report (Kebijakan Rule 13)',
+        description:
+          'Saat mencetak laporan shift kasir berjalan (X-Report) atau laporan tutup shift (Z-Report), printer mencetak rekapitulasi finansial murni (Modal Kas, Penjualan Tunai/QRIS, Mutasi Kas, Kas Fisik Aktual, dan Selisih Kas) TANPA mencetak deretan nota transaksi individual, guna menghemat kertas thermal roll.',
+        highlight: 'Format Pure Summary menjamin pergantian shift kasir cepat dan ramah lingkungan.',
+      },
+      {
+        number: 8,
+        title: 'Syarat Spesifikasi Perangkat & Panduan Izin Android / Samsung',
+        description:
+          'Spesifikasi minimal & pengaturan izin untuk menghubungkan printer thermal:\n• Sistem Operasi Android: Minimal Android 8.0 (Oreo), direkomendasikan Android 10 atau lebih tinggi.\n• Browser Kasir: Google Chrome v100+ atau Microsoft Edge.\n• Izin Wajib Android 12+: Buka Pengaturan HP > Aplikasi > Chrome > Izin (Permissions), lalu aktifkan izin "Perangkat di Sekitar" (Nearby Devices) serta "Lokasi" (GPS). Tanpa izin ini, sistem Android akan memblokir browser saat memindai Bluetooth.\n• Siklus Restart: Jika printer mencari terus, matikan printer selama 5 detik lalu nyalakan kembali, dan pastikan printer tidak sedang terhubung ke HP kasir lain (1 printer BLE hanya untuk 1 HP aktif).',
+        highlight: 'Izin "Nearby Devices" di Android 12+ wajib aktif agar browser Chrome diizinkan mendeteksi printer Bluetooth.',
+      },
+      {
+        number: 9,
+        title: 'Spesifikasi & Solusi untuk Perangkat Apple iOS (iPhone & iPad)',
+        description:
+          'Pengaturan khusus untuk perangkat iPhone dan iPad (iPadOS):\n• Sistem Operasi iOS: Minimal iOS 14.0 atau iPadOS 14+.\n• Kebijakan Apple Safari: Safari iOS secara default membatasi Web Bluetooth di browser standar.\n• Solusi Resmi Bluetooth di iOS: Unduh aplikasi browser gratis "Bluefy - Web BLE Browser" dari Apple App Store. Buka aplikasi kasir Well POS melalui browser Bluefy tersebut untuk langsung menghubungkan printer Bluetooth tanpa kendala.\n• Solusi Jaringan / AirPrint: Jika kasir menggunakan printer jaringan WiFi/LAN yang mendukung AirPrint, Anda dapat mencetak nota langsung dari Safari via tombol "Browser Print".',
+        highlight: 'Gunakan browser Bluefy di iOS untuk koneksi Bluetooth langsung tanpa hambatan.',
       },
     ],
-    tips: 'Gunakan browser Google Chrome atau Microsoft Edge untuk dukungan Web Bluetooth resmi. Untuk perangkat iOS/iPad, gunakan opsi cetak standar browser (AirPrint / System Print).',
-    warning: 'Pastikan printer Bluetooth tidak sedang terhubung secara eksklusif ke ponsel lain agar sinyal BLE dapat ditemukan oleh browser kasir.',
+    tips: 'Gunakan browser Google Chrome atau Microsoft Edge untuk dukungan WebUSB & Web Bluetooth terbaik. Untuk kasir iPhone/iPad, kasir dapat menggunakan browser khusus BLE (Bluefy di App Store) atau menggunakan opsi cetak dialog AirPrint standar.',
+    warning: 'Pastikan kabel RJ11 dari laci kasir terpasang kencang ke soket belakang printer kasir agar sinyal tendangan 24V dapat membuka kunci laci kasir secara sempurna.',
   },
   {
     id: 'whatsapp_receipt',
@@ -714,7 +962,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       },
     ],
     tips: 'Kebijakan ini menjamin laporan rekap omzet kasir dan mutasi HPP bahan baku selalu sinkron 100% dengan fisik laci kasir.',
-    warning: 'Jangan pernah membatalkan nota yang sudah dibayar tunai hanya untuk menggabungkan pesanan susulan. Buatlah transaksi baru agar pembukuan kasir tetap tertib.',
+    warning: 'Jangan pernah membatalkan nota yang sudah dibayar tunai hanya untuk menggabungkan pesanan susulan. Buatlah transaksi baru agar pembukuan kasir tetap tertib. Perhatian: Tagihan open-tab yang masih berstatus BELUM BAYAR (UNPAID) akan memblokir proses tutup shift kasir di akhir hari sampai seluruhnya dilunasi atau dibatalkan (VOID).',
   },
   {
     id: 'payment_methods',
@@ -1053,6 +1301,279 @@ export const GUIDE_SECTIONS: GuideSection[] = [
     tips: 'Untuk transaksi offline, prioritaskan metode pembayaran Tunai (Cash). Metode QRIS dinamis memerlukan koneksi internet aktif untuk verifikasi pelunasan seketika.',
     warning: 'Dilarang keras membersihkan cache/data browser perangkat kasir sebelum seluruh transaksi offline berhasil disinkronkan ke server cloud.',
   },
+  {
+    id: 'sales_history_item_recap',
+    title: '25. Riwayat Penjualan, Rekap Item & Ekspor Multi-Format',
+    category: 'OWNER_ADMIN',
+    categoryLabel: 'Keuangan & Analitik',
+    targetRoles: ['OWNER', 'ADMIN', 'SUPERVISOR', 'CASHIER'],
+    shortDesc: 'Navigasi terpadu Riwayat Transaksi: Sub-Tab 1 Daftar Faktur Penjualan (filter status lunas/void/belum bayar, filter shift berjalan, filter kasir cerdas, AOV, dan ringkasan WA) serta Sub-Tab 2 Rekap Item per Pembayaran (hirarki metode bayar, agregasi komposit varian/topping, toggle HPP & Margin, serta ekspor CSV Kop Dokumen & PDF A4 Landscape).',
+    actionTab: 'orders',
+    actionLabel: 'Buka Riwayat Penjualan',
+    image: '/guide/pos-terminal-transaksi.png',
+    imageCaption: 'Riwayat Transaksi Penjualan: Penyatuan Sub-Tab Faktur Penjualan & Rekap Item per Pembayaran.',
+    steps: [
+      {
+        number: 1,
+        title: 'Penyatuan Dua Sub-Tab Terpadu (Zero Clutter Sidebar)',
+        description:
+          'Menu Riwayat Transaksi menyatukan dua kebutuhan operasional dalam satu layar tanpa memecah rute sidebar: (1) Sub-Tab "Daftar Faktur Penjualan" untuk melihat nota per transaksi, cetak ulang struk kasir, pembatalan void, dan status pembayaran; serta (2) Sub-Tab "Rekap Item per Pembayaran" untuk mengaudit menu terlaris per saluran bayar.',
+      },
+      {
+        number: 2,
+        title: 'Filter Status Transaksi & Preset Shift Berjalan',
+        description:
+          'Pada Sub-Tab Faktur, kasir dan owner dapat memfilter transaksi dengan tombol cepat: [Semua Status], [Lunas (Masuk Uang)], [Dibatalkan (Void)], dan [Belum Bayar] lengkap dengan counter live. Tersedia juga preset tanggal instan "🕒 Shift Berjalan (Saat Ini)" untuk menyaring transaksi shift aktif tanpa perlu memilih jam manual.',
+        highlight: 'Kartu metrik finansial tetap menampilkan total omset riil yang masuk agar tidak keliru saat kasir memfilter nota void.',
+      },
+      {
+        number: 3,
+        title: 'Filter Kasir Cerdas & Isolasi Batas Outlet',
+        description:
+          'Saat kasir login, filter kasir secara otomatis mengunci ke namanya sendiri (Akun Saya). Dropdown kasir HANYA menampilkan staf berwewenang CASHIER di outlet aktif (bebas dari polusi akun Owner/Admin), dan kasir dilarang mengintip transaksi outlet lain.',
+      },
+      {
+        number: 4,
+        title: 'Audit Rekap Item per Pembayaran & Agregasi Komposit',
+        description:
+          'Pada Sub-Tab Rekap Item, kartu metode pembayaran menerapkan hirarki bersih: [Semua], [Tunai], [Non-Tunai], dan [Split]. Memilih Non-Tunai memunculkan sub-pill filter dinamis (QRIS, Transfer, EDC). Pengelompokan menu menggunakan composite key: Nama Produk + Varian + Topping/Modifier sehingga porsi takaran bahan baku terhitung presisi tanpa flattening.',
+        highlight: 'Multi-modifier chips ditampilkan rapi beserta rincian ekstra biaya (+Rp X.XXX).',
+      },
+      {
+        number: 5,
+        title: 'Financial Intelligence HPP & Estimasi Laba Kotor (Owner Only)',
+        description:
+          'Pengguna berprivilese OWNER dan ADMIN memiliki tombol toggle [HPP & Margin]. Saat diaktifkan, ringkasan memunculkan Kartu Laba Kotor beserta akumulasi HPP dan margin %. Fitur ini disembunyikan 100% dari staf kasir demi menjaga kerahasiaan dapur bisnis.',
+      },
+      {
+        number: 6,
+        title: 'Ekspor Multi-Format: Excel CSV Kop Resmi & Dokumen PDF A4 Landscape',
+        description:
+          '• Ekspor Excel (CSV): Menghasilkan file spreadsheet dengan Kop Dokumen Resmi 6 baris (Nama Toko, Saluran, Kasir, Periode, Waktu Unduh, dan Ringkasan Agregasi) serta kolom lengkap ber-encoding UTF-8 BOM.\n• Dokumen Cetak PDF: Menggunakan kertas A4 Landscape (297mm x 210mm) yang lega (+87mm), 4 kartu ringkasan eksekutif, dan 9 kolom presisi bebas terpotong.',
+        highlight: 'Zero data mismatch — informasi di dokumen PDF 100% konsisten dengan spreadsheet Excel.',
+      },
+      {
+        number: 7,
+        title: 'Ringkasan Cepat WhatsApp (1-Klik Lapor ke Owner)',
+        description:
+          'Gunakan tombol [💬 Ringkasan WA] untuk memunculkan format teks ringkasan omset harian toko, AOV (Average Order Value), transaksi tunai vs non-tunai, dan nota open-tab. Cukup 1-klik untuk menyalin ke clipboard atau langsung mengirimkannya ke grup WhatsApp operasional toko.',
+      },
+    ],
+    tips: 'Gunakan dokumen cetak PDF A4 Landscape saat Anda membutuhkan laporan formal fisik untuk rapat evaluasi berkala atau arsip pembukuan kantor.',
+  },
+  {
+    id: 'saas_billing_tokens',
+    title: '26. Langganan SaaS, Token Kuota Transaksi & QRIS Otomatis Pakasir',
+    category: 'OWNER_ADMIN',
+    categoryLabel: 'Billing & Langganan',
+    targetRoles: ['OWNER', 'ADMIN'],
+    shortDesc: 'Model tarif pay-as-you-go Well POS: Biaya aktivasi pendaftaran awal Rp 99.000 (+100 token bonus), top-up kuota transaksi (Rp 69/token, minimal 250 token), serta pembayaran instan QRIS Dinamis Pakasir dengan verifikasi otomatis tanpa bukti transfer manual.',
+    actionTab: 'billing_tokens',
+    actionLabel: 'Buka Kuota Token Bisnis',
+    image: '/guide/dashboard-ringkasan-bisnis.png',
+    imageCaption: 'Manajemen Token Kuota Transaksi SaaS: Sisa saldo, kalkulator top-up, dan pembayaran QRIS Pakasir.',
+    steps: [
+      {
+        number: 1,
+        title: 'Prinsip Kuota Token Transaksi Pay-as-You-Go',
+        description:
+          'Well POS menerapkan skema yang adil bagi pengusaha: Setiap transaksi penjualan kasir yang sukses memotong 1 kuota token SaaS. Jika pesanan dibatalkan resmi (VOID), 1 kuota token otomatis dikembalikan utuh ke saldo akun Anda.',
+        highlight: 'Biaya sistem proporsional dengan skala bisnis — hemat di hari tenang dan siap melayani di hari ramai.',
+      },
+      {
+        number: 2,
+        title: 'Biaya Aktivasi Pendaftaran Awal (Rp 99.000)',
+        description:
+          'Saat pendaftaran akun bisnis Anda disetujui Superadmin, sistem menerbitkan faktur aktivasi perdana sebesar Rp 99.000. Pembayaran ini langsung mengaktifkan status toko dan memberikan bonus 100 token kuota transaksi pertama.',
+      },
+      {
+        number: 3,
+        title: 'Kalkulator Isi Ulang Token Fleksibel (Minimal 250 Token)',
+        description:
+          'Buka menu Langganan & Kuota > Isi Ulang Token. Sistem menerapkan tarif flat terjangkau Rp 69 per token dengan batas minimal isi ulang 250 token (Rp 17.250). Tersedia paket preset cepat: 250 token, 500 token, 1.000 token, hingga kuota kustom sesuai kebutuhan toko Anda.',
+      },
+      {
+        number: 4,
+        title: 'Pembayaran Instan via QRIS Dinamis Pakasir',
+        description:
+          'Klik "Lanjut ke Pembayaran QRIS". Sistem memunculkan barcode QRIS Dinamis resmi dari gateway Pakasir lengkap dengan batas kedaluwarsa 60 menit dan nominal transaksi yang unik presisi. Pindai menggunakan aplikasi BCA, Mandiri Livin, BRImo, GoPay, OVO, Dana, atau ShopeePay.',
+        highlight: 'Zero Manual Transfer — verifikasi 100% otomatis tanpa perlu repot mengirim struk mutasi ke admin.',
+      },
+      {
+        number: 5,
+        title: 'Deteksi Otomatis & Pengiriman Faktur Resmi ke Email',
+        description:
+          'Dalam 2-5 detik setelah Anda menyelesaikan pembayaran di m-banking, webhook gateway otomatis memperbarui saldo token Anda secara live. Sistem secara bersamaan mengirimkan faktur tanda terima resmi berformat PDF ke email bisnis Anda dari billing@wellpos.id.',
+      },
+    ],
+    tips: 'Selalu pastikan saldo token kuota toko terisi di atas 50 token agar operasional kasir tidak terhambat saat jam sibuk.',
+    warning: 'QRIS Dinamis memiliki masa berlaku 60 menit. Jangan membayar ke kode QRIS yang waktu hitung mundurnya telah habis (EXPIRED). Jika kedaluwarsa, cukup buat permintaan isi ulang baru.',
+  },
+  {
+    id: 'email_otp_security',
+    title: '27. Verifikasi Email OTP, Pemulihan Sandi Mandiri & Sesi Login',
+    category: 'OWNER_ADMIN',
+    categoryLabel: 'Keamanan & Akun',
+    targetRoles: ['OWNER', 'ADMIN', 'SUPERVISOR', 'CASHIER'],
+    shortDesc: 'Standar keamanan akun Well POS: Verifikasi email anti-dummy saat registrasi, pemulihan kata sandi (Password Reset) mandiri via OTP 6-digit, dan penanganan notifikasi Sesi Berakhir terpusat (Universal 401 Interceptor).',
+    actionTab: 'overview',
+    actionLabel: 'Buka Ringkasan Bisnis',
+    image: '/guide/dashboard-ringkasan-bisnis.png',
+    imageCaption: 'Keamanan Akun Bisnis: Verifikasi Email OTP Resmi & Dialog Sesi Login Terpusat.',
+    steps: [
+      {
+        number: 1,
+        title: 'Proteksi Email Registrasi Anti-Dummy',
+        description:
+          'Saat mendaftarkan akun Owner, sistem menerapkan penyaringan ketat lebih dari 3.000 domain email sampah (disposable/temp mail). Pemilik usaha wajib menggunakan alamat email aktif untuk menerima kode verifikasi OTP 6-digit.',
+        highlight: 'Menjamin integritas identitas bisnis dan kepemilikan sah toko di platform Well POS.',
+      },
+      {
+        number: 2,
+        title: 'Pemulihan Kata Sandi Mandiri (Self-Service Password Reset)',
+        description:
+          'Jika Anda lupa kata sandi login, klik tautan "Lupa Kata Sandi?" pada halaman masuk. Masukkan email terdaftar Anda; sistem akan mengirimkan kode OTP 6-digit yang berlaku selama 15 menit dari alamat email resmi noreply@wellpos.id.',
+      },
+      {
+        number: 3,
+        title: 'Pencabutan Sesi Login Otomatis (Session Revocation)',
+        description:
+          'Begitu kata sandi berhasil diperbarui dengan kata sandi baru, sistem secara otomatis mencabut seluruh sesi login lama di semua perangkat (komputer, tablet, HP kasir) demi mencegah akses tidak sah dari pihak lain.',
+        highlight: 'Standar keamanan perbankan: Sesi lama langsung dibatalkan saat kata sandi berubah.',
+      },
+      {
+        number: 4,
+        title: 'Universal 401 Interceptor & Modal Sesi Berakhir',
+        description:
+          'Sesi login kasir dan owner berlaku aktif selama 7 hari. Ketika masa aktif token habis, sistem TIDAK menampilkan layar blank atau crash, melainkan menampilkan jendela ramah "<SessionExpiredModal />" yang menginformasikan bahwa sesi Anda telah selesai demi alasan keamanan.',
+      },
+      {
+        number: 5,
+        title: 'Data Transaksi di Cloud Tetap 100% Aman',
+        description:
+          'Saat dialog sesi berakhir muncul, seluruh data transaksi, stok bahan baku, dan riwayat pesanan yang sudah tercatat di cloud tetap tersimpan aman. Pengguna cukup menekan tombol "Masuk Kembali Sekarang" untuk melanjutkan pekerjaan tanpa kehilangan data.',
+      },
+    ],
+    tips: 'Pastikan email noreply@wellpos.id dan billing@wellpos.id ditandai sebagai "Bukan Spam" di Gmail/Yahoo/Outlook Anda agar notifikasi penting selalu masuk ke kotak masuk utama.',
+    warning: 'Jangan pernah membagikan kode OTP 6-digit kepada siapa pun melalui telepon, chat WhatsApp, atau media sosial. Tim Well POS tidak pernah meminta kode OTP rahasia Anda.',
+  },
+  {
+    id: 'composite_combo_slots',
+    title: '28. Paket Komposit, Kitting Stok & Menu Kombo Dinamis (Mix-and-Match)',
+    category: 'OWNER_ADMIN',
+    categoryLabel: 'Katalog & Menu',
+    targetRoles: ['OWNER', 'ADMIN', 'SUPERVISOR', 'CASHIER'],
+    shortDesc: 'Panduan lengkap produk komposit (Bundle Kitting): Penggabungan multi-produk tanpa rakitan fisik, evaluasi otomatis stok pembatas (bottleneck stock), pembuatan opsi kombo per-slot (Mix & Match), penyesuaian harga ekstra, dan pemotongan stok dinamis saat checkout.',
+    actionTab: 'products',
+    actionLabel: 'Buka Manajemen Katalog Menu',
+    image: '/guide/dashboard-ringkasan-bisnis.png',
+    imageCaption: 'Katalog Komposit & Dialog Pemilihan Opsi Kombo Kasir (Combo Slot Modal).',
+    steps: [
+      {
+        number: 1,
+        title: 'Konsep Dasar Paket Komposit (Bundle Kitting)',
+        description:
+          'Produk Komposit adalah produk paket yang tersusun dari beberapa produk individual (baik produk ritel jadi maupun menu resep dapur BOM). Berbeda dari produk manufaktur, produk kitting tidak perlu dirakit fisik sebelum dijual; stoknya dihitung dinamis dari ketersediaan produk-produk pembentuknya.',
+        highlight: 'Contoh: "Paket Hemat Bento" terdiri dari 1 Nasi Putih + 1 Pilihan Lauk + 1 Pilihan Minuman.',
+      },
+      {
+        number: 2,
+        title: 'Kalkulasi Otomatis Stok Pembatas (Bottleneck Stock Evaluation)',
+        description:
+          'Sistem secara cerdas menghitung kapasitas paket berdasarkan produk komponen yang memiliki saldo terendah (bottleneck). Jika stok Bento memiliki Nasi (10 porsi), Daging (5 porsi), dan Teh (20 botol), maka stok paket otomatis bernilai 5 porsi dengan penanda "Pembatas: Daging". Jika salah satu komponen bernilai 0, sistem otomatis mengunci paket menjadi "Habis".',
+        highlight: 'Mencegah kasir menjual paket yang bahan bakunya sudah habis di dapur/gudang.',
+      },
+      {
+        number: 3,
+        title: 'Membuat Slot Pilihan Dinamis (Slot-Based Combo)',
+        description:
+          'Saat membuat atau mengedit produk di tab "Komponen Paket / Bundle", Anda dapat mengelompokkan komponen ke dalam nama Slot Opsi (misal: "Pilihan Lauk Utama" dan "Pilihan Minuman Segar"). Komponen tanpa nama slot akan diperlakukan sebagai komponen tetap (selalu disertakan).',
+      },
+      {
+        number: 4,
+        title: 'Atur Penyesuaian Harga Ekstra (+Rp) & Opsi Bawaan (Default)',
+        description:
+          'Tiap opsi dalam slot dapat diatur biaya ekstranya (misal: Ayam Goreng +Rp 0 sebagai opsi standar/default, sedangkan Beef Yakiniku +Rp 5.000). Kasir dan pelanggan dapat meng-upgrade pilihan dengan harga yang dihitung otomatis saat checkout.',
+      },
+      {
+        number: 5,
+        title: 'Alur Kasir POS: Dialog Opsi Kombo (<ComboSlotModal />)',
+        description:
+          'Di kasir POS (desktop maupun smartphone), produk kombo ditandai dengan badge "✨ Kombo (X Pilihan)". Saat kasir mengetuk item, jendela pilihan kombo muncul seketika untuk memilih lauk dan minuman. Keranjang belanja mencatat rincian pilihan kasir lengkap dengan ringkasan harga.',
+        highlight: 'Zero Stacked Modals: Memilih opsi kombo cepat tanpa menutup atau menumpuk layar kasir.',
+      },
+      {
+        number: 6,
+        title: 'Pemotongan Stok Selektif & Snapshot Struk Thermal',
+        description:
+          'Saat transaksi selesai dibayar, backend secara selektif HANYA memotong stok dari opsi slot yang dipilih (opsi yang tidak dipilih stoknya tetap 100% utuh). Pilihan kombo otomatis tercatat di modifiers snapshot dan tercetak rapi pada struk belanja thermal kasir (58mm/80mm) dan tampilan pesanan dapur.',
+      },
+    ],
+    tips: 'Gunakan produk komposit untuk promo bundling "Buy 1 Get 1", paket sarapan pagi, paket bento kantor, atau paket hampers lebaran untuk meningkatkan rata-rata penjualan per transaksi (Basket Size).',
+    warning: 'Sistem menerapkan perlindungan anti-circular dependency yang ketat: Sebuah paket komposit dilarang memasukkan dirinya sendiri atau paket komposit lain yang merujuk balik padanya.',
+  },
+  {
+    id: 'cup_label_printer',
+    title: '29. Printer Stiker Label Cup Barista (F&B Setup) & Arsitektur Dual-Printer',
+    category: 'OWNER_ADMIN',
+    categoryLabel: 'Perangkat & Printer',
+    targetRoles: ['OWNER', 'ADMIN', 'SUPERVISOR', 'CASHIER'],
+    shortDesc: 'Panduan lengkap cetak stiker label cup/kemasan F&B (seperti Starbucks, Kopi Kenangan, Fore, Chatime): Fitur opt-in dari Backoffice, ekspansi otomatis pesanan kuantitas N menjadi N lembar stiker individu, format protokol TSPL/ESC-POS, arsitektur Dual-Printer (1 perangkat kasir mengoperasikan 2 printer sekaligus), dan spesifikasi perangkat Android/iOS.',
+    actionTab: 'settings_receipt',
+    actionLabel: 'Buka Pengaturan Stiker Cup',
+    image: '/guide/onboarding-format-struk.png',
+    imageCaption: 'Pengaturan Stiker Label Cup: Konfigurasi printer kedua, ukuran label (40x30mm), dan otomasi cetak.',
+    steps: [
+      {
+        number: 1,
+        title: 'Konsep Stiker Label Cup & Pengaturan Opt-In (Backoffice)',
+        description:
+          'Stiker label cup adalah stiker thermal berperekat yang ditempelkan pada cup kopi, cup teh boba, atau kemasan makanan takeaway agar barista dan staf dapur dapat menyiapkan racikan minuman secara akurat tanpa tertukar. Fitur ini bersifat OPT-IN (dinonaktifkan secara default) sehingga toko retail pakaian atau minimarket tidak terganggu.\nUntuk mengaktifkannya: Buka menu Pengaturan Toko > Format Struk & Printer > Bagian 8 "Cetak Stiker Label Cup / Minuman (Barista F&B)" > aktifkan saklar toggle.',
+        highlight: 'Fitur opt-in murni — toko non-F&B tetap bersih tanpa tombol atau konfigurasi stiker cup.',
+      },
+      {
+        number: 2,
+        title: 'Arsitektur Dual-Printer (1 Device Kasir = 2 Printer Bersamaan)',
+        description:
+          'Well POS dirancang dengan arsitektur Dual-Hardware Hub: Satu tablet atau laptop kasir dapat menghubungkan 2 printer fisik sekaligus secara independen:\n• Printer A (Slot 1 - Struk): Printer thermal gulung 58mm/80mm (ESC/POS) untuk nota belanja pelanggan & pembuka laci kasir tunai.\n• Printer B (Slot 2 - Label): Printer stiker berperekat ber-sensor gap (TSPL) seperti Xprinter XP-237B/365B, Panda Label, HPRT, Iware, Blueprint.\nKeduanya dapat dipasangkan secara fleksibel melalui Bluetooth BLE atau kabel USB.',
+        highlight: 'Kasir tidak perlu repot ganti kertas atau mencabut kabel — kedua printer standby berdampingan.',
+      },
+      {
+        number: 3,
+        title: 'Pilihan Ukuran Stiker: 40 × 30 mm (Standar Cafe) hingga 50 × 30 mm',
+        description:
+          'Pilih ukuran kertas stiker roll yang terpasang di printer label Anda:\n• 40 × 30 mm: Standar resmi kedai kopi modern (Starbucks, Kopi Kenangan, Fore, Janji Jiwa).\n• 50 × 30 mm: Format label lebar untuk menu dengan varian modifikasi ekstra banyak.\n• 40 × 20 mm: Format ringkas hemat tempat.\n• 50 × 40 mm: Format ekstra luas untuk packaging bento atau box makanan.',
+      },
+      {
+        number: 4,
+        title: 'Ekspansi Otomatis Kuantitas (Quantity Unrolling [1/N])',
+        description:
+          'Jika pelanggan memesan 1 menu dengan kuantitas 3 (misal: 3 Kopi Susu Aren gula aren 50%), sistem secara cerdas mengekspansinya menjadi 3 lembar stiker fisik berturut-turut:\n• Lembar 1: KOPI SUSU AREN • Cup [1/3] • Dimas • 14:30\n• Lembar 2: KOPI SUSU AREN • Cup [2/3] • Dimas • 14:30\n• Lembar 3: KOPI SUSU AREN • Cup [3/3] • Dimas • 14:30\nBarista dapat langsung menempelkan tiap stiker ke masing-masing cup minuman.',
+        highlight: 'Mencegah minuman tertukar di meja antrean pengambilan barista.',
+      },
+      {
+        number: 5,
+        title: 'Saring Otomatis Kategori Minuman (Beverages Filter)',
+        description:
+          'Jika opsi "Saring Hanya Kategori Minuman" diaktifkan, maka saat transaksi memuat kombinasi makanan dan minuman (misal: 1 Nasi Goreng + 2 Kopi Latte), printer stiker HANYA akan mencetak 2 lembar stiker untuk Kopi Latte saja. Makanan tidak akan dicetak ke stiker cup.',
+      },
+      {
+        number: 6,
+        title: 'Otomasi Cetak (Auto-Print on Checkout) & Cetak Ulang Manual',
+        description:
+          'Saat kasir menekan tombol Selesaikan Transaksi, stiker cup otomatis dicetak seketika dalam hitungan detik. Jika kertas stiker macet atau barista membutuhkan cetak ulang, di layar sukses transaksi tersedia tombol manual "🏷️ Cetak Stiker Cup (X Cup)" untuk mencetak ulang hanya dengan 1 kali klik.',
+      },
+      {
+        number: 7,
+        title: 'Syarat Spesifikasi Perangkat Kasir (Android & Apple iOS)',
+        description:
+          'Berikut persyaratan spesifikasi perangkat kasir agar printer struk dan printer label berjalan stabil:\n• PERANGKAT ANDROID:\n  - Sistem Operasi: Android 8.0 (Oreo) ke atas, disarankan Android 10, 11, 12, 13, atau 14+.\n  - Browser: Google Chrome versi 100+ atau Microsoft Edge.\n  - Izin Wajib: Pada Android 12+, buka Pengaturan HP > Aplikasi > Chrome > Izin (Permissions), lalu aktifkan izin "Perangkat di Sekitar (Nearby Devices)" dan "Lokasi (Location)".\n  - Kabel USB: Mendukung koneksi kabel langsung via adaptor USB OTG (On-The-Go).\n• PERANGKAT APPLE iOS (iPhone & iPad):\n  - Sistem Operasi: iOS 14.0 atau iPadOS 14+.\n  - Browser Khusus BLE: Karena Apple Safari membatasi Web Bluetooth langsung, gunakan browser gratis "Bluefy - Web BLE Browser" (tersedia di Apple App Store) untuk membuka aplikasi kasir Well POS.\n  - Printer Jaringan / AirPrint: Jika menggunakan printer jaringan LAN/WiFi, dapat dicetak langsung via dialog bawaan iOS.',
+        highlight: 'Android 10+ dengan Chrome 100+ atau iOS dengan Bluefy menjamin stabilitas Dual-Printer 100%.',
+      },
+    ],
+    tips: 'Gunakan kertas stiker thermal tipe "Direct Thermal" berpelindung tahan air dan tahan minyak agar tulisan racikan kopi tidak luntur saat cup terkena kondensasi es dingin.',
+    warning: 'Pastikan sensor gap (jarak antar label 2mm) pada printer label dalam kondisi bersih dari sisa lem agar printer dapat mendeteksi batas potongan label dengan presisi.',
+  },
 ];
 
 // Helper untuk memeriksa apakah tab aksi diizinkan untuk peran yang sedang aktif
@@ -1088,13 +1609,52 @@ interface UserGuideViewProps {
   initialSection?: string;
   onNavigateTab: (tab: any) => void;
   currentUserRole?: string;
+  activeOutlet?: any;
+  currentUser?: any;
+  isLaundryMode?: boolean;
 }
 
 export const UserGuideView: React.FC<UserGuideViewProps> = ({
   initialSection,
   onNavigateTab,
   currentUserRole = 'OWNER',
+  activeOutlet,
+  currentUser,
+  isLaundryMode: propIsLaundryMode,
 }) => {
+  const isLaundryMode = useMemo(() => {
+    if (propIsLaundryMode !== undefined) return propIsLaundryMode;
+    try {
+      const stored = localStorage.getItem('pos_active_outlet');
+      const parsed = stored ? JSON.parse(stored) : null;
+      return checkIsLaundry(activeOutlet || parsed, currentUser);
+    } catch {
+      return checkIsLaundry(activeOutlet, currentUser);
+    }
+  }, [propIsLaundryMode, activeOutlet, currentUser]);
+
+  const activeGuideSections = useMemo(() => {
+    if (!isLaundryMode) return GUIDE_SECTIONS;
+    // Eliminasi seluruh bab F&B
+    const FNB_SECTION_IDS = new Set([
+      'products',
+      'taxes',
+      'channels',
+      'qr_menu',
+      'open_tab_rules',
+      'composite_combo_slots',
+      'cup_label_printer',
+    ]);
+    const filteredBase = GUIDE_SECTIONS.filter(
+      (s) => !FNB_SECTION_IDS.has(s.id) && s.category !== 'QR_MENU'
+    );
+    return [
+      filteredBase[0], // onboarding
+      ...LAUNDRY_GUIDE_SECTIONS,
+      ...filteredBase.slice(1),
+    ];
+  }, [isLaundryMode]);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [activeSectionId, setActiveSectionId] = useState<string>(initialSection || 'onboarding');
@@ -1105,7 +1665,7 @@ export const UserGuideView: React.FC<UserGuideViewProps> = ({
   // Filter sections berdasarkan query pencarian dan kategori
   const filteredSections = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    return GUIDE_SECTIONS.filter((sec) => {
+    return activeGuideSections.filter((sec) => {
       const matchCategory =
         selectedCategory === 'ALL' ||
         sec.category === selectedCategory ||
@@ -1128,13 +1688,13 @@ export const UserGuideView: React.FC<UserGuideViewProps> = ({
 
       return inTitle || inDesc || inCategory || inTips || inWarning || inSteps;
     });
-  }, [searchQuery, selectedCategory]);
+  }, [activeGuideSections, searchQuery, selectedCategory]);
 
   // Auto-scroll ke section terpilih saat initialSection berubah
   useEffect(() => {
     if (initialSection) {
       setActiveSectionId(initialSection);
-      const targetSec = GUIDE_SECTIONS.find((s) => s.id === initialSection);
+      const targetSec = activeGuideSections.find((s) => s.id === initialSection);
       const isCurrentlyVisible = filteredSections.some((s) => s.id === initialSection);
 
       if (!isCurrentlyVisible && targetSec) {
@@ -1183,7 +1743,7 @@ export const UserGuideView: React.FC<UserGuideViewProps> = ({
 
   const scrollToSection = (id: string) => {
     setActiveSectionId(id);
-    const targetSec = GUIDE_SECTIONS.find((s) => s.id === id);
+    const targetSec = activeGuideSections.find((s) => s.id === id);
     const isCurrentlyVisible = filteredSections.some((s) => s.id === id);
 
     // Jika section yang dituju sedang tersembunyi karena filter kategori/pencarian,
@@ -1250,7 +1810,9 @@ export const UserGuideView: React.FC<UserGuideViewProps> = ({
           </h1>
 
           <p className="text-xs sm:text-sm text-blue-100/90 leading-relaxed">
-            Panduan visual lengkap langkah demi langkah untuk setiap peran kerja (Owner, Kasir, Supervisor, &amp; Gudang). Dilengkapi tangkapan layar antarmuka nyata dan tombol pintas aksi langsung ke menu konfigurasi.
+            {isLaundryMode
+              ? 'Panduan visual lengkap langkah demi langkah untuk setiap peran kerja laundry (Owner, Kasir Laundry, Operator Produksi, & Gudang). Dilengkapi instruksi operasional nyata dan tombol pintas aksi langsung ke menu konfigurasi.'
+              : 'Panduan visual lengkap langkah demi langkah untuk setiap peran kerja (Owner, Kasir, Supervisor, & Gudang). Dilengkapi tangkapan layar antarmuka nyata dan tombol pintas aksi langsung ke menu konfigurasi.'}
           </p>
 
           {/* Search Box Input */}
@@ -1261,7 +1823,11 @@ export const UserGuideView: React.FC<UserGuideViewProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari panduan (misal: 'PB1', 'tutup shift', 'void', 'gudang', 'struk', 'qr meja')..."
+                placeholder={
+                  isLaundryMode
+                    ? "Cari panduan (misal: 'kiloan', 'sortir noda', 'workshop cuci', 'rak', 'whatsapp')..."
+                    : "Cari panduan (misal: 'PB1', 'tutup shift', 'void', 'gudang', 'struk', 'qr meja')..."
+                }
                 className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 focus:bg-white text-white focus:text-slate-900 placeholder:text-blue-200/60 focus:placeholder:text-slate-400 text-xs sm:text-sm font-semibold border border-white/20 focus:border-blue-500 transition-all outline-hidden shadow-inner"
               />
               {searchQuery && (
@@ -1293,7 +1859,7 @@ export const UserGuideView: React.FC<UserGuideViewProps> = ({
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
-              Semua ({GUIDE_SECTIONS.length})
+              Semua ({activeGuideSections.length})
             </button>
             <button
               type="button"
@@ -1339,17 +1905,19 @@ export const UserGuideView: React.FC<UserGuideViewProps> = ({
             >
               <span>📦 Gudang &amp; Logistik</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setSelectedCategory('QR_MENU')}
-              className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-1 cursor-pointer ${
-                selectedCategory === 'QR_MENU'
-                  ? 'bg-blue-950 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              <span>📱 Menu QR Meja</span>
-            </button>
+            {!isLaundryMode && (
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('QR_MENU')}
+                className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-1 cursor-pointer ${
+                  selectedCategory === 'QR_MENU'
+                    ? 'bg-blue-950 text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                <span>📱 Menu QR Meja</span>
+              </button>
+            )}
           </div>
 
           {/* Sisi Kanan: Tombol Cepat Ke Atas */}
@@ -1404,7 +1972,7 @@ export const UserGuideView: React.FC<UserGuideViewProps> = ({
               onClick={() => setSelectedCategory('ALL')}
               className="px-2.5 py-1 rounded-lg font-bold shrink-0 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 transition-colors cursor-pointer ml-1"
             >
-              Tampilkan Semua ({GUIDE_SECTIONS.length} Bab)
+              Tampilkan Semua ({activeGuideSections.length} Bab)
             </button>
           )}
         </div>

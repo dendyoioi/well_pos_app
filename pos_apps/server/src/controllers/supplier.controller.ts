@@ -50,7 +50,72 @@ export const getSuppliers = async (req: Request, res: Response) => {
       },
     });
 
-    return res.status(200).json({ status: 'success', data: suppliers });
+    const supplierIds = suppliers.map((s) => s.id);
+    const [poAggs, apAggs] = supplierIds.length > 0
+      ? await Promise.all([
+          prisma.purchaseOrder.groupBy({
+            by: ['supplierId', 'status'],
+            where: { tenantId, supplierId: { in: supplierIds } },
+            _count: { _all: true },
+            _sum: { totalAmount: true },
+          }),
+          prisma.supplierInvoice.groupBy({
+            by: ['supplierId', 'status'],
+            where: {
+              tenantId,
+              supplierId: { in: supplierIds },
+              status: { in: ['UNPAID', 'PARTIAL'] },
+            },
+            _count: { _all: true },
+            _sum: { remainingAmount: true },
+          }),
+        ])
+      : [[], []];
+
+    const summaryMap = new Map<
+      string,
+      { activePoCount: number; totalPoAmount: number; unpaidInvoicesCount: number; totalApRemaining: number }
+    >();
+
+    for (const row of poAggs as any[]) {
+      const cur = summaryMap.get(row.supplierId) || {
+        activePoCount: 0,
+        totalPoAmount: 0,
+        unpaidInvoicesCount: 0,
+        totalApRemaining: 0,
+      };
+      if (row.status !== 'CANCELLED') {
+        cur.totalPoAmount += Number(row._sum?.totalAmount || 0);
+      }
+      if (['DRAFT', 'ISSUED', 'PARTIALLY_RECEIVED'].includes(row.status)) {
+        cur.activePoCount += row._count?._all || 0;
+      }
+      summaryMap.set(row.supplierId, cur);
+    }
+
+    for (const row of apAggs as any[]) {
+      const cur = summaryMap.get(row.supplierId) || {
+        activePoCount: 0,
+        totalPoAmount: 0,
+        unpaidInvoicesCount: 0,
+        totalApRemaining: 0,
+      };
+      cur.unpaidInvoicesCount += row._count?._all || 0;
+      cur.totalApRemaining += Number(row._sum?.remainingAmount || 0);
+      summaryMap.set(row.supplierId, cur);
+    }
+
+    const enriched = suppliers.map((s) => ({
+      ...s,
+      summary: summaryMap.get(s.id) || {
+        activePoCount: 0,
+        totalPoAmount: 0,
+        unpaidInvoicesCount: 0,
+        totalApRemaining: 0,
+      },
+    }));
+
+    return res.status(200).json({ status: 'success', data: enriched });
   } catch (error: any) {
     console.error('Error in getSuppliers:', error);
     return res.status(500).json({ status: 'error', message: 'Gagal mengambil data supplier', error: error.message });

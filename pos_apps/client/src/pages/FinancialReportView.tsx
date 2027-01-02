@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   TrendingUp,
-  DollarSign,
   Receipt,
   CreditCard,
   Banknote,
@@ -29,12 +28,19 @@ import { TablePagination } from '../components/TablePagination';
 import { SalesProfitTrendChart } from '../components/SalesProfitTrendChart';
 import { TableSkeleton } from '../components/ui';
 import { CashFlowReportTab } from '../components/CashFlowReportTab';
+import { resolveBusinessVertical } from '../utils/businessType';
 
 interface FinancialReportViewProps {
   activeOutlet?: Outlet | null;
 }
 
 export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ activeOutlet }) => {
+  const businessVertical = React.useMemo(() => {
+    return resolveBusinessVertical(activeOutlet);
+  }, [activeOutlet]);
+  const isLaundryMode = businessVertical === 'LAUNDRY';
+  const isRetailMode = businessVertical === 'RETAIL';
+
   const { isFree } = usePlan();
   const [activeReportSubTab, setActiveReportSubTab] = useState<'pnl' | 'cashflow'>(() => {
     if (typeof window !== 'undefined') {
@@ -138,7 +144,7 @@ export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ active
       [''],
       ['RINGKASAN FINANSIAL UTAMA'],
       ['Total Omset Bersih (Net Revenue)', `Rp ${data.financialSummary.totalNetRevenue}`],
-      ['Total Modal Barang Terjual (COGS / HPP)', `Rp ${data.financialSummary.totalCOGS}`],
+      [isLaundryMode ? 'Total Modal Bahan Cuci (COGS)' : 'Total Modal Barang Terjual (COGS / HPP)', `Rp ${data.financialSummary.totalCOGS}`],
       ['Laba Kotor Penjualan (Gross Profit)', `Rp ${data.financialSummary.grossProfit}`],
       ['Margin Laba Kotor (Gross Margin %)', `${data.financialSummary.grossProfitMargin}%`],
       ['Total Faktur Penjualan', `${data.financialSummary.totalTransactions}`],
@@ -149,8 +155,8 @@ export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ active
       ['Arus Kas Tunai (Cash)', `Rp ${data.cashFlow.cash.amount} (${data.cashFlow.cash.percentage}%)`],
       ['Arus Kas Non-Tunai (Digital & Cashless)', `Rp ${data.cashFlow.nonCash?.amount ?? data.cashFlow.qris.amount} (${data.cashFlow.nonCash?.percentage ?? data.cashFlow.qris.percentage}%)`],
       [''],
-      ['RINCIAN TREN PENJUALAN & HPP HARIAN'],
-      ['Tanggal', 'Jumlah Faktur', 'Total Omset Bersih', 'Total HPP', 'Laba Kotor', 'Tunai (Cash)', 'Non-Tunai (QRIS)'],
+      [isLaundryMode ? 'RINCIAN TREN PENDAPATAN & BIAYA BAHAN CUCI HARIAN' : 'RINCIAN TREN PENJUALAN & HPP HARIAN'],
+      ['Tanggal', 'Jumlah Faktur', 'Total Omset Bersih', isLaundryMode ? 'Bahan Cuci' : 'Total HPP', 'Laba Kotor', 'Tunai (Cash)', 'Non-Tunai (QRIS)'],
       ...(data.dailyTrends || []).map((d) => [
         d.date,
         d.ordersCount,
@@ -196,30 +202,101 @@ export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ active
 
   return (
     <div className="space-y-6 pb-28 sm:pb-16 font-sans">
+      {/* Header Banner (Selalu paling atas sesuai standar layout) */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-sm no-print">
+        <div className="flex items-center gap-3.5 min-w-0 flex-1">
+          <div className="w-12 h-12 rounded-2xl bg-blue-900 text-white flex items-center justify-center shadow-md shadow-blue-900/20 shrink-0">
+            <TrendingUp className="w-6 h-6 stroke-[2.5] shrink-0" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <h2 className="text-xl font-black text-slate-900 tracking-tight">
+                Laporan Penjualan &amp; Finansial
+              </h2>
+              {activeOutlet && !activeOutlet.isWarehouse && (
+                <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-900 font-bold text-[10px]">
+                  <Store className="w-3 h-3 shrink-0" />
+                  <span>{activeOutlet.name}</span>
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Rekapitulasi pendapatan omset (Net Revenue), arus kas pembayaran kasir, pajak PPN, dan kontribusi kanal penjualan.
+            </p>
+          </div>
+        </div>
+
+        {activeReportSubTab === 'pnl' && (
+          <div className="flex items-center gap-2 w-full lg:w-auto shrink-0">
+            <button
+              onClick={() => {
+                if (isLocked) {
+                  setUpgradeModalOpen(true);
+                  return;
+                }
+                window.print();
+              }}
+              disabled={!data && !isLocked}
+              title={!data && !isLocked ? 'Tersedia otomatis setelah data laporan dimuat' : 'Cetak Laporan Finansial'}
+              className={`flex-1 sm:flex-initial justify-center h-10 px-4 font-bold rounded-xl text-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                isLocked
+                  ? 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              }`}
+            >
+              {isLocked ? <Lock className="w-4 h-4 text-amber-600" /> : <Printer className="w-4 h-4" />}
+              <span>Cetak</span>
+              {isLocked && <span className="px-1.5 py-0.5 bg-amber-200 text-amber-900 rounded text-[9px] font-black">PRO</span>}
+            </button>
+
+            <button
+              onClick={() => {
+                if (isLocked) {
+                  setUpgradeModalOpen(true);
+                  return;
+                }
+                handleExportCSV();
+              }}
+              disabled={!data && !isLocked}
+              title={!data && !isLocked ? 'Tersedia otomatis setelah data laporan dimuat' : 'Ekspor Laporan Finansial ke CSV'}
+              className={`flex-1 sm:flex-initial justify-center h-10 px-4 font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                isLocked
+                  ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-amber-500/20'
+                  : 'bg-blue-900 hover:bg-blue-950 text-white shadow-blue-900/20'
+              }`}
+            >
+              {isLocked ? <Lock className="w-4 h-4" /> : <Download className="w-4 h-4 stroke-[2.5]" />}
+              <span>Ekspor CSV</span>
+              {isLocked && <span className="px-1.5 py-0.5 bg-white/20 text-white rounded text-[9px] font-black">PRO</span>}
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Subtab Navigation: Laba Rugi vs Arus Kas */}
-      <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-2xl border border-slate-200 no-print w-full sm:w-fit">
+      <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-2xl border border-slate-200 no-print w-full sm:w-fit overflow-x-auto scrollbar-none">
         <button
           type="button"
           onClick={() => handleSubTabChange('pnl')}
-          className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 h-9 px-4 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer ${
+          className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 h-9 px-4 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap shrink-0 ${
             activeReportSubTab === 'pnl'
               ? 'bg-blue-900 text-white shadow-xs'
               : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
           }`}
         >
-          <TrendingUp className="w-4 h-4" />
+          <TrendingUp className="w-4 h-4 shrink-0" />
           <span>Laba Rugi &amp; Finansial (P&amp;L)</span>
         </button>
         <button
           type="button"
           onClick={() => handleSubTabChange('cashflow')}
-          className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 h-9 px-4 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer ${
+          className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 h-9 px-4 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap shrink-0 ${
             activeReportSubTab === 'cashflow'
               ? 'bg-blue-900 text-white shadow-xs'
               : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
           }`}
         >
-          <Banknote className="w-4 h-4" />
+          <Banknote className="w-4 h-4 shrink-0" />
           <span>Arus Kas Riil &amp; Performa Toko</span>
         </button>
       </div>
@@ -228,78 +305,12 @@ export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ active
         <CashFlowReportTab activeOutlet={activeOutlet} />
       ) : (
         <>
-          {/* Header Banner */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-sm no-print">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-12 h-12 rounded-2xl bg-blue-900 text-white flex items-center justify-center shadow-md shadow-blue-900/20 shrink-0">
-                <TrendingUp className="w-6 h-6 stroke-[2.5] shrink-0" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-xl font-black text-slate-900 tracking-tight">
-                    Laporan Penjualan &amp; Finansial
-                  </h2>
-                  {activeOutlet && !activeOutlet.isWarehouse && (
-                    <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-900 font-bold text-[10px]">
-                      <Store className="w-3 h-3 shrink-0" />
-                      <span>{activeOutlet.name}</span>
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Rekapitulasi pendapatan omset (*Net Revenue*), arus kas pembayaran kasir, pajak PPN, dan kontribusi kanal penjualan.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 w-full sm:w-auto">
-              <button
-                onClick={() => {
-                  if (isLocked) {
-                    setUpgradeModalOpen(true);
-                    return;
-                  }
-                  window.print();
-                }}
-                disabled={!data && !isLocked}
-                className={`flex-1 sm:flex-initial justify-center h-10 px-4 font-bold rounded-xl text-xs flex items-center gap-1.5 transition-all cursor-pointer ${
-                  isLocked
-                    ? 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
-                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                }`}
-              >
-                {isLocked ? <Lock className="w-4 h-4 text-amber-600" /> : <Printer className="w-4 h-4" />}
-                <span>Cetak</span>
-                {isLocked && <span className="px-1.5 py-0.5 bg-amber-200 text-amber-900 rounded text-[9px] font-black">PRO</span>}
-              </button>
-
-              <button
-                onClick={() => {
-                  if (isLocked) {
-                    setUpgradeModalOpen(true);
-                    return;
-                  }
-                  handleExportCSV();
-                }}
-                disabled={!data && !isLocked}
-                className={`flex-1 sm:flex-initial justify-center h-10 px-4 font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer ${
-                  isLocked
-                    ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-amber-500/20'
-                    : 'bg-blue-900 hover:bg-blue-950 text-white shadow-blue-900/20'
-                }`}
-              >
-                {isLocked ? <Lock className="w-4 h-4" /> : <Download className="w-4 h-4 stroke-[2.5]" />}
-                <span>Ekspor CSV</span>
-                {isLocked && <span className="px-1.5 py-0.5 bg-white/20 text-white rounded text-[9px] font-black">PRO</span>}
-              </button>
-            </div>
-          </div>
 
           {/* Filter Controls Toolbar */}
           <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 no-print">
             {/* Preset Buttons */}
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-xs font-bold text-slate-500 mr-1 flex items-center gap-1">
+            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none w-full pb-0.5 md:pb-0">
+              <span className="text-xs font-bold text-slate-500 mr-1 flex items-center gap-1 whitespace-nowrap shrink-0">
                 <Calendar className="w-3.5 h-3.5" /> Periode:
               </span>
               {[
@@ -312,7 +323,7 @@ export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ active
                 <button
                   key={item.key}
                   onClick={() => setPeriodPreset(item.key as any)}
-                  className={`h-10 px-3.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  className={`h-10 px-3.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                     periodPreset === item.key
                       ? 'bg-blue-900 text-white shadow-xs'
                       : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -325,23 +336,23 @@ export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ active
 
             {/* Custom Range Inputs if custom selected */}
             {periodPreset === 'custom' && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto">
                 <input
                   type="date"
                   value={customStart}
                   onChange={(e) => setCustomStart(e.target.value)}
-                  className="h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none"
+                  className="w-full sm:w-auto h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none"
                 />
-                <span className="text-xs text-slate-400 font-bold">s/d</span>
+                <span className="text-xs text-slate-400 font-bold text-center hidden sm:inline">s/d</span>
                 <input
                   type="date"
                   value={customEnd}
                   onChange={(e) => setCustomEnd(e.target.value)}
-                  className="h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none"
+                  className="w-full sm:w-auto h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none"
                 />
                 <button
                   onClick={fetchReport}
-                  className="h-10 px-4 bg-blue-900 text-white rounded-xl text-xs font-bold hover:bg-blue-950 transition-all shadow-xs cursor-pointer"
+                  className="w-full sm:w-auto h-10 px-4 bg-blue-900 text-white rounded-xl text-xs font-bold hover:bg-blue-950 transition-all shadow-xs cursor-pointer flex items-center justify-center whitespace-nowrap"
                 >
                   Terapkan
                 </button>
@@ -391,7 +402,7 @@ export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ active
               </div>
             ))}
           </div>
-          <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
+          <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs overflow-x-auto">
             <table className="w-full">
               <tbody>
                 <TableSkeleton rows={5} columns={8} />
@@ -434,7 +445,7 @@ export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ active
 
                   <div className="bg-white/10 backdrop-blur-xs p-3 rounded-2xl border border-white/10 space-y-0.5">
                     <span className="text-[10px] font-bold text-slate-300 uppercase block flex items-center gap-1">
-                      <DollarSign className="w-3 h-3 text-blue-300" /> Rata-Rata Nota
+                      <Banknote className="w-3 h-3 text-blue-300" /> Rata-Rata Nota
                     </span>
                     <strong className="text-xs sm:text-sm font-black text-white font-mono block truncate">
                       Rp {fs.averageOrderValue.toLocaleString('id-ID')}
@@ -466,7 +477,7 @@ export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ active
 
                   <div className="bg-white/10 backdrop-blur-xs p-3 rounded-2xl border border-white/10 space-y-0.5">
                     <span className="text-[10px] font-bold text-slate-300 uppercase block truncate">
-                      🏆 Menu Unggulan
+                      {isLaundryMode ? '🏆 Layanan Unggulan' : '🏆 Menu Unggulan'}
                     </span>
                     <strong className="text-xs sm:text-sm font-black text-white block truncate" title={data.insights.highMarginChampion || 'Belum Ada'}>
                       {data.insights.highMarginChampion || 'Stabil'}
@@ -489,7 +500,7 @@ export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ active
                   Total Omset Bersih
                 </span>
                 <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-900 flex items-center justify-center shrink-0">
-                  <DollarSign className="w-5 h-5 stroke-[2.5] shrink-0" />
+                  <Banknote className="w-5 h-5 stroke-[2.5] shrink-0" />
                 </div>
               </div>
               <div className="mt-3">
@@ -512,7 +523,7 @@ export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ active
             <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm relative overflow-hidden">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-500 uppercase tracking-wider truncate">
-                  Total Modal / HPP (COGS)
+                  {isLaundryMode ? 'Biaya Bahan Cuci & Operasional' : 'Total Modal / HPP (COGS)'}
                 </span>
                 <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-800 flex items-center justify-center shrink-0">
                   <Boxes className="w-5 h-5 stroke-[2.5] shrink-0" />
@@ -523,11 +534,13 @@ export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ active
                   Rp {fs.totalCOGS.toLocaleString('id-ID')}
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-1 font-medium">
-                  Beban modal pokok produk terjual
+                  {isLaundryMode
+                    ? 'Beban pemakaian deterjen, parfum, softener, & bahan workshop'
+                    : 'Beban modal pokok produk terjual'}
                 </p>
               </div>
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                <span>Rasio Beban HPP:</span>
+                <span>{isLaundryMode ? 'Rasio Beban Bahan Cuci:' : 'Rasio Beban HPP:'}</span>
                 <strong className="text-amber-800 font-bold font-mono">
                   {fs.totalNetRevenue > 0
                     ? ((fs.totalCOGS / fs.totalNetRevenue) * 100).toFixed(1)
@@ -865,9 +878,9 @@ export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ active
               <div className="space-y-3">
                 {data?.salesByCategory.map((cat) => (
                   <div key={cat.id} className="space-y-1">
-                    <div className="flex justify-between text-xs">
-                      <span className="font-bold text-slate-800">{cat.name}</span>
-                      <span className="font-black text-slate-900">
+                    <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5 text-xs">
+                      <span className="font-bold text-slate-800 truncate">{cat.name}</span>
+                      <span className="font-black text-slate-900 whitespace-nowrap">
                         Rp {cat.revenue.toLocaleString('id-ID')} ({cat.percentage}%) •{' '}
                         <span className="text-slate-500 font-normal">{cat.qtySold} pcs</span>
                       </span>
@@ -893,25 +906,35 @@ export const FinancialReportView: React.FC<FinancialReportViewProps> = ({ active
                 </div>
                 <div>
                   <h3 className="font-extrabold text-sm text-slate-900 uppercase tracking-wider">
-                    Kontribusi Omset per Kanal Penjualan &amp; Mitra Online
+                    {isLaundryMode
+                      ? 'Kontribusi Omset per Saluran Layanan'
+                      : isRetailMode
+                      ? 'Kontribusi Omset per Saluran Penjualan Retail'
+                      : 'Kontribusi Omset per Kanal Penjualan & Mitra Online'}
                   </h3>
                   <p className="text-xs text-slate-500 font-medium">
-                    Evaluasi saluran penjualan (Dine In vs Takeaway vs GoFood vs GrabFood vs ShopeeFood vs Kurir)
+                    {isLaundryMode
+                      ? 'Evaluasi saluran penerimaan (Drop-off Toko vs Antar-Jemput Kurir)'
+                      : isRetailMode
+                      ? 'Evaluasi saluran penjualan (Penjualan Langsung Toko vs Pengiriman / Grosir)'
+                      : 'Evaluasi saluran penjualan (Dine In vs Takeaway vs GoFood vs GrabFood vs ShopeeFood vs Kurir)'}
                   </p>
                 </div>
               </div>
               <span className="text-xs text-slate-400 font-bold self-start sm:self-auto">
-                {data?.channelSales?.length || 0} Kanal Teridentifikasi
+                {((data?.channelSales || []).filter((ch) => !isLaundryMode || !['DINE_IN', 'TAKEAWAY', 'GOFOOD', 'GRABFOOD', 'SHOPEEFOOD'].includes(ch.channel) || ch.amount > 0)).length} Kanal Teridentifikasi
               </span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {(data?.channelSales || []).length === 0 ? (
+              {((data?.channelSales || []).filter((ch) => !isLaundryMode || !['DINE_IN', 'TAKEAWAY', 'GOFOOD', 'GRABFOOD', 'SHOPEEFOOD'].includes(ch.channel) || ch.amount > 0)).length === 0 ? (
                 <div className="col-span-full py-8 text-center text-slate-400 text-xs font-medium">
                   Belum ada data transaksi kanal pada periode ini
                 </div>
               ) : (
-                data?.channelSales?.map((ch) => (
+                (data?.channelSales || [])
+                  .filter((ch) => !isLaundryMode || !['DINE_IN', 'TAKEAWAY', 'GOFOOD', 'GRABFOOD', 'SHOPEEFOOD'].includes(ch.channel) || ch.amount > 0)
+                  .map((ch) => (
                   <div
                     key={ch.channel}
                     className="p-4 rounded-2xl border border-slate-100 bg-slate-50/50 space-y-2.5"

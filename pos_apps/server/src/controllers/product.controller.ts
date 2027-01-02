@@ -4,6 +4,8 @@ import { StockMovementType } from '@prisma/client';
 import { prisma } from '../config/prisma';
 import { catalogDualWriteService } from '../services/dual_write';
 import { catalogReadAdapter, isReadFromTargetEnabled } from '../services/read_adapters';
+import { cacheService } from '../services/cache.service';
+import { storageService } from '../services/storage.service';
 
 // Skema validasi pembuatan produk baru
 const createProductSchema = z.object({
@@ -84,6 +86,17 @@ export const getProducts = async (req: Request, res: Response) => {
       }
     }
 
+    // Optimasi Bandwidth & Koneksi Supabase: Cek cache in-memory untuk request berulang
+    const cacheKey = `cache:tenant:${userTenantId}:products:${targetOutletId || 'all'}:${categoryId || 'all'}:${isActive ?? 'all'}:${search ? search.toString().trim().toLowerCase() : ''}`;
+    const cachedData = await cacheService.get<{ data: any[]; meta: any }>(cacheKey);
+    if (cachedData) {
+      return res.status(200).json({
+        status: 'success',
+        data: cachedData.data,
+        meta: cachedData.meta,
+      });
+    }
+
     const result = await catalogReadAdapter.getProducts({
       tenantId: userTenantId || '',
       outletId: targetOutletId,
@@ -91,6 +104,10 @@ export const getProducts = async (req: Request, res: Response) => {
       search: search as string,
       isActive: isActive as string,
     });
+
+    // Simpan di cache in-memory selama 30 detik (memotong query TCP ke Supabase)
+    await cacheService.set(cacheKey, result, 30);
+
     return res.status(200).json({
       status: 'success',
       data: result.data,
@@ -245,6 +262,13 @@ export const createProduct = async (req: Request, res: Response) => {
       });
     }
 
+    // Konversi imageUrl jika berupa Base64 Data URL menjadi URL media tersimpan
+    const resolvedImageUrl = await storageService.resolveDataUrlToStorage({
+      input: imageUrl,
+      tenantId: userTenantId!,
+      module: 'products',
+    });
+
     // Gunakan Dual-Write Service untuk sinkronisasi atomik ke target schema
     const result = await prisma.$transaction(async (tx) => {
       const dwResult = await catalogDualWriteService.createProduct(
@@ -257,7 +281,7 @@ export const createProduct = async (req: Request, res: Response) => {
           basePrice,
           unit,
           description: description || null,
-          imageUrl: imageUrl || null,
+          imageUrl: resolvedImageUrl || null,
           initialStock,
           minStockAlert,
           outletId: targetOutletId,
@@ -303,6 +327,9 @@ export const createProduct = async (req: Request, res: Response) => {
         outletStock,
       };
     });
+
+    // Invalidate cache katalog produk tenant
+    await cacheService.delByPrefix(`cache:tenant:${userTenantId}:products`);
 
     return res.status(201).json({
       status: 'success',
@@ -409,6 +436,16 @@ export const updateProduct = async (req: Request, res: Response) => {
       }
     }
 
+    // Konversi imageUrl jika berupa Base64 Data URL menjadi URL media tersimpan
+    let resolvedImageUrl = imageUrl;
+    if (imageUrl !== undefined) {
+      resolvedImageUrl = await storageService.resolveDataUrlToStorage({
+        input: imageUrl,
+        tenantId: userTenantId!,
+        module: 'products',
+      });
+    }
+
     const updated = await prisma.$transaction(async (tx) => {
       await catalogDualWriteService.updateProduct(
         id,
@@ -421,7 +458,7 @@ export const updateProduct = async (req: Request, res: Response) => {
           basePrice,
           unit: unit || undefined,
           description: description || null,
-          imageUrl: imageUrl || null,
+          imageUrl: resolvedImageUrl || null,
           isActive,
           productType,
           hasStock,
@@ -457,6 +494,9 @@ export const updateProduct = async (req: Request, res: Response) => {
       );
       return prodRows[0];
     });
+
+    // Invalidate cache katalog produk tenant
+    await cacheService.delByPrefix(`cache:tenant:${userTenantId}:products`);
 
     return res.status(200).json({
       status: 'success',
@@ -618,6 +658,9 @@ export const deleteProduct = async (req: Request, res: Response) => {
         outletId
       );
 
+      // Invalidate cache katalog produk tenant
+      await cacheService.delByPrefix(`cache:tenant:${userTenantId}:products`);
+
       return res.status(200).json({
         status: 'success',
         message: `Produk "${existing.name}" berhasil dilepas dari ${outlet?.name || 'toko / outlet ini'}. Riwayat transaksi masa lalu tetap aman.`,
@@ -632,6 +675,9 @@ export const deleteProduct = async (req: Request, res: Response) => {
         actorUserId: req.user?.id,
       });
     });
+
+    // Invalidate cache katalog produk tenant
+    await cacheService.delByPrefix(`cache:tenant:${userTenantId}:products`);
 
     return res.status(200).json({
       status: 'success',
@@ -673,6 +719,7 @@ export const bulkProductAction = async (req: Request, res: Response) => {
     }
 
     const { action, productIds, isActive, categoryId, outletId } = parseResult.data;
+    const tenantId = req.user?.tenantId || req.tenantId || (req.headers['x-tenant-id'] as string);
 
     if (action === 'DELETE') {
       if (outletId) {
@@ -688,6 +735,7 @@ export const bulkProductAction = async (req: Request, res: Response) => {
           outletId
         );
 
+        if (tenantId) await cacheService.delByPrefix(`cache:tenant:${tenantId}:products`);
         return res.status(200).json({
           status: 'success',
           message: `Berhasil melepas ${deletedBalances.length} produk dari toko / outlet ini. Riwayat transaksi masa lalu tetap aman.`,
@@ -699,6 +747,7 @@ export const bulkProductAction = async (req: Request, res: Response) => {
         data: { isActive: false },
       });
 
+      if (tenantId) await cacheService.delByPrefix(`cache:tenant:${tenantId}:products`);
       return res.status(200).json({
         status: 'success',
         message: `Berhasil menghapus/menonaktifkan ${productIds.length} produk terpilih`,
@@ -718,6 +767,7 @@ export const bulkProductAction = async (req: Request, res: Response) => {
         data: { isActive },
       });
 
+      if (tenantId) await cacheService.delByPrefix(`cache:tenant:${tenantId}:products`);
       return res.status(200).json({
         status: 'success',
         message: `Berhasil mengubah status ${productIds.length} produk menjadi ${isActive ? 'Aktif' : 'Nonaktif'}`,
@@ -747,6 +797,10 @@ export const bulkProductAction = async (req: Request, res: Response) => {
         where: { id: { in: productIds } },
         data: { categoryId },
       });
+
+      if (tenantId) {
+        await cacheService.delByPrefix(`cache:tenant:${tenantId}:products`);
+      }
 
       return res.status(200).json({
         status: 'success',
@@ -924,6 +978,8 @@ export const assignProductsToOutlet = async (req: Request, res: Response) => {
       where: { id: { in: assignments.map((a) => a.productId) } },
       data: { isActive: true },
     });
+
+    await cacheService.delByPrefix(`cache:tenant:${userTenantId}:products`);
 
     return res.status(200).json({
       status: 'success',
@@ -1175,6 +1231,8 @@ export const bulkImportProducts = async (req: Request, res: Response) => {
       }
     }
 
+    await cacheService.delByPrefix(`cache:tenant:${userTenantId}:products`);
+
     return res.status(200).json({
       status: 'success',
       message: `Impor produk selesai: ${createdCount} baru dibuat, ${updatedCount} diperbarui${errors.length > 0 ? `, ${errors.length} gagal` : ''}`,
@@ -1191,6 +1249,303 @@ export const bulkImportProducts = async (req: Request, res: Response) => {
     return res.status(500).json({
       status: 'error',
       message: 'Terjadi kesalahan sistem saat memproses impor produk massal',
+    });
+  }
+};
+
+const variantUpsertItemSchema = z.object({
+  id: z.string().uuid().optional(),
+  name: z.string().trim().min(1, 'Nama satuan/varian wajib diisi').max(60),
+  sku: z.string().trim().min(2, 'SKU satuan minimal 2 karakter').max(80),
+  barcode: z.string().trim().max(80).optional().nullable(),
+  price: z.number().min(0, 'Harga jual satuan tidak boleh negatif'),
+  inventoryQuantityMultiplier: z.number().positive('Konversi satuan harus lebih dari 0'),
+});
+
+const updateVariantsSchema = z.object({
+  variants: z.array(variantUpsertItemSchema),
+});
+
+/**
+ * Controller: Lookup Cepat Produk & Varian Berdasarkan Barcode atau SKU (Retail POS)
+ * @route GET /api/products/lookup-barcode?code=...&outletId=...
+ */
+export const lookupProductByBarcode = async (req: Request, res: Response) => {
+  try {
+    const userTenantId = req.user?.tenantId || req.tenantId;
+    if (!userTenantId) {
+      return res.status(401).json({ status: 'error', message: 'Konteks tenant tidak ditemukan.' });
+    }
+
+    const rawCode = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+    if (!rawCode) {
+      return res.status(400).json({ status: 'error', message: 'Parameter kode barcode atau SKU wajib diisi.' });
+    }
+
+    const targetOutletId = (typeof req.query.outletId === 'string' && req.query.outletId.trim()) || req.user?.outletId || undefined;
+    if (targetOutletId) {
+      const outletBelongsToTenant = await prisma.outlet.findFirst({
+        where: { id: targetOutletId, tenantId: userTenantId },
+        select: { id: true },
+      });
+      if (!outletBelongsToTenant) {
+        return res.status(403).json({ status: 'error', message: 'Akses toko / outlet ditolak.' });
+      }
+    }
+
+    const matchedVariant = await prisma.productVariant.findFirst({
+      where: {
+        tenantId: userTenantId,
+        isActive: true,
+        product: { isActive: true },
+        OR: [
+          { barcode: { equals: rawCode, mode: 'insensitive' } },
+          { sku: { equals: rawCode, mode: 'insensitive' } },
+        ],
+      },
+      include: {
+        product: { select: { id: true, name: true, unit: true, type: true } },
+      },
+    });
+
+    if (!matchedVariant) {
+      return res.status(404).json({
+        status: 'error',
+        message: `Produk dengan barcode / SKU "${rawCode}" tidak ditemukan.`,
+      });
+    }
+
+    const formattedProduct = await catalogReadAdapter.getProductById(
+      userTenantId,
+      matchedVariant.productId,
+      targetOutletId
+    );
+    if (!formattedProduct) {
+      return res.status(404).json({
+        status: 'error',
+        message: `Produk dengan barcode / SKU "${rawCode}" tidak tersedia.`,
+      });
+    }
+
+    const formattedVariant =
+      formattedProduct.variants?.find((v) => v.id === matchedVariant.id) || {
+        id: matchedVariant.id,
+        sku: matchedVariant.sku,
+        barcode: matchedVariant.barcode,
+        name: matchedVariant.name,
+        price: Number(matchedVariant.price),
+        inventoryQuantityMultiplier: Number(matchedVariant.inventoryQuantityMultiplier || 1),
+      };
+
+    return res.status(200).json({
+      status: 'success',
+      data: {
+        product: formattedProduct,
+        matchedVariant: formattedVariant,
+      },
+    });
+  } catch (error) {
+    console.error('Error saat lookup barcode produk:', error);
+    return res.status(500).json({
+      status: 'error',
+      message: 'Gagal mencari produk berdasarkan barcode.',
+    });
+  }
+};
+
+/**
+ * Controller: Sinkronisasi Varian Multi-Satuan Retail (misal: Pack 6 Pcs, Karton 24 Pcs)
+ * Seluruh satuan tambahan berbagi 1 inventoryItemId dasar yang sama sehingga pemotongan stok atomik.
+ * @route PUT /api/products/:id/variants
+ */
+export const updateProductVariants = async (req: Request, res: Response) => {
+  try {
+    const { id: productId } = req.params;
+    const userTenantId = req.user?.tenantId || req.tenantId;
+    if (!userTenantId) {
+      return res.status(401).json({ status: 'error', message: 'Konteks tenant tidak ditemukan.' });
+    }
+
+    const parseResult = updateVariantsSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Data satuan/varian tidak valid.',
+        errors: parseResult.error.flatten().fieldErrors,
+      });
+    }
+
+    const product = await prisma.product.findFirst({
+      where: { id: productId, tenantId: userTenantId },
+      include: {
+        variants: {
+          orderBy: [{ inventoryQuantityMultiplier: 'asc' }, { createdAt: 'asc' }],
+        },
+      },
+    });
+
+    if (!product) {
+      return res.status(404).json({ status: 'error', message: 'Produk tidak ditemukan.' });
+    }
+
+    const primaryVariant = product.variants.find((v) => v.isActive) || product.variants[0];
+    if (!primaryVariant) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Produk belum memiliki varian dasar. Simpan info dasar produk terlebih dahulu.',
+      });
+    }
+
+    const incomingVariants = parseResult.data.variants;
+
+    // Validasi duplikasi internal payload
+    const seenSkus = new Set<string>([primaryVariant.sku.toLowerCase()]);
+    const seenBarcodes = new Set<string>(
+      primaryVariant.barcode ? [primaryVariant.barcode.toLowerCase()] : []
+    );
+
+    for (const v of incomingVariants) {
+      const skuKey = v.sku.trim().toLowerCase();
+      if (seenSkus.has(skuKey)) {
+        return res.status(409).json({
+          status: 'error',
+          message: `SKU "${v.sku}" duplikat dengan satuan utama atau satuan lain pada produk ini.`,
+        });
+      }
+      seenSkus.add(skuKey);
+
+      const barcodeClean = v.barcode?.trim() || null;
+      if (barcodeClean) {
+        const bcKey = barcodeClean.toLowerCase();
+        if (seenBarcodes.has(bcKey)) {
+          return res.status(409).json({
+            status: 'error',
+            message: `Barcode "${barcodeClean}" duplikat dengan satuan utama atau satuan lain pada produk ini.`,
+          });
+        }
+        seenBarcodes.add(bcKey);
+      }
+    }
+
+    // Validasi konflik SKU / Barcode lintas produk dalam tenant yang sama
+    for (const v of incomingVariants) {
+      const skuConflict = await prisma.productVariant.findFirst({
+        where: {
+          tenantId: userTenantId,
+          sku: { equals: v.sku.trim(), mode: 'insensitive' },
+          ...(v.id ? { id: { not: v.id } } : {}),
+        },
+        select: { id: true, productId: true },
+      });
+      if (skuConflict && skuConflict.productId !== productId) {
+        return res.status(409).json({
+          status: 'error',
+          message: `SKU "${v.sku}" sudah digunakan oleh produk lain.`,
+        });
+      }
+
+      const barcodeClean = v.barcode?.trim() || null;
+      if (barcodeClean) {
+        const barcodeConflict = await prisma.productVariant.findFirst({
+          where: {
+            tenantId: userTenantId,
+            barcode: { equals: barcodeClean, mode: 'insensitive' },
+            ...(v.id ? { id: { not: v.id } } : {}),
+          },
+          select: { id: true, productId: true },
+        });
+        if (barcodeConflict && barcodeConflict.productId !== productId) {
+          return res.status(409).json({
+            status: 'error',
+            message: `Barcode "${barcodeClean}" sudah digunakan oleh produk lain.`,
+          });
+        }
+      }
+    }
+
+    const updatedVariants = await prisma.$transaction(async (tx) => {
+      const existingExtraIds = product.variants
+        .filter((v) => v.id !== primaryVariant.id)
+        .map((v) => v.id);
+      const keepIds = new Set<string>();
+
+      for (const item of incomingVariants) {
+        const barcodeClean = item.barcode?.trim() || null;
+        if (item.id && existingExtraIds.includes(item.id)) {
+          keepIds.add(item.id);
+          await tx.productVariant.update({
+            where: { id: item.id },
+            data: {
+              name: item.name.trim(),
+              sku: item.sku.trim(),
+              barcode: barcodeClean,
+              price: item.price,
+              inventoryQuantityMultiplier: item.inventoryQuantityMultiplier,
+              inventoryItemId: primaryVariant.inventoryItemId,
+              isActive: true,
+            },
+          });
+        } else {
+          const created = await tx.productVariant.create({
+            data: {
+              tenantId: userTenantId,
+              productId,
+              inventoryItemId: primaryVariant.inventoryItemId,
+              name: item.name.trim(),
+              sku: item.sku.trim(),
+              barcode: barcodeClean,
+              price: item.price,
+              inventoryQuantityMultiplier: item.inventoryQuantityMultiplier,
+              isActive: true,
+            },
+          });
+          keepIds.add(created.id);
+        }
+      }
+
+      // Soft-delete varian tambahan yang dihapus dari form agar riwayat order tetap aman
+      const idsToDeactivate = existingExtraIds.filter((eid) => !keepIds.has(eid));
+      if (idsToDeactivate.length > 0) {
+        await tx.productVariant.updateMany({
+          where: { id: { in: idsToDeactivate }, tenantId: userTenantId },
+          data: { isActive: false },
+        });
+      }
+
+      return tx.productVariant.findMany({
+        where: { productId, tenantId: userTenantId, isActive: true },
+        orderBy: [{ inventoryQuantityMultiplier: 'asc' }, { createdAt: 'asc' }],
+      });
+    });
+
+    await cacheService.delByPrefix(`cache:tenant:${userTenantId}:products`);
+
+    return res.status(200).json({
+      status: 'success',
+      message: 'Multi-satuan produk berhasil disimpan.',
+      data: {
+        variants: updatedVariants.map((v) => ({
+          id: v.id,
+          name: v.name,
+          sku: v.sku,
+          barcode: v.barcode,
+          price: Number(v.price),
+          inventoryQuantityMultiplier: Number(v.inventoryQuantityMultiplier || 1),
+          isActive: v.isActive,
+        })),
+      },
+    });
+  } catch (error: any) {
+    console.error('Error saat menyimpan multi-satuan produk:', error);
+    if (error?.code === 'P2002') {
+      return res.status(409).json({
+        status: 'error',
+        message: 'SKU atau Barcode sudah terdaftar pada produk/satuan lain.',
+      });
+    }
+    return res.status(500).json({
+      status: 'error',
+      message: 'Gagal menyimpan multi-satuan produk.',
     });
   }
 };

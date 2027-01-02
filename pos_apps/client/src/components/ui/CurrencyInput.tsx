@@ -69,7 +69,12 @@ export const CurrencyInput: React.FC<CurrencyInputProps> = ({
   const baseText = hasCustomText ? '' : (error ? 'text-rose-900' : 'text-slate-900');
   const baseBorder = hasCustomBorder ? '' : (error ? 'border-rose-400 focus:border-rose-500 focus:ring-4 focus:ring-rose-100' : 'border-slate-300 focus:border-blue-600 focus:ring-4 focus:ring-blue-100');
 
-  const hasCustomPl = inputClassName.includes('pl-');
+  const hasCustomPl = /\bpl-/.test(inputClassName);
+  const hasCustomPr = /\bpr-/.test(inputClassName);
+  const hasCustomPy = /\bpy-/.test(inputClassName);
+  const hasCustomTextSize = /\btext-(xs|sm|base|lg|xl|2xl|3xl|\[)/.test(inputClassName);
+  const hasCustomWeight = /\bfont-(normal|medium|semibold|bold|extrabold|black)/.test(inputClassName);
+  const hasCustomRounded = /\brounded(-|\b)/.test(inputClassName);
   const defaultPl = prefix ? 'pl-16' : 'pl-3.5';
 
   return (
@@ -85,7 +90,11 @@ export const CurrencyInput: React.FC<CurrencyInputProps> = ({
       <div className="relative flex items-center">
         {prefix && (
           <span
-            className={`absolute left-3 flex items-center font-bold text-xs text-slate-600 bg-slate-100 px-2 py-1 rounded-md border border-slate-200 select-none z-10 pointer-events-none ${prefixClassName}`}
+            className={`absolute ${/\bleft-/.test(prefixClassName) ? '' : 'left-3'} flex items-center font-bold ${
+              /\btext-(xs|sm|base|\[)/.test(prefixClassName) ? '' : 'text-xs'
+            } text-slate-600 bg-slate-100 ${/\bpx-/.test(prefixClassName) ? '' : 'px-2'} ${
+              /\bpy-/.test(prefixClassName) ? '' : 'py-1'
+            } rounded-md border border-slate-200 select-none z-10 pointer-events-none ${prefixClassName}`}
           >
             {prefix}
           </span>
@@ -100,9 +109,11 @@ export const CurrencyInput: React.FC<CurrencyInputProps> = ({
           placeholder={placeholder}
           value={displayValue}
           onChange={handleChange}
-          className={`w-full rounded-xl border ${baseBg} ${baseText} ${baseBorder} ${
+          className={`w-full ${hasCustomRounded ? '' : 'rounded-xl'} border ${baseBg} ${baseText} ${baseBorder} ${
             hasCustomPl ? '' : defaultPl
-          } pr-3.5 py-2.5 text-sm font-semibold transition-all outline-none placeholder:text-slate-400 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed ${inputClassName}`}
+          } ${hasCustomPr ? '' : 'pr-3.5'} ${hasCustomPy ? '' : 'py-2.5'} ${
+            hasCustomTextSize ? '' : 'text-sm'
+          } ${hasCustomWeight ? '' : 'font-semibold'} transition-all outline-none placeholder:text-slate-400 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed ${inputClassName}`}
         />
       </div>
       {error ? (

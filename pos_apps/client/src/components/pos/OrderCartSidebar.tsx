@@ -22,6 +22,8 @@ import {
   ChefHat,
   Printer,
   Tag,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import type { CartItem, OrderChannel } from '../../types/order';
 import { ORDER_CHANNEL_LABELS } from '../../types/order';
@@ -29,6 +31,7 @@ import type { Customer } from '../../types/customer';
 import type { Outlet, OutletFee } from '../../types/outlet';
 import type { Promotion } from '../../types/promotion';
 import { Button } from '../ui';
+import { getEffectiveItemPricing, getCartItemSubtotal } from '../../utils/pricing';
 
 export interface OrderCartSidebarProps {
   outlet?: Outlet | null;
@@ -154,6 +157,7 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
   const [memberSearchTerm, setMemberSearchTerm] = useState('');
   const [editingNoteIdx, setEditingNoteIdx] = useState<number | null>(null);
   const [tempNoteText, setTempNoteText] = useState('');
+  const [isExpandedView, setIsExpandedView] = useState(false);
 
   // Table Search & Filter States
   const [showTablePicker, setShowTablePicker] = useState(false);
@@ -178,10 +182,8 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
 
   const selectedTableObj = availableTables.find((t) => t.tableNumber === tableNumber);
 
-  // Helper kalkulasi harga item satuan & subtotal
-  const getItemPrice = (item: CartItem) => item.customPrice || item.product.price || item.product.basePrice || 0;
-  const getItemSubtotal = (item: CartItem) =>
-    Math.max(0, (getItemPrice(item) - (item.discountAmount || 0)) * item.quantity);
+  // Helper kalkulasi subtotal item keranjang (termasuk deteksi tier grosir bertingkat)
+  const getItemSubtotal = (item: CartItem) => getCartItemSubtotal(item);
 
   // Perhitungan Subtotal
   const subtotal = cart.reduce((acc, item) => acc + getItemSubtotal(item), 0);
@@ -263,25 +265,72 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
   );
 
   return (
-    <div className="w-full lg:w-96 xl:w-[400px] bg-white border-l border-slate-200/80 flex flex-col h-full shrink-0 shadow-xs relative">
+    <>
+      {isExpandedView && (
+        <div
+          onClick={() => setIsExpandedView(false)}
+          className="fixed inset-0 z-30 bg-slate-950/35 backdrop-blur-2xs animate-in fade-in duration-150"
+          aria-hidden="true"
+        />
+      )}
+      {/* Placeholder agar layout menu kiri tidak bergeser/tergencet saat mode Perlebar aktif */}
+      {isExpandedView && (
+        <div className="hidden md:block md:w-[320px] lg:w-[380px] xl:w-[430px] shrink-0" aria-hidden="true" />
+      )}
+      <div
+        className={`bg-white border-l border-slate-200/80 flex flex-col shrink-0 transition-all duration-200 ${
+          isExpandedView
+            ? 'fixed inset-y-0 right-0 z-40 w-full sm:w-[540px] lg:w-[620px] xl:w-[680px] shadow-2xl h-[100dvh]'
+            : 'w-full md:w-[320px] lg:w-[380px] xl:w-[430px] h-full min-h-0 shadow-xs relative'
+        }`}
+      >
       {/* Header Keranjang */}
-      <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between shrink-0 bg-slate-50/60">
-        <div className="flex items-center gap-2">
-          <ShoppingCart className="w-4 h-4 text-blue-900" />
-          <h3 className="text-xs sm:text-sm font-black text-slate-900">
+      <div className="px-3.5 py-2 border-b border-slate-200 flex items-center justify-between shrink-0 bg-slate-50/80 gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <ShoppingCart className="w-4 h-4 text-blue-900 shrink-0" />
+          <h3 className="text-xs sm:text-sm font-black text-slate-900 truncate">
             Pesanan Kasir ({totalItemsCount})
           </h3>
+          {orderChannel === 'TAKEAWAY' && (
+            <span className="hidden lg:inline-flex text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 border border-orange-200 shrink-0">
+              Bawa Pulang
+            </span>
+          )}
         </div>
-        {cart.length > 0 && (
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={onClearCart}
-            className="text-[11px] font-bold text-rose-600 hover:text-rose-700 flex items-center gap-1"
+            onClick={() => setIsExpandedView((prev) => !prev)}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+              isExpandedView
+                ? 'bg-blue-900 text-white border-blue-900 hover:bg-blue-800'
+                : 'bg-white text-blue-900 border-blue-200 hover:bg-blue-50'
+            }`}
+            title={isExpandedView ? 'Kembalikan ukuran normal' : 'Perlebar rincian pesanan untuk cek sebelum bayar'}
           >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Reset</span>
+            {isExpandedView ? (
+              <>
+                <Minimize2 className="w-3 h-3" />
+                <span>Normal</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-3 h-3" />
+                <span>Perlebar</span>
+              </>
+            )}
           </button>
-        )}
+          {cart.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearCart}
+              className="text-[11px] font-bold text-rose-600 hover:text-rose-700 flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Reset</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Banner Mode Open Tab Meja Aktif */}
@@ -314,7 +363,7 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
       )}
 
       {/* Identitas Pelanggan & CRM Member */}
-      <div className="p-3 border-b border-slate-100 space-y-2 shrink-0 bg-white">
+      <div className="px-3 py-2 border-b border-slate-100 space-y-1.5 shrink-0 bg-white">
         {selectedCustomer ? (
           <div className="p-2.5 rounded-xl bg-blue-50/80 border border-blue-200/70 space-y-2">
             <div className="flex items-center justify-between">
@@ -809,7 +858,9 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
           (orderChannel !== 'DINE_IN' &&
             orderChannel !== 'TAKEAWAY' &&
             orderChannel !== 'DELIVERY' &&
-            orderChannel !== 'QR_MENU')) && (
+            orderChannel !== 'QR_MENU' &&
+            orderChannel !== 'RETAIL' &&
+            orderChannel !== 'DIRECT_STORE')) && (
           <div className="pt-2 border-t border-blue-100 bg-blue-50/50 p-2.5 rounded-2xl space-y-1.5 animate-in fade-in duration-150">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-black text-blue-900 flex items-center gap-1.5">
@@ -858,13 +909,6 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
           </div>
         )}
 
-        {/* Contextual Note: Takeaway */}
-        {orderChannel === 'TAKEAWAY' && (
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-medium px-1">
-            <span>🥡 Bawa Pulang (Take Away)</span>
-            <span className="font-bold text-orange-600">Pelanggan ambil di konter</span>
-          </div>
-        )}
       </div>
 
       {/* Banner Pesanan Meja / QR yang Sedang Ditarik Kasir */}
@@ -896,7 +940,7 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
       )}
 
       {/* Cart Items List */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-2 divide-y divide-slate-100">
+      <div className="flex-1 min-h-[180px] overflow-y-auto px-3.5 py-2.5 space-y-2.5 divide-y divide-slate-100">
         {cart.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400">
             <ShoppingCart className="w-10 h-10 mb-2 stroke-[1.5] text-slate-300" />
@@ -906,26 +950,78 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
             </p>
           </div>
         ) : (
-          cart.map((item, idx) => (
-            <div key={`${item.product.id}-${item.cartItemId || idx}`} className="pt-2 first:pt-0">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <h4 className="text-xs font-bold text-slate-900 leading-tight truncate">
-                    {item.product.name}
-                  </h4>
-                  {item.product.category && (
-                    <p className="text-[10px] text-blue-900 font-semibold">{item.product.category.name}</p>
-                  )}
-                  {item.selectedModifiers && item.selectedModifiers.length > 0 && (
-                    <div className="mt-1 space-y-0.5 pl-2 border-l-2 border-blue-200">
-                      {item.selectedModifiers.map((m, mIdx) => (
-                        <p key={mIdx} className="text-[10px] text-slate-600 flex justify-between items-center">
-                          <span>+ {m.option?.name || m.groupName}</span>
-                          <span className="font-mono text-slate-500 font-bold">+Rp {(m.option?.priceDelta || 0).toLocaleString('id-ID')}</span>
-                        </p>
-                      ))}
+          cart.map((item, idx) => {
+            const effectivePricing = getEffectiveItemPricing(item);
+            const isBundle = Boolean(item.product.isBundle || (item.product.bundleItems && item.product.bundleItems.length > 0));
+            const bundleItems = item.product.bundleItems || [];
+
+            return (
+              <div key={`${item.product.id}-${item.cartItemId || idx}`} className="pt-2 first:pt-0">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h4 className="text-xs font-bold text-slate-900 leading-tight truncate">
+                        {item.product.name}
+                      </h4>
+                      {isBundle && (
+                        <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-purple-50 text-purple-700 border border-purple-200 shrink-0">
+                          📦 Paket
+                        </span>
+                      )}
                     </div>
-                  )}
+                    {item.product.category && (
+                      <p className="text-[10px] text-blue-900 font-semibold">{item.product.category.name}</p>
+                    )}
+
+                    {/* Rincian Komponen Paket Bundle */}
+                    {isBundle && bundleItems.length > 0 && (
+                      <div className="mt-1 space-y-0.5 pl-2 border-l-2 border-purple-200">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[9px] font-bold text-purple-700 block">Isi Paket:</span>
+                          {item.product.bundleLimitStock !== null && item.product.bundleLimitStock !== undefined && (
+                            <span className="text-[9px] font-black text-purple-800 bg-purple-50 px-1 rounded border border-purple-200">
+                              Maks: {item.product.bundleLimitStock} paket
+                            </span>
+                          )}
+                        </div>
+                        {bundleItems.map((bi, biIdx) => (
+                          <p
+                            key={bi.id || biIdx}
+                            className={`text-[10px] flex justify-between items-center rounded px-1 ${
+                              bi.isBottleneck ? 'text-amber-900 bg-amber-50 font-semibold' : 'text-slate-600'
+                            }`}
+                          >
+                            <span>
+                              • {bi.childProductName || bi.childProduct?.name || 'Produk'}
+                              {bi.childStock !== undefined ? (
+                                <span className="text-[9px] font-normal text-slate-400 ml-1">
+                                  (Stok: {bi.childStock} {bi.childUnit || ''})
+                                </span>
+                              ) : (
+                                <span className="text-[9px] font-normal text-emerald-600 ml-1">(Dapur)</span>
+                              )}
+                              {bi.isBottleneck && (
+                                <span className="text-[8px] font-black text-amber-700 ml-1 px-1 py-0.2 rounded bg-amber-100">
+                                  Pembatas
+                                </span>
+                              )}
+                            </span>
+                            <span className="font-mono text-slate-500 font-bold ml-1">{bi.quantity}x</span>
+                          </p>
+                        ))}
+                      </div>
+                    )}
+
+                    {item.selectedModifiers && item.selectedModifiers.length > 0 && (
+                      <div className="mt-1 space-y-0.5 pl-2 border-l-2 border-blue-200">
+                        {item.selectedModifiers.map((m, mIdx) => (
+                          <p key={mIdx} className="text-[10px] text-slate-600 flex justify-between items-center">
+                            <span>+ {m.option?.name || m.groupName}</span>
+                            <span className="font-mono text-slate-500 font-bold">+Rp {(m.option?.priceDelta || 0).toLocaleString('id-ID')}</span>
+                          </p>
+                        ))}
+                      </div>
+                    )}
 
                   {/* Inline Item Note Edit Mode */}
                   {editingNoteIdx === idx ? (
@@ -1016,13 +1112,25 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
                           <span>Promo Item: -Rp {Number(item.discountAmount).toLocaleString('id-ID')}/pcs</span>
                         </div>
                       ) : null}
+
+                      {/* Badge Harga Grosir Bertingkat */}
+                      {effectivePricing.isTierApplied && (
+                        <div className="flex items-center gap-1 bg-amber-50 border border-amber-200 text-amber-900 px-2 py-0.5 rounded-md text-[10px] font-bold">
+                          <Tag className="w-3 h-3 text-amber-600 shrink-0" />
+                          <span>Grosir ({effectivePricing.minQuantity}+): Hemat Rp {effectivePricing.tierSavingsPerUnit.toLocaleString('id-ID')}/pcs</span>
+                        </div>
+                      )}
                     </div>
                   )}
 
                   <div className="flex items-baseline gap-1.5 mt-1">
-                    {Number(item.discountAmount || 0) > 0 ? (
+                    {effectivePricing.isTierApplied ? (
                       <span className="text-[10px] line-through text-slate-400 font-medium font-mono">
-                        Rp {(getItemPrice(item) * item.quantity).toLocaleString('id-ID')}
+                        Rp {(effectivePricing.basePrice * item.quantity).toLocaleString('id-ID')}
+                      </span>
+                    ) : Number(item.discountAmount || 0) > 0 ? (
+                      <span className="text-[10px] line-through text-slate-400 font-medium font-mono">
+                        Rp {(effectivePricing.basePrice * item.quantity).toLocaleString('id-ID')}
                       </span>
                     ) : null}
                     <p className="text-xs font-black font-mono text-slate-900">
@@ -1059,18 +1167,19 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
                 </div>
               </div>
             </div>
-          ))
+          );
+        })
         )}
       </div>
 
       {/* Bill Calculation & Summary */}
-      <div className="p-4 bg-slate-50 border-t border-slate-200 shrink-0 space-y-3">
+      <div className="px-3.5 py-2.5 bg-slate-50 border-t border-slate-200 shrink-0 space-y-2">
         {/* Diskon, Voucher & Kemasan Trigger Bar */}
         <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <div className="flex-1 flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1 text-xs">
-              <PercentCircle className="w-3.5 h-3.5 text-slate-400" />
-              <span className="text-[11px] text-slate-500 font-medium">Diskon:</span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex-1 min-w-0 flex items-center gap-1 bg-white border border-slate-200 rounded-xl px-2 py-1 text-xs">
+              <PercentCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="text-[11px] text-slate-500 font-medium shrink-0">Diskon:</span>
               <input
                 type="number"
                 min="0"
@@ -1078,24 +1187,24 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
                 value={globalDiscount || ''}
                 onChange={(e) => onChangeGlobalDiscount(Number(e.target.value) || 0)}
                 placeholder="0"
-                className="w-10 text-right font-black text-slate-900 outline-none text-xs"
+                className="w-8 min-w-0 text-right font-black text-slate-900 outline-none text-xs"
               />
-              <span className="text-xs font-bold text-slate-500">%</span>
+              <span className="text-xs font-bold text-slate-500 shrink-0">%</span>
             </div>
 
             {onOpenPromotionModal && (
               <button
                 type="button"
                 onClick={onOpenPromotionModal}
-                className={`px-2.5 py-1.5 border rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                className={`px-2 py-1.5 border rounded-xl text-xs font-bold flex items-center gap-1 transition-colors shrink-0 ${
                   appliedPromotion
                     ? 'bg-blue-50 border-blue-300 text-blue-900 shadow-2xs'
                     : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-700'
                 }`}
                 title="Pilih Voucher Promosi & Kupon"
               >
-                <Ticket className="w-3.5 h-3.5 text-blue-900" />
-                <span className="text-[11px]">{appliedPromotion ? appliedPromotion.code : 'Voucher'}</span>
+                <Ticket className="w-3.5 h-3.5 text-blue-900 shrink-0" />
+                <span className="text-[11px] truncate max-w-[64px]">{appliedPromotion ? appliedPromotion.code : 'Voucher'}</span>
               </button>
             )}
 
@@ -1103,13 +1212,13 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
               <button
                 type="button"
                 onClick={onOpenOnDemandPicker}
-                className="px-2.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1 transition-colors"
+                className="px-2 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1 transition-colors shrink-0"
                 title="Pilih Kantong Plastik / Kemasan Tambahan"
               >
-                <Package className="w-3.5 h-3.5 text-blue-900" />
+                <Package className="w-3.5 h-3.5 text-blue-900 shrink-0" />
                 <span className="text-[11px]">Kemasan</span>
                 {onDemandFeesTotal > 0 && (
-                  <span className="w-2 h-2 rounded-full bg-blue-900" />
+                  <span className="w-2 h-2 rounded-full bg-blue-900 shrink-0" />
                 )}
               </button>
             )}
@@ -1228,7 +1337,10 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
             size="lg"
             icon={<CreditCard className="w-4 h-4" />}
             disabled={cart.length === 0 || disabledPayment}
-            onClick={onOpenPayment}
+            onClick={() => {
+              setIsExpandedView(false);
+              onOpenPayment();
+            }}
             className="w-full text-sm font-black shadow-md shadow-blue-900/20"
           >
             <span>
@@ -1286,7 +1398,10 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
               size="sm"
               icon={<PauseCircle className="w-3.5 h-3.5 text-amber-600" />}
               disabled={cart.length === 0 || !currentShift}
-              onClick={onHoldOrder}
+              onClick={() => {
+                setIsExpandedView(false);
+                onHoldOrder();
+              }}
               className="w-full text-xs"
             >
               Tahan Antrean
@@ -1296,7 +1411,10 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
               size="sm"
               icon={<Split className="w-3.5 h-3.5 text-indigo-600" />}
               disabled={cart.length === 0 || !currentShift}
-              onClick={onSplitBill}
+              onClick={() => {
+                setIsExpandedView(false);
+                onSplitBill();
+              }}
               className="w-full text-xs"
             >
               Split Bill
@@ -1305,5 +1423,6 @@ export const OrderCartSidebar: React.FC<OrderCartSidebarProps> = ({
         </div>
       </div>
     </div>
+    </>
   );
 };

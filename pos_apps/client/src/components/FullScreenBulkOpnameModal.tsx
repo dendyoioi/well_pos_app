@@ -18,11 +18,13 @@ import {
   AlertCircle,
   Sparkles,
   ChevronDown,
+  Barcode,
 } from 'lucide-react';
 import type { Product, Category } from '../types/product';
 import type { RecipeInventoryItem } from '../types/recipe';
 import type { Outlet } from '../types/outlet';
 import { formatRupiah } from '../utils/currency';
+import { soundService } from '../utils/sound';
 import { api } from '../services/api';
 
 export type BulkOperationType = 'OPNAME' | 'STOCK_IN' | 'STOCK_OUT' | 'TRANSFER';
@@ -39,6 +41,8 @@ export interface FullScreenBulkStockModalProps {
   categories?: Category[];
   ingredients: RecipeInventoryItem[];
   outlets?: Outlet[];
+  isLaundryMode?: boolean;
+  isRetailMode?: boolean;
 }
 
 export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> = ({
@@ -52,11 +56,15 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
   categories: propCategories = [],
   ingredients,
   outlets: propOutlets,
+  isLaundryMode = false,
+  isRetailMode = false,
 }) => {
   // Mode Operasi: Opname, Stok Masuk, Stok Keluar, Transfer
   const [operation, setOperation] = useState<BulkOperationType>(initialOperation);
-  // Mode Jenis Barang: Produk Jadi vs Bahan Baku
-  const [mode, setMode] = useState<BulkItemMode>(initialMode);
+  // Mode Jenis Barang: Produk Jadi vs Bahan Baku (Retail dikunci ke PRODUCTS)
+  const [mode, setMode] = useState<BulkItemMode>(isRetailMode ? 'PRODUCTS' : initialMode);
+  const [opnameBarcodeInput, setOpnameBarcodeInput] = useState('');
+  const [opnameScanFeedback, setOpnameScanFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Kategori Master
   const [internalCategories, setInternalCategories] = useState<Category[]>(propCategories);
@@ -145,8 +153,10 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
   useEffect(() => {
     if (isOpen) {
       setOperation(initialOperation);
-      setMode(initialMode);
+      setMode(isRetailMode ? 'PRODUCTS' : initialMode);
       setSearch('');
+      setOpnameBarcodeInput('');
+      setOpnameScanFeedback(null);
       setCategoryFilter('ALL');
       setFilterOnlyActive(false);
       setErrorMsg(null);
@@ -224,6 +234,69 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
   // ==========================================
   // HANDLERS EDIT BARIS PER OPERASI
   // ==========================================
+
+  // Handler Scan Barcode Cepat untuk Stock Opname Barang Jadi (mendukung multi-satuan Karton/Pack)
+  const handleOpnameBarcodeScan = (rawCode: string) => {
+    const cleanCode = rawCode.trim().toLowerCase();
+    if (!cleanCode) return;
+
+    let matchedProduct: Product | null = null;
+    let unitLabel = '';
+    let incrementQty = 1;
+
+    for (const p of products) {
+      if (Array.isArray(p.variants) && p.variants.length > 0) {
+        const matchedVar = p.variants.find(
+          (v) =>
+            (v.barcode && v.barcode.toLowerCase() === cleanCode) ||
+            (v.sku && v.sku.toLowerCase() === cleanCode)
+        );
+        if (matchedVar) {
+          matchedProduct = p;
+          incrementQty = Math.max(1, Number(matchedVar.inventoryQuantityMultiplier || 1));
+          unitLabel = matchedVar.name && incrementQty > 1 ? ` (${matchedVar.name} +${incrementQty})` : ' (+1)';
+          break;
+        }
+      }
+      if (
+        (p.barcode && p.barcode.toLowerCase() === cleanCode) ||
+        (p.sku && p.sku.toLowerCase() === cleanCode)
+      ) {
+        matchedProduct = p;
+        incrementQty = 1;
+        unitLabel = ' (+1)';
+        break;
+      }
+    }
+
+    if (!matchedProduct) {
+      setOpnameScanFeedback({ type: 'error', text: `Barcode "${rawCode}" tidak ditemukan di daftar barang jadi.` });
+      setOpnameBarcodeInput('');
+      return;
+    }
+
+    const pId = matchedProduct.id;
+    const pName = matchedProduct.name;
+    const sysStock = Number(matchedProduct.stock || 0);
+    setProductOpname((prev) => {
+      const current = prev[pId] || { actualStock: sysStock, notes: '', isModified: false };
+      const nextActual = Number(current.actualStock || 0) + incrementQty;
+      setOpnameScanFeedback({
+        type: 'success',
+        text: `Scan: ${pName}${unitLabel} → Stok Fisik: ${nextActual} ${matchedProduct?.unit || 'Pcs'}`,
+      });
+      return {
+        ...prev,
+        [pId]: {
+          ...current,
+          actualStock: nextActual,
+          isModified: true,
+        },
+      };
+    });
+    soundService.playCashierSuccess();
+    setOpnameBarcodeInput('');
+  };
 
   // Opname Handlers
   const handleOpnameStockChange = (id: string, val: number) => {
@@ -930,7 +1003,8 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
             </button>
           </div>
 
-          {/* Item Category Switcher: Produk Jadi vs Bahan Baku */}
+          {/* Item Category Switcher: Produk Jadi vs Bahan Baku (Disembunyikan pada Mode Retail) */}
+          {!isRetailMode && (
           <div className="flex p-1 bg-slate-100 rounded-2xl border border-slate-200 shrink-0">
             <button
               type="button"
@@ -966,6 +1040,7 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
               <span>Bahan ({ingredients.length})</span>
             </button>
           </div>
+          )}
 
           {/* Close Window (Desktop) */}
           <button
@@ -1021,7 +1096,7 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
             <select
               value={generalReason}
               onChange={(e) => setGeneralReason(e.target.value)}
-              className="py-1.5 pl-3 pr-8 bg-white border border-rose-200 rounded-xl font-bold text-rose-950 focus:outline-none focus:ring-2 focus:ring-rose-500/20 cursor-pointer appearance-none"
+              className="py-1.5 pl-3 pr-10 bg-white border border-rose-200 rounded-xl font-bold text-rose-950 focus:outline-none focus:ring-2 focus:ring-rose-500/20 cursor-pointer appearance-none"
             >
               <option value="WASTE">Rusak / Basi / Pecah (WASTE)</option>
               <option value="EXPIRED">Kadaluarsa (EXPIRED)</option>
@@ -1051,7 +1126,7 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
                 value={sourceOutletId}
                 onChange={(e) => setSourceOutletId(e.target.value)}
                 disabled={loadingOutlets || allOutlets.length <= 1}
-                className="py-1.5 pl-3 pr-8 bg-white border border-indigo-200 rounded-xl font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer appearance-none disabled:opacity-60 disabled:cursor-not-allowed"
+                className="py-1.5 pl-3 pr-10 bg-white border border-indigo-200 rounded-xl font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer appearance-none disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {allOutlets.map((o) => (
                   <option key={o.id} value={o.id}>
@@ -1074,7 +1149,7 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
                 value={targetOutletId}
                 onChange={(e) => setTargetOutletId(e.target.value)}
                 disabled={loadingOutlets || allOutlets.length <= 1}
-                className="py-1.5 pl-3 pr-8 bg-white border border-indigo-200 rounded-xl font-bold text-indigo-950 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer appearance-none disabled:opacity-60 disabled:cursor-not-allowed"
+                className="py-1.5 pl-3 pr-10 bg-white border border-indigo-200 rounded-xl font-bold text-indigo-950 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer appearance-none disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 <option value="">-- Pilih Tujuan --</option>
                 {allOutlets
@@ -1135,7 +1210,7 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
                 <select
                   value={categoryFilter}
                   onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="py-2 pl-3 pr-8 text-xs bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900 cursor-pointer appearance-none"
+                  className="py-2 pl-3 pr-10 text-xs bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900 cursor-pointer appearance-none"
                 >
                   <option value="ALL">Semua Kategori ({products.length})</option>
                   {categoriesWithCounts.map((cat) => (
@@ -1183,8 +1258,39 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
           </div>
         </div>
 
-        {/* Quick Batch Automation Buttons */}
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 flex-nowrap">
+        {/* Quick Batch Automation Buttons + Scan Barcode Opname */}
+        <div className="flex flex-wrap items-center gap-2 py-0.5">
+          {operation === 'OPNAME' && mode === 'PRODUCTS' && (
+            <div className="flex items-center gap-2 flex-1 min-w-[220px] max-w-md">
+              <div className="relative flex-1">
+                <Barcode className="w-4 h-4 text-blue-900 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={opnameBarcodeInput}
+                  onChange={(e) => setOpnameBarcodeInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleOpnameBarcodeScan(opnameBarcodeInput);
+                    }
+                  }}
+                  placeholder="Scan barcode / SKU lalu Enter (+1 fisik)..."
+                  className="w-full pl-9 pr-3 py-2 text-xs bg-blue-50/70 border border-blue-200 rounded-xl font-mono font-bold text-blue-950 placeholder:font-sans placeholder:font-medium placeholder:text-blue-800/60 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                />
+              </div>
+              {opnameScanFeedback && (
+                <span
+                  className={`text-[11px] font-bold px-2.5 py-1.5 rounded-xl border whitespace-nowrap ${
+                    opnameScanFeedback.type === 'success'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-rose-50 text-rose-700 border-rose-200'
+                  }`}
+                >
+                  {opnameScanFeedback.text}
+                </span>
+              )}
+            </div>
+          )}
           {operation === 'OPNAME' ? (
             <>
               <button
@@ -1328,7 +1434,7 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
                             </span>
                             {row.isComposite && (
                               <span className="text-[9px] text-amber-800 bg-amber-50 px-1.5 py-0.2 rounded font-black border border-amber-200">
-                                ✨ Olahan F&B (BOM)
+                                {isLaundryMode ? '✨ Paket Layanan' : '✨ Olahan F&B (BOM)'}
                               </span>
                             )}
                           </div>
@@ -1355,7 +1461,7 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
                           {/* Stok Sistem */}
                           <td className="py-3 px-4 text-center bg-slate-100/40">
                             {row.isComposite ? (
-                              <span className="text-[11px] font-bold text-amber-600">∞ (Resep)</span>
+                              <span className="text-[11px] font-bold text-amber-600">{isLaundryMode ? '∞ (Layanan)' : '∞ (Resep)'}</span>
                             ) : (
                               <span className="text-xs font-black text-slate-700">
                                 {row.systemStock.toLocaleString('id-ID')}
@@ -1436,7 +1542,7 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
                           {/* Stok Saat Ini */}
                           <td className="py-3 px-4 text-center bg-slate-100/40">
                             {row.isComposite ? (
-                              <span className="text-[11px] font-bold text-amber-600">∞ (Resep)</span>
+                              <span className="text-[11px] font-bold text-amber-600">{isLaundryMode ? '∞ (Layanan)' : '∞ (Resep)'}</span>
                             ) : (
                               <span className="text-xs font-black text-slate-700">
                                 {row.systemStock.toLocaleString('id-ID')}
@@ -1524,7 +1630,7 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
                           {/* Stok Saat Ini */}
                           <td className="py-3 px-4 text-center bg-slate-100/40">
                             {row.isComposite ? (
-                              <span className="text-[11px] font-bold text-amber-600">∞ (Resep)</span>
+                              <span className="text-[11px] font-bold text-amber-600">{isLaundryMode ? '∞ (Layanan)' : '∞ (Resep)'}</span>
                             ) : (
                               <span className="text-xs font-black text-slate-700">
                                 {row.systemStock.toLocaleString('id-ID')}
@@ -1627,7 +1733,7 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
                           {/* Stok di Asal */}
                           <td className="py-3 px-4 text-center bg-slate-100/40">
                             {row.isComposite ? (
-                              <span className="text-[11px] font-bold text-amber-600">∞ (Resep)</span>
+                              <span className="text-[11px] font-bold text-amber-600">{isLaundryMode ? '∞ (Layanan)' : '∞ (Resep)'}</span>
                             ) : (
                               <span className="text-xs font-black text-slate-700">
                                 {row.systemStock.toLocaleString('id-ID')}
@@ -1754,7 +1860,7 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
                         </span>
                         {row.isComposite && (
                           <span className="text-[10px] bg-amber-50 text-amber-800 px-1.5 py-0.5 rounded font-extrabold border border-amber-200">
-                            ✨ Olahan F&B (BOM)
+                            {isLaundryMode ? '✨ Paket Layanan' : '✨ Olahan F&B (BOM)'}
                           </span>
                         )}
                       </div>
@@ -1766,7 +1872,7 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
                         {row.isComposite ? (
                           <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px] inline-flex items-center gap-1 border border-amber-200">
                             <Sparkles className="w-3 h-3 text-amber-600 shrink-0" />
-                            <span>Virtual BOM</span>
+                            <span>{isLaundryMode ? 'Layanan Terpadu' : 'Virtual BOM'}</span>
                           </span>
                         ) : !row.isOpnameModified ? (
                           <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-bold text-[10px] inline-flex items-center gap-1">
@@ -1794,9 +1900,13 @@ export const FullScreenBulkStockModal: React.FC<FullScreenBulkStockModalProps> =
                       <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/90 text-xs text-amber-900 flex items-start gap-2.5">
                         <Sparkles className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                         <div className="space-y-1">
-                          <p className="font-extrabold text-amber-950">Menu Olahan Dapur (Virtual BOM)</p>
+                          <p className="font-extrabold text-amber-950">
+                            {isLaundryMode ? 'Layanan Cuci / Workshop (Virtual BOM)' : 'Menu Olahan Dapur (Virtual BOM)'}
+                          </p>
                           <p className="text-[11px] text-amber-800 leading-relaxed">
-                            Ketersediaan menu ini mengikuti stok bahan baku dapur. Untuk opname, belanja stok masuk, atau barang rusak, silakan beralih ke tab <strong>Bahan Baku</strong>.
+                            {isLaundryMode
+                              ? 'Ketersediaan layanan ini mengikuti stok bahan cuci workshop. Untuk opname, belanja stok bahan masuk, atau bahan habis, silakan beralih ke tab Bahan Cuci & Perlengkapan.'
+                              : 'Ketersediaan menu ini mengikuti stok bahan baku dapur. Untuk opname, belanja stok masuk, atau barang rusak, silakan beralih ke tab Bahan Baku.'}
                           </p>
                         </div>
                       </div>

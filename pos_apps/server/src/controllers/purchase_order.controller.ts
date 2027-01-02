@@ -39,15 +39,26 @@ export const getPurchaseOrders = async (req: Request, res: Response) => {
       return res.status(400).json({ status: 'error', message: 'Tenant context is required' });
     }
 
-    const { outletId, supplierId, status, page = '1', limit = '20' } = req.query;
-    const where: any = { tenantId };
+    const { outletId, supplierId, status, search, page = '1', limit = '20' } = req.query;
+    const baseWhere: any = { tenantId };
 
     if (outletId && typeof outletId === 'string') {
-      where.outletId = outletId;
+      baseWhere.outletId = outletId;
     }
     if (supplierId && typeof supplierId === 'string') {
-      where.supplierId = supplierId;
+      baseWhere.supplierId = supplierId;
     }
+    if (search && typeof search === 'string' && search.trim()) {
+      const q = search.trim();
+      baseWhere.OR = [
+        { poNumber: { contains: q, mode: 'insensitive' } },
+        { notes: { contains: q, mode: 'insensitive' } },
+        { supplier: { name: { contains: q, mode: 'insensitive' } } },
+        { outlet: { name: { contains: q, mode: 'insensitive' } } },
+      ];
+    }
+
+    const where: any = { ...baseWhere };
     if (status && typeof status === 'string' && Object.values(PurchaseOrderStatus).includes(status as any)) {
       where.status = status as PurchaseOrderStatus;
     }
@@ -55,7 +66,7 @@ export const getPurchaseOrders = async (req: Request, res: Response) => {
     const take = parseInt(limit as string, 10) || 20;
     const skip = ((parseInt(page as string, 10) || 1) - 1) * take;
 
-    const [orders, total] = await Promise.all([
+    const [orders, total, summaryGroups] = await Promise.all([
       prisma.purchaseOrder.findMany({
         where,
         take,
@@ -65,15 +76,61 @@ export const getPurchaseOrders = async (req: Request, res: Response) => {
           supplier: { select: { id: true, name: true, code: true } },
           outlet: { select: { id: true, name: true, code: true } },
           storageLocation: { select: { id: true, name: true } },
+          convertedFromRequests: {
+            select: { id: true, prNumber: true, status: true, requestedByName: true, createdAt: true },
+          },
+          supplierInvoices: {
+            select: {
+              id: true,
+              invoiceNumber: true,
+              status: true,
+              totalAmount: true,
+              paidAmount: true,
+              remainingAmount: true,
+              dueDate: true,
+            },
+            orderBy: { createdAt: 'desc' },
+          },
           _count: { select: { items: true } },
         },
       }),
       prisma.purchaseOrder.count({ where }),
+      prisma.purchaseOrder.groupBy({
+        by: ['status'],
+        where: baseWhere,
+        _count: { _all: true },
+        _sum: { totalAmount: true },
+      }),
     ]);
+
+    const summary = {
+      total: 0,
+      drafts: 0,
+      issued: 0,
+      partiallyReceived: 0,
+      received: 0,
+      cancelled: 0,
+      totalAmount: 0,
+    };
+
+    for (const g of summaryGroups as any[]) {
+      const cnt = g._count?._all || 0;
+      const amt = Number(g._sum?.totalAmount || 0);
+      summary.total += cnt;
+      if (g.status !== PurchaseOrderStatus.CANCELLED) {
+        summary.totalAmount += amt;
+      }
+      if (g.status === PurchaseOrderStatus.DRAFT) summary.drafts += cnt;
+      else if (g.status === PurchaseOrderStatus.ISSUED) summary.issued += cnt;
+      else if (g.status === PurchaseOrderStatus.PARTIALLY_RECEIVED) summary.partiallyReceived += cnt;
+      else if (g.status === PurchaseOrderStatus.RECEIVED) summary.received += cnt;
+      else if (g.status === PurchaseOrderStatus.CANCELLED) summary.cancelled += cnt;
+    }
 
     return res.status(200).json({
       status: 'success',
       data: orders,
+      summary,
       pagination: {
         total,
         page: parseInt(page as string, 10) || 1,
@@ -102,6 +159,23 @@ export const getPurchaseOrderById = async (req: Request, res: Response) => {
         outlet: true,
         storageLocation: true,
         createdByUser: { select: { id: true, name: true, userCode: true } },
+        convertedFromRequests: {
+          select: { id: true, prNumber: true, status: true, requestedByName: true, createdAt: true },
+        },
+        supplierInvoices: {
+          select: {
+            id: true,
+            invoiceNumber: true,
+            supplierInvoiceRef: true,
+            status: true,
+            totalAmount: true,
+            paidAmount: true,
+            remainingAmount: true,
+            dueDate: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: 'desc' },
+        },
         items: {
           include: {
             inventoryItem: true,

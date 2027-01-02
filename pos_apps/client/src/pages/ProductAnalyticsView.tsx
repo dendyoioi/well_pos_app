@@ -14,7 +14,8 @@ import {
   Zap,
   Store,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, authStorage } from '../services/api';
+import { resolveBusinessVertical } from '../utils/businessType';
 import type { FinancialReportData } from '../types/report';
 import type { Outlet } from '../types/outlet';
 import { usePlan } from '../hooks/usePlan';
@@ -27,6 +28,37 @@ interface ProductAnalyticsViewProps {
 }
 
 export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ activeOutlet }) => {
+  const businessVertical = React.useMemo(() => {
+    const currentUser = authStorage.getUser();
+    return resolveBusinessVertical(activeOutlet, currentUser);
+  }, [activeOutlet]);
+  const isLaundryMode = businessVertical === 'LAUNDRY';
+  const isRetailMode = businessVertical === 'RETAIL';
+  const [stockValuation, setStockValuation] = useState<{
+    totalSkus: number;
+    totalUnits: number;
+    totalCostValuation: number;
+    totalRetailValuation: number;
+    potentialGrossProfit: number;
+    potentialMarginPercent: number;
+    lowStockCount: number;
+    outOfStockCount: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isRetailMode) {
+      setStockValuation(null);
+      return;
+    }
+    api
+      .getRetailStockValuation({ outletId: activeOutlet?.id })
+      .then((res) => {
+        if (res.status === 'success' && res.data) {
+          setStockValuation(res.data);
+        }
+      })
+      .catch(() => {});
+  }, [isRetailMode, activeOutlet?.id]);
   const { isFree } = usePlan();
   const [data, setData] = useState<FinancialReportData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -106,7 +138,7 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
     if (!data) return;
 
     const summaryRows = [
-      ['LAPORAN ANALISIS MENU, HPP & PROFITABILITAS PRODUK'],
+      [`LAPORAN ANALISIS ${isLaundryMode ? 'LAYANAN LAUNDRY' : 'MENU'}, HPP & PROFITABILITAS PRODUK`],
       ['Toko / Outlet', activeOutlet && !activeOutlet.isWarehouse ? activeOutlet.name : 'Seluruh Toko'],
       ['Rentang Waktu', `${data.filter.startDate.slice(0, 10)} s/d ${data.filter.endDate.slice(0, 10)}`],
       ['Tanggal Cetak', new Date().toLocaleString('id-ID')],
@@ -117,8 +149,8 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
       ['Margin Laba Kotor Rata-rata', `${data.financialSummary.grossProfitMargin}%`],
       ['Total Faktur Penjualan', `${data.financialSummary.totalTransactions}`],
       [''],
-      ['TOP PRODUK TERLARIS (LEADERBOARD)'],
-      ['Peringkat', 'SKU', 'Nama Produk', 'Kategori', 'Qty Terjual', 'Omset Penjualan', 'Total HPP', 'Laba Bersih', 'Margin (%)'],
+      [isLaundryMode ? 'TOP LAYANAN TERLARIS (LEADERBOARD)' : 'TOP PRODUK TERLARIS (LEADERBOARD)'],
+      ['Peringkat', 'SKU', isLaundryMode ? 'Nama Layanan' : 'Nama Produk', 'Kategori', 'Qty Terjual', 'Omset Penjualan', 'Total HPP', 'Laba Bersih', 'Margin (%)'],
       ...data.topProducts.map((p, idx) => [
         idx + 1,
         p.sku,
@@ -131,8 +163,30 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
         `${p.profitMargin}%`,
       ]),
       [''],
+      [isLaundryMode ? 'TREN VARIAN & PAKET LAYANAN' : 'TREN VARIAN & PORSI MENU (BAHAN POKOK & KEMASAN)'],
+      ['Peringkat', isLaundryMode ? 'Nama Layanan' : 'Nama Menu', isLaundryMode ? 'Varian / Paket' : 'Varian / Porsi', 'Qty Terjual', 'Omset', 'Kontribusi (%)'],
+      ...(data.topVariants || []).map((v, idx) => [
+        idx + 1,
+        `"${v.productName}"`,
+        `"${v.variantName}"`,
+        v.qtySold,
+        v.revenue,
+        `${v.percentage}%`,
+      ]),
+      [''],
+      [isLaundryMode ? 'TREN ADD-ON & PERAWATAN KHUSUS' : 'TREN TOPPING & MODIFIER (PILIHAN & BAHAN PELENGKAP)'],
+      ['Peringkat', isLaundryMode ? 'Kategori Add-on' : 'Grup Modifier', isLaundryMode ? 'Nama Treatment / Add-on' : 'Nama Opsi / Topping', 'Qty Terpilih', 'Ekstra Omset', 'Kontribusi (%)'],
+      ...(data.topModifiers || []).map((m, idx) => [
+        idx + 1,
+        `"${m.groupName}"`,
+        `"${m.name}"`,
+        m.qtySold,
+        m.revenue,
+        `${m.percentage}%`,
+      ]),
+      [''],
       ['ANALISIS SLOW-MOVING & POTENSI DEAD STOCK'],
-      ['SKU', 'Nama Produk', 'Kategori', 'Sisa Stok', 'HPP Modal Beli', 'Harga Jual', 'Qty Terjual', 'Nilai Modal Mengendap'],
+      ['SKU', isLaundryMode ? 'Nama Layanan' : 'Nama Produk', 'Kategori', 'Sisa Stok', 'HPP Modal Beli', 'Harga Jual', 'Qty Terjual', 'Nilai Modal Mengendap'],
       ...(data.slowMovingProducts || []).map((p) => [
         p.sku,
         `"${p.name}"`,
@@ -150,7 +204,7 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
-    link.setAttribute('download', `Analisis_Menu_HPP_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `${isLaundryMode ? 'Analisis_Layanan_HPP' : 'Analisis_Menu_HPP'}_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -166,15 +220,19 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
   return (
     <div className="space-y-6 pb-28 sm:pb-16 font-sans">
       {/* Header Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-sm no-print">
-        <div className="flex items-center gap-3.5 min-w-0">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-sm no-print">
+        <div className="flex items-center gap-3.5 min-w-0 flex-1">
           <div className="w-12 h-12 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-md shadow-amber-500/20 shrink-0">
             <Award className="w-6 h-6 stroke-[2.5] shrink-0" />
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <h2 className="text-xl font-black text-slate-900 tracking-tight">
-                Analisis Menu, HPP &amp; Profitabilitas
+                {isLaundryMode
+                  ? 'Analisis Layanan, HPP & Profitabilitas Laundry'
+                  : isRetailMode
+                  ? 'Analisis SKU, Margin & Valuasi Stok Retail'
+                  : 'Analisis Menu, HPP & Profitabilitas'}
               </h2>
               {activeOutlet && !activeOutlet.isWarehouse && (
                 <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-900 font-bold text-[10px]">
@@ -184,12 +242,16 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
               )}
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Evaluasi performa menu terlaris, modal bahan baku (*COGS/HPP*), kontribusi laba per produk, dan deteksi barang *slow-moving*.
+              {isLaundryMode
+                ? 'Evaluasi performa layanan laundry terlaris, biaya deterjen/parfum (HPP), kontribusi omset per layanan, dan deteksi layanan sepi peminat.'
+                : isRetailMode
+                ? 'Evaluasi performa SKU barang fisik terlaris, gross margin, valuasi aset persediaan, serta deteksi barang slow-moving & dead stock.'
+                : 'Evaluasi performa menu terlaris, modal bahan baku (*COGS/HPP*), kontribusi laba per produk, dan deteksi barang *slow-moving*.'}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex items-center gap-2 w-full lg:w-auto shrink-0">
           <button
             onClick={() => {
               if (isLocked) {
@@ -235,8 +297,8 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
       {/* Filter Controls Toolbar */}
       <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 no-print">
         {/* Preset Buttons */}
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-xs font-bold text-slate-500 mr-1 flex items-center gap-1">
+        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none w-full pb-0.5 md:pb-0">
+          <span className="text-xs font-bold text-slate-500 mr-1 flex items-center gap-1 whitespace-nowrap shrink-0">
             <Calendar className="w-3.5 h-3.5" /> Periode:
           </span>
           {[
@@ -249,7 +311,7 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
             <button
               key={item.key}
               onClick={() => setPeriodPreset(item.key as any)}
-              className={`h-10 px-3.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center cursor-pointer ${
+              className={`h-10 px-3.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center cursor-pointer whitespace-nowrap shrink-0 ${
                 periodPreset === item.key
                   ? 'bg-blue-900 text-white shadow-xs'
                   : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -262,29 +324,79 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
 
         {/* Custom Range Inputs if custom selected */}
         {periodPreset === 'custom' && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto">
             <input
               type="date"
               value={customStart}
               onChange={(e) => setCustomStart(e.target.value)}
-              className="h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none"
+              className="w-full sm:w-auto h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none"
             />
-            <span className="text-xs text-slate-400">s/d</span>
+            <span className="text-xs text-slate-400 text-center hidden sm:inline">s/d</span>
             <input
               type="date"
               value={customEnd}
               onChange={(e) => setCustomEnd(e.target.value)}
-              className="h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none"
+              className="w-full sm:w-auto h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none"
             />
             <button
               onClick={fetchReport}
-              className="h-10 px-4 bg-blue-900 text-white rounded-xl text-xs font-bold hover:bg-blue-950 transition-all flex items-center justify-center cursor-pointer"
+              className="w-full sm:w-auto h-10 px-4 bg-blue-900 text-white rounded-xl text-xs font-bold hover:bg-blue-950 transition-all flex items-center justify-center cursor-pointer whitespace-nowrap"
             >
               Terapkan
             </button>
           </div>
         )}
       </div>
+
+      {/* Ringkasan Valuasi Aset Stok Retail (Selalu Tersedia untuk Bisnis Retail) */}
+      {isRetailMode && stockValuation && (
+        <div className="bg-blue-950 text-white p-5 rounded-3xl shadow-sm grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-blue-200">
+              Valuasi Aset Modal Stok
+            </span>
+            <div className="text-lg sm:text-xl font-black font-mono mt-1">
+              Rp {Math.round(stockValuation.totalCostValuation).toLocaleString('id-ID')}
+            </div>
+            <p className="text-[11px] text-blue-200/80 mt-0.5">
+              {stockValuation.totalSkus} SKU • {stockValuation.totalUnits.toLocaleString('id-ID')} unit fisik
+            </p>
+          </div>
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-blue-200">
+              Potensi Nilai Jual (Retail)
+            </span>
+            <div className="text-lg sm:text-xl font-black font-mono text-emerald-300 mt-1">
+              Rp {Math.round(stockValuation.totalRetailValuation).toLocaleString('id-ID')}
+            </div>
+            <p className="text-[11px] text-blue-200/80 mt-0.5">
+              Estimasi omset bila stok terjual habis
+            </p>
+          </div>
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-blue-200">
+              Potensi Laba Tersimpan
+            </span>
+            <div className="text-lg sm:text-xl font-black font-mono text-amber-300 mt-1">
+              Rp {Math.round(stockValuation.potentialGrossProfit).toLocaleString('id-ID')}
+            </div>
+            <p className="text-[11px] text-blue-200/80 mt-0.5">
+              Estimasi margin: {stockValuation.potentialMarginPercent}%
+            </p>
+          </div>
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-blue-200">
+              Kesehatan Persediaan
+            </span>
+            <div className="text-lg sm:text-xl font-black font-mono mt-1">
+              {stockValuation.lowStockCount} Menipis
+            </div>
+            <p className="text-[11px] text-rose-300 mt-0.5 font-semibold">
+              {stockValuation.outOfStockCount} SKU stok kosong (0)
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Konten Laporan: Paywall jika FREE */}
       {isLocked ? (
@@ -297,11 +409,15 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
               </div>
               
               <h3 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-                Buka Analisis HPP, Menu Terlaris &amp; Efisiensi Dapur
+                {isLaundryMode
+                  ? 'Buka Analisis HPP Layanan Laundry & Efisiensi Workshop'
+                  : 'Buka Analisis HPP, Menu Terlaris & Efisiensi Dapur'}
               </h3>
               
               <p className="text-slate-300 text-xs sm:text-sm mt-3 leading-relaxed">
-                Ketahui secara presisi resep menu mana yang memberikan keuntungan tertinggi, rasio food cost bahan baku, dan identifikasi bahan makanan yang berisiko kadaluarsa/mengendap.
+                {isLaundryMode
+                  ? 'Ketahui secara presisi paket layanan laundry mana yang memberikan keuntungan tertinggi, rasio biaya bahan kimia cuci, dan evaluasi layanan yang sepi peminat.'
+                  : 'Ketahui secara presisi resep menu mana yang memberikan keuntungan tertinggi, rasio food cost bahan baku, dan identifikasi bahan makanan yang berisiko kadaluarsa/mengendap.'}
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -320,7 +436,11 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
       ) : loading && !data ? (
         <div className="py-20 flex flex-col items-center justify-center text-slate-400 gap-3">
           <RefreshCw className="w-8 h-8 animate-spin text-amber-500" />
-          <span className="text-xs font-semibold">Menganalisis performa menu &amp; HPP produk...</span>
+          <span className="text-xs font-semibold">
+            {isLaundryMode
+              ? 'Menganalisis performa layanan & HPP laundry...'
+              : 'Menganalisis performa menu & HPP produk...'}
+          </span>
         </div>
       ) : fs ? (
         <>
@@ -384,11 +504,11 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
               </div>
             </div>
 
-            {/* Card 3: Efisiensi Margin Menu */}
+            {/* Card 3: Efisiensi Margin Menu / Layanan */}
             <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm relative overflow-hidden">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-500 uppercase tracking-wider truncate">
-                  Rata-rata Margin Menu
+                  {isLaundryMode ? 'Rata-rata Margin Layanan' : isRetailMode ? 'Rata-rata Gross Margin SKU' : 'Rata-rata Margin Menu'}
                 </span>
                 <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-900 flex items-center justify-center shrink-0">
                   <Percent className="w-5 h-5 stroke-[2.5] shrink-0" />
@@ -401,13 +521,13 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
                 <p className="text-[11px] text-slate-500 mt-1 font-medium">
                   {fs.grossProfitMargin >= 50
                     ? 'Margin Sangat Sehat (>50%)'
-                    : fs.grossProfitMargin >= 30
-                    ? 'Margin Standar F&B (30-50%)'
-                    : 'Perlu Optimasi Harga (<30%)'}
+                    : fs.grossProfitMargin >= 20
+                    ? (isLaundryMode ? 'Margin Standar Laundry (30-50%)' : isRetailMode ? 'Margin Sehat Retail (20-50%)' : 'Margin Standar F&B (30-50%)')
+                    : 'Perlu Optimasi Harga (<20%)'}
                 </p>
               </div>
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                <span>Menu Bintang Terlaris:</span>
+                <span>{isLaundryMode ? 'Layanan Terlaris:' : isRetailMode ? 'SKU Terlaris:' : 'Menu Bintang Terlaris:'}</span>
                 <strong className="text-slate-800 truncate max-w-[120px]">
                   {data?.topProducts[0]?.name || '-'}
                 </strong>
@@ -448,15 +568,17 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
                 <Award className="w-5 h-5 text-amber-500 shrink-0" />
                 <div>
                   <h3 className="font-extrabold text-sm text-slate-900 uppercase tracking-wider">
-                    Peringkat Menu Terlaris &amp; Kontribusi Laba (*Leaderboard*)
+                    {isLaundryMode ? 'Peringkat Layanan Laundry Terlaris & Kontribusi Laba' : 'Peringkat Menu Terlaris & Kontribusi Laba (*Leaderboard*)'}
                   </h3>
                   <p className="text-xs text-slate-500 font-medium">
-                    Diurutkan berdasarkan kuantitas produk yang paling banyak dipesan konsumen
+                    {isLaundryMode
+                      ? 'Diurutkan berdasarkan kuantitas cucian/layanan yang paling banyak dipesan pelanggan'
+                      : 'Diurutkan berdasarkan kuantitas produk yang paling banyak dipesan konsumen'}
                   </p>
                 </div>
               </div>
               <span className="text-xs text-slate-400 font-bold self-start sm:self-auto">
-                {data?.topProducts.length || 0} Menu Terpantau
+                {data?.topProducts.length || 0} {isLaundryMode ? 'Layanan Terpantau' : 'Menu Terpantau'}
               </span>
             </div>
 
@@ -466,7 +588,7 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
                 <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                   <tr>
                     <th className="px-5 py-3 text-center w-12">Rank</th>
-                    <th className="px-5 py-3">Menu / Produk</th>
+                    <th className="px-5 py-3">{isLaundryMode ? 'Layanan Laundry' : 'Menu / Produk'}</th>
                     <th className="px-5 py-3">Kategori</th>
                     <th className="px-5 py-3 text-right">Qty Terjual</th>
                     <th className="px-5 py-3 text-right">Total Omset</th>
@@ -513,7 +635,22 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
                           </td>
                           <td className="px-5 py-3.5">
                             <div className="font-bold text-slate-900">{p.name}</div>
-                            <span className="text-[10px] text-slate-400 font-mono">{p.sku}</span>
+                            <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                              <span className="text-[10px] text-slate-400 font-mono">{p.sku}</span>
+                              {p.variants && p.variants.length > 1 && (
+                                <div className="flex items-center gap-1 flex-wrap">
+                                  {p.variants.map((v) => (
+                                    <span
+                                      key={v.name}
+                                      className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-100"
+                                      title={`${v.name}: ${v.qtySold} terjual (Rp ${v.revenue.toLocaleString('id-ID')})`}
+                                    >
+                                      {v.name}: <strong className="font-mono">{v.qtySold}</strong> ({v.percentage}%)
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
                           </td>
                           <td className="px-5 py-3.5 whitespace-nowrap text-slate-500 font-medium">
                             {p.categoryName}
@@ -586,6 +723,18 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
                               <span className="text-slate-300">•</span>
                               <span className="text-[10px] text-slate-500 font-medium">{p.categoryName}</span>
                             </div>
+                            {p.variants && p.variants.length > 1 && (
+                              <div className="flex items-center gap-1 flex-wrap mt-1.5">
+                                {p.variants.map((v) => (
+                                  <span
+                                    key={v.name}
+                                    className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-100"
+                                  >
+                                    {v.name}: <strong className="font-mono">{v.qtySold}</strong> ({v.percentage}%)
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         </div>
 
@@ -633,9 +782,164 @@ export const ProductAnalyticsView: React.FC<ProductAnalyticsViewProps> = ({ acti
                 onPageChange={setTopPage}
                 onPageSizeChange={setTopPageSize}
                 pageSizeOptions={[10, 25, 50, 100]}
-                itemLabel="menu"
+                itemLabel={isLaundryMode ? "layanan" : "menu"}
               />
             )}
+          </div>
+
+          {/* Section: Tren Varian & Porsi Menu / Paket Layanan serta Topping / Add-on */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* Card 1: Tren Varian & Ukuran Porsi Menu / Paket Layanan */}
+            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+              <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between gap-2 bg-gradient-to-r from-violet-50/60 to-white">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-violet-100 text-violet-700 flex items-center justify-center shrink-0">
+                    <Package className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-sm text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                      {isLaundryMode ? 'Tren Paket & Varian Layanan' : 'Tren Varian & Porsi Menu'}
+                      <span className="text-[10px] font-bold text-violet-700 bg-violet-100 px-2 py-0.5 rounded-full uppercase tracking-normal">
+                        {isLaundryMode ? 'Paket Layanan' : 'Varian & Porsi'}
+                      </span>
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {isLaundryMode
+                        ? 'Peringkat varian paket layanan (Express vs Reguler, Kiloan vs Satuan) untuk acuan alokasi mesin & staf'
+                        : 'Peringkat varian & ukuran porsi (Jumbo, Regular, Paket Combo) untuk acuan belanja porsi & bahan pokok'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 sm:p-5 flex-1 flex flex-col">
+                {(!data?.topVariants || data.topVariants.length === 0) ? (
+                  <div className="p-8 text-center text-slate-400 text-xs my-auto">
+                    {isLaundryMode
+                      ? 'Belum ada data varian layanan pada periode ini'
+                      : 'Belum ada data varian menu pada periode ini'}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {data.topVariants.slice(0, 7).map((v, i) => (
+                      <div key={`${v.productName}-${v.variantName}-${i}`} className="p-3 rounded-2xl bg-slate-50 border border-slate-100/80 hover:bg-violet-50/40 transition-colors">
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className={`w-5 h-5 rounded-full inline-flex items-center justify-center font-black text-[10px] shrink-0 ${
+                              i === 0 ? 'bg-amber-100 text-amber-800' :
+                              i === 1 ? 'bg-slate-200 text-slate-700' :
+                              i === 2 ? 'bg-amber-50 text-amber-700 border border-amber-200' :
+                              'bg-white text-slate-500 border border-slate-200'
+                            }`}>
+                              {i + 1}
+                            </span>
+                            <div className="min-w-0">
+                              <span className="font-bold text-xs text-slate-900 truncate block">
+                                {v.fullName}
+                              </span>
+                              <span className="text-[10px] text-violet-600 font-semibold">
+                                {isLaundryMode ? 'Paket / Layanan:' : 'Varian / Porsi:'} {v.variantName}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0 whitespace-nowrap">
+                            <span className="text-xs font-black font-mono text-slate-900 block">
+                              {v.qtySold.toLocaleString('id-ID')} {isLaundryMode ? 'Order' : 'Pcs'}
+                            </span>
+                            <span className="text-[10px] font-semibold text-slate-400 font-mono">
+                              Rp {v.revenue.toLocaleString('id-ID')} ({v.percentage}%)
+                            </span>
+                          </div>
+                        </div>
+                        {/* Progress Bar Kontribusi */}
+                        <div className="w-full bg-slate-200/70 h-1.5 rounded-full overflow-hidden">
+                          <div
+                            className="bg-violet-600 h-full rounded-full transition-all duration-500"
+                            style={{ width: `${Math.min(100, Math.max(4, v.percentage))}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Card 2: Tren Topping & Modifier Pilihan / Add-on Laundry */}
+            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+              <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between gap-2 bg-gradient-to-r from-amber-50/60 to-white">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-sm text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                      {isLaundryMode ? 'Tren Add-on & Perawatan Khusus' : 'Tren Topping & Modifier Pilihan'}
+                      <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full uppercase tracking-normal">
+                        {isLaundryMode ? 'Add-on & Parfum' : 'Modifier & Topping'}
+                      </span>
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {isLaundryMode
+                        ? 'Peringkat opsi tambahan (Pewangi Premium, Anti Bakteri, Extra Softener, Vacuum Bag) untuk kontrol stok bahan'
+                        : 'Peringkat opsi tambahan (Level Pedas/Suhu, Topping Makanan/Minuman, Pilihan Saus) untuk kontrol bahan pelengkap'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 sm:p-5 flex-1 flex flex-col">
+                {(!data?.topModifiers || data.topModifiers.length === 0) ? (
+                  <div className="p-8 text-center text-slate-400 text-xs my-auto">
+                    {isLaundryMode
+                      ? 'Belum ada data add-on atau perawatan khusus pada periode ini'
+                      : 'Belum ada data topping atau modifier pada periode ini'}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {data.topModifiers.slice(0, 7).map((m, i) => (
+                      <div key={`${m.groupName}-${m.name}-${i}`} className="p-3 rounded-2xl bg-slate-50 border border-slate-100/80 hover:bg-amber-50/40 transition-colors">
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className={`w-5 h-5 rounded-full inline-flex items-center justify-center font-black text-[10px] shrink-0 ${
+                              i === 0 ? 'bg-amber-100 text-amber-800' :
+                              i === 1 ? 'bg-slate-200 text-slate-700' :
+                              i === 2 ? 'bg-amber-50 text-amber-700 border border-amber-200' :
+                              'bg-white text-slate-500 border border-slate-200'
+                            }`}>
+                              {i + 1}
+                            </span>
+                            <div className="min-w-0">
+                              <span className="font-bold text-xs text-slate-900 truncate block">
+                                {m.name}
+                              </span>
+                              <span className="text-[10px] text-amber-700 font-semibold">
+                                Grup: {m.groupName}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0 whitespace-nowrap">
+                            <span className="text-xs font-black font-mono text-slate-900 block">
+                              {m.qtySold.toLocaleString('id-ID')}x Terpilih
+                            </span>
+                            <span className="text-[10px] font-semibold text-emerald-600 font-mono">
+                              +Rp {m.revenue.toLocaleString('id-ID')} ({m.percentage}%)
+                            </span>
+                          </div>
+                        </div>
+                        {/* Progress Bar Kontribusi */}
+                        <div className="w-full bg-slate-200/70 h-1.5 rounded-full overflow-hidden">
+                          <div
+                            className="bg-amber-500 h-full rounded-full transition-all duration-500"
+                            style={{ width: `${Math.min(100, Math.max(4, m.percentage))}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
 
           {/* Slow-Moving Products Table */}

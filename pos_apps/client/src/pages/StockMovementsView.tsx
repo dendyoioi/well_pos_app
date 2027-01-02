@@ -6,17 +6,19 @@ import {
   ArrowUpRight,
   ArrowLeftRight,
   ChevronDown,
-  Package,
-  Boxes,
   Store,
   User,
   Download,
+  FileText,
   AlertTriangle,
   RotateCcw,
   ChefHat,
+  Shirt,
   SlidersHorizontal,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, authStorage } from '../services/api';
+import { downloadStockMovementsPdf } from '../utils/procurementPdf';
+import { checkIsLaundry } from '../utils/businessType';
 import { TablePagination } from '../components/TablePagination';
 import { EmptyState, TableSkeleton } from '../components/ui';
 import type { StockMovement } from '../types/product';
@@ -32,6 +34,10 @@ const formatNumber = (val?: number | null) => {
 };
 
 export const StockMovementsView: React.FC<StockMovementsViewProps> = ({ activeOutlet }) => {
+  const isLaundryMode = React.useMemo(() => {
+    const currentUser = authStorage.getUser();
+    return checkIsLaundry(activeOutlet, currentUser);
+  }, [activeOutlet]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [outlets, setOutlets] = useState<Outlet[]>([]);
   const [loading, setLoading] = useState(true);
@@ -47,10 +53,11 @@ export const StockMovementsView: React.FC<StockMovementsViewProps> = ({ activeOu
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  // Sync activeOutlet if changed from parent header
+  // Sync activeOutlet whenever user switches outlet/warehouse from header
   useEffect(() => {
-    if (activeOutlet?.id && selectedOutletId === 'ALL') {
+    if (activeOutlet?.id) {
       setSelectedOutletId(activeOutlet.id);
+      setCurrentPage(1);
     }
   }, [activeOutlet?.id]);
 
@@ -248,9 +255,9 @@ export const StockMovementsView: React.FC<StockMovementsViewProps> = ({ activeOu
     }
     if (t.includes('PRODUCTION') || t.includes('RECIPE')) {
       return {
-        label: 'Resep Dapur (BOM)',
+        label: isLaundryMode ? 'Pemakaian Cuci & Workshop' : 'Resep Dapur (BOM)',
         color: 'bg-purple-50 text-purple-800 border-purple-200',
-        icon: <ChefHat className="w-3 h-3 shrink-0" />,
+        icon: isLaundryMode ? <Shirt className="w-3 h-3 shrink-0" /> : <ChefHat className="w-3 h-3 shrink-0" />,
       };
     }
     if (t.includes('VOID') || t.includes('RETURN')) {
@@ -321,239 +328,276 @@ export const StockMovementsView: React.FC<StockMovementsViewProps> = ({ activeOu
     document.body.removeChild(link);
   };
 
+  // PDF Export Utility
+  const handleExportPDF = () => {
+    if (filteredMovements.length === 0) return;
+
+    const outletLabel =
+      selectedOutletId === 'ALL'
+        ? 'Semua Lokasi'
+        : outlets.find((o) => o.id === selectedOutletId)?.name || 'Lokasi Dipilih';
+
+    const typeLabels: Record<string, string> = {
+      ALL: 'Semua Tipe',
+      SALE_OUT: 'Penjualan Kasir',
+      PURCHASE_IN: 'Stok Masuk (PO)',
+      TRANSFER_IN: 'Mutasi Masuk Toko',
+      TRANSFER_OUT: 'Mutasi Keluar Toko',
+      ADJUSTMENT: 'Stock Opname',
+      DAMAGE_OUT: 'Rusak / Kadaluarsa',
+      PRODUCTION_OUTPUT: isLaundryMode ? 'Pemakaian Cuci' : 'Resep Dapur (BOM)',
+      SALE_VOID: 'Retur / Batal Kasir',
+    };
+
+    const periodLabels: Record<string, string> = {
+      ALL: 'Semua Periode',
+      TODAY: 'Hari Ini',
+      '7D': '7 Hari Terakhir',
+      '30D': '30 Hari Terakhir',
+      THIS_MONTH: 'Bulan Ini',
+    };
+
+    const tabLabel =
+      itemTypeTab === 'ALL'
+        ? 'Semua Mutasi'
+        : itemTypeTab === 'INGREDIENTS'
+        ? isLaundryMode
+          ? 'Bahan Cuci'
+          : 'Bahan Baku'
+        : isLaundryMode
+        ? 'Produk Retail'
+        : 'Produk Jadi';
+
+    downloadStockMovementsPdf({
+      rows: filteredMovements.map((m) => {
+        const badge = getBadgeType(m.type);
+        const dateStr = new Date(m.createdAt).toLocaleString('id-ID', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        const outletName = m.outlet?.name || outlets.find((o) => o.id === m.outletId)?.name || '-';
+        return {
+          createdAt: dateStr,
+          itemName: m.product?.name || 'Item Dihapus',
+          sku: m.product?.sku || '-',
+          outletName,
+          typeLabel: badge.label,
+          quantity: Number(m.quantity || 0),
+          unit: m.product?.unit || 'PCS',
+          stockBefore: m.stockBefore !== undefined && m.stockBefore !== null ? Number(m.stockBefore).toLocaleString('id-ID') : '-',
+          stockAfter: m.stockAfter !== undefined && m.stockAfter !== null ? Number(m.stockAfter).toLocaleString('id-ID') : '-',
+          actorName: m.user?.name || 'Sistem',
+          notes: m.notes || '-',
+        };
+      }),
+      metrics,
+      filters: {
+        outletLabel,
+        typeLabel: typeLabels[typeFilter] || typeFilter,
+        periodLabel: periodLabels[dateFilter] || dateFilter,
+        tabLabel,
+        searchQuery,
+      },
+    });
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Header Banner: Audit Trail & Kartu Stok */}
-      <div className="p-6 sm:p-7 bg-gradient-to-r from-blue-950 via-slate-900 to-indigo-950 text-white rounded-3xl shadow-md relative overflow-hidden">
-        <div className="absolute right-0 top-0 translate-x-8 -translate-y-8 w-64 h-64 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-5">
+    <div className="space-y-4">
+      {/* Header Ringkas */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
+            Riwayat Mutasi Stok
+          </h2>
+          <p className="text-xs text-slate-500 font-medium mt-0.5">
+            {isLaundryMode
+              ? 'Audit keluar-masuk bahan cuci, pemakaian workshop, PO, dan opname'
+              : 'Audit keluar-masuk barang, resep dapur, PO, transfer, dan opname'}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={handleExportCSV}
+            disabled={filteredMovements.length === 0}
+            className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap"
+            title="Unduh data mutasi format Excel/CSV"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span>Ekspor CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportPDF}
+            disabled={filteredMovements.length === 0}
+            className="h-9 px-3.5 rounded-xl bg-blue-900 hover:bg-blue-800 active:scale-95 text-white text-xs font-bold shadow-sm transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap"
+            title="Unduh laporan mutasi format PDF A4 Landscape"
+          >
+            <FileText className="w-3.5 h-3.5 shrink-0" />
+            <span>Ekspor PDF</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Tab Underline Bersih */}
+      <div className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto no-scrollbar -mx-1 px-1 sm:mx-0 sm:px-0">
+        {(
+          [
+            { key: 'ALL', label: 'Semua Mutasi', count: movements.length },
+            { key: 'INGREDIENTS', label: isLaundryMode ? 'Bahan Cuci' : 'Bahan Baku' },
+            { key: 'PRODUCTS', label: isLaundryMode ? 'Produk Retail' : 'Produk Jadi' },
+          ] as const
+        ).map((tab) => {
+          const isActive = itemTypeTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setItemTypeTab(tab.key)}
+              className={`relative px-4 py-2.5 text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-2 ${
+                isActive ? 'text-blue-900' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <span>{tab.label}</span>
+              {'count' in tab && (
+                <span
+                  className={`px-1.5 py-0.5 text-[10px] font-bold rounded-full leading-none ${
+                    isActive ? 'bg-blue-900 text-white' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              )}
+              {isActive && (
+                <span className="absolute left-2 right-2 bottom-0 h-0.5 rounded-full bg-blue-900" />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* KPI Strip Kompak */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="px-4 py-3 bg-white border border-slate-200 rounded-2xl flex items-center justify-between gap-2 min-w-0">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 mb-2">
-              <span className="px-3 py-1 rounded-full bg-blue-400/20 text-blue-300 text-xs font-extrabold flex items-center gap-1.5 border border-blue-400/30 shrink-0">
-                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
-                Audit Trail Persediaan &amp; Logistik
-              </span>
-            </div>
-            <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white truncate">
-              Riwayat &amp; Kartu Mutasi Stok
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl leading-relaxed">
-              Jejak riwayat transaksi keluar-masuk barang, pemotongan otomatis bahan baku resep dapur F&amp;B, penerimaan PO dari vendor, penyesuaian opname, dan retur penjualan kasir.
+            <p className="text-[11px] font-semibold text-slate-500 truncate">Total Mutasi</p>
+            <p className="text-xl font-black font-mono text-slate-900 leading-tight mt-0.5 truncate">
+              {metrics.totalRecords.toLocaleString('id-ID')}
             </p>
           </div>
+          <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-900 flex items-center justify-center shrink-0">
+            <FileSpreadsheet className="w-4 h-4 shrink-0" />
+          </div>
+        </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap w-full md:w-auto shrink-0">
-            <button
-              type="button"
-              onClick={handleExportCSV}
-              disabled={filteredMovements.length === 0}
-              className="h-10 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs sm:text-sm font-bold border border-white/15 transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
-              title="Unduh data mutasi format Excel/CSV"
-            >
-              <Download className="w-4 h-4 shrink-0" />
-              <span>Ekspor CSV</span>
-            </button>
+        <div className="px-4 py-3 bg-white border border-slate-200 rounded-2xl flex items-center justify-between gap-2 min-w-0">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-slate-500 truncate">Stok Masuk</p>
+            <p className="text-xl font-black font-mono text-emerald-700 leading-tight mt-0.5 truncate">
+              +{metrics.totalInflow.toLocaleString('id-ID')}
+            </p>
+          </div>
+          <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+            <ArrowDownRight className="w-4 h-4 shrink-0" />
+          </div>
+        </div>
+
+        <div className="px-4 py-3 bg-white border border-slate-200 rounded-2xl flex items-center justify-between gap-2 min-w-0">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-slate-500 truncate">Stok Keluar</p>
+            <p className="text-xl font-black font-mono text-rose-600 leading-tight mt-0.5 truncate">
+              -{metrics.totalOutflow.toLocaleString('id-ID')}
+            </p>
+          </div>
+          <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center shrink-0">
+            <ArrowUpRight className="w-4 h-4 shrink-0" />
+          </div>
+        </div>
+
+        <div className="px-4 py-3 bg-white border border-slate-200 rounded-2xl flex items-center justify-between gap-2 min-w-0">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-slate-500 truncate">Opname / Koreksi</p>
+            <p className="text-xl font-black font-mono text-amber-700 leading-tight mt-0.5 truncate">
+              {metrics.totalAdjustments.toLocaleString('id-ID')}
+            </p>
+          </div>
+          <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+            <SlidersHorizontal className="w-4 h-4 shrink-0" />
           </div>
         </div>
       </div>
 
-      {/* 4 KPI Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        {/* Total Mutasi */}
-        <div className="p-4 sm:p-5 bg-white border border-slate-200 rounded-3xl shadow-xs min-w-0">
-          <div className="flex items-center justify-between text-slate-500 mb-2 gap-2">
-            <span className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider truncate">
-              Total Mutasi
-            </span>
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-2xl bg-blue-50 text-blue-900 flex items-center justify-center border border-blue-100 shrink-0">
-              <FileSpreadsheet className="w-4 h-4 shrink-0" />
+      {/* Kartu Tabel Utama (Toolbar Filter 1 Baris + Tabel) */}
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+        <div className="p-3 sm:px-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+          <form onSubmit={handleSearchSubmit} className="relative flex-1 max-w-sm">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 shrink-0" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari item, SKU, petugas, catatan..."
+              className="w-full h-9 pl-9 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-900/15 focus:border-blue-900 font-medium text-slate-800 transition-colors"
+            />
+          </form>
+
+          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+            <div className="relative">
+              <select
+                value={selectedOutletId}
+                onChange={(e) => setSelectedOutletId(e.target.value)}
+                className="appearance-none h-9 pr-9 pl-3 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-bold focus:outline-none focus:bg-white focus:border-blue-900 cursor-pointer"
+              >
+                <option value="ALL">Semua Lokasi</option>
+                {outlets.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name} {o.isWarehouse ? '(Gudang)' : '(Toko)'}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none shrink-0" />
+            </div>
+
+            <div className="relative">
+              <select
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value)}
+                className="appearance-none h-9 pr-9 pl-3 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-bold focus:outline-none focus:bg-white focus:border-blue-900 cursor-pointer"
+              >
+                <option value="ALL">Semua Tipe</option>
+                <option value="SALE_OUT">Penjualan Kasir</option>
+                <option value="PURCHASE_IN">Stok Masuk (PO)</option>
+                <option value="TRANSFER_IN">Mutasi Masuk Toko</option>
+                <option value="TRANSFER_OUT">Mutasi Keluar Toko</option>
+                <option value="ADJUSTMENT">Stock Opname</option>
+                <option value="DAMAGE_OUT">Rusak / Kadaluarsa</option>
+                <option value="PRODUCTION_OUTPUT">{isLaundryMode ? 'Pemakaian Cuci' : 'Resep Dapur (BOM)'}</option>
+                <option value="SALE_VOID">Retur / Batal Kasir</option>
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none shrink-0" />
+            </div>
+
+            <div className="relative">
+              <select
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value as any)}
+                className="appearance-none h-9 pr-9 pl-3 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-bold focus:outline-none focus:bg-white focus:border-blue-900 cursor-pointer"
+              >
+                <option value="ALL">Semua Periode</option>
+                <option value="TODAY">Hari Ini</option>
+                <option value="7D">7 Hari Terakhir</option>
+                <option value="30D">30 Hari Terakhir</option>
+                <option value="THIS_MONTH">Bulan Ini</option>
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none shrink-0" />
             </div>
           </div>
-          <p className="text-xl sm:text-2xl font-black font-mono text-slate-900 truncate">
-            {metrics.totalRecords.toLocaleString('id-ID')}
-          </p>
-          <p className="text-[10px] sm:text-[11px] text-slate-500 font-medium mt-0.5 truncate">
-            Catatan pergerakan stok aktif
-          </p>
         </div>
-
-        {/* Total Item Masuk (Inflow) */}
-        <div className="p-4 sm:p-5 bg-white border border-slate-200 rounded-3xl shadow-xs min-w-0">
-          <div className="flex items-center justify-between text-slate-500 mb-2 gap-2">
-            <span className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider truncate">
-              Stok Masuk
-            </span>
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-100 shrink-0">
-              <ArrowDownRight className="w-4 h-4 shrink-0" />
-            </div>
-          </div>
-          <p className="text-xl sm:text-2xl font-black font-mono text-emerald-700 truncate">
-            +{metrics.totalInflow.toLocaleString('id-ID')}
-          </p>
-          <p className="text-[10px] sm:text-[11px] text-slate-500 font-medium mt-0.5 truncate">
-            PO pembelian &amp; transfer masuk
-          </p>
-        </div>
-
-        {/* Total Item Keluar (Outflow) */}
-        <div className="p-4 sm:p-5 bg-white border border-slate-200 rounded-3xl shadow-xs min-w-0">
-          <div className="flex items-center justify-between text-slate-500 mb-2 gap-2">
-            <span className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider truncate">
-              Stok Keluar
-            </span>
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-2xl bg-rose-50 text-rose-700 flex items-center justify-center border border-rose-100 shrink-0">
-              <ArrowUpRight className="w-4 h-4 shrink-0" />
-            </div>
-          </div>
-          <p className="text-xl sm:text-2xl font-black font-mono text-rose-600 truncate">
-            -{metrics.totalOutflow.toLocaleString('id-ID')}
-          </p>
-          <p className="text-[10px] sm:text-[11px] text-slate-500 font-medium mt-0.5 truncate">
-            Penjualan kasir &amp; resep dapur
-          </p>
-        </div>
-
-        {/* Penyesuaian Opname */}
-        <div className="p-4 sm:p-5 bg-white border border-slate-200 rounded-3xl shadow-xs min-w-0">
-          <div className="flex items-center justify-between text-slate-500 mb-2 gap-2">
-            <span className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider truncate">
-              Opname &amp; Koreksi
-            </span>
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center border border-amber-100 shrink-0">
-              <SlidersHorizontal className="w-4 h-4 shrink-0" />
-            </div>
-          </div>
-          <p className="text-xl sm:text-2xl font-black font-mono text-amber-800 truncate">
-            {metrics.totalAdjustments.toLocaleString('id-ID')} Kali
-          </p>
-          <p className="text-[10px] sm:text-[11px] text-slate-500 font-medium mt-0.5 truncate">
-            Koreksi selisih fisik opname
-          </p>
-        </div>
-      </div>
-
-      {/* Segmented Item Type Pills */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1 -mx-1 px-1 sm:mx-0 sm:px-0 flex-nowrap border-b border-slate-200 pb-3">
-        <button
-          type="button"
-          onClick={() => setItemTypeTab('ALL')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-            itemTypeTab === 'ALL'
-              ? 'bg-blue-900 text-white shadow-md shadow-blue-950/20'
-              : 'text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900'
-          }`}
-        >
-          <FileSpreadsheet className="w-4 h-4 shrink-0" />
-          <span>Semua Mutasi</span>
-          <span
-            className={`px-2 py-0.5 text-[10px] font-black rounded-full shrink-0 ${
-              itemTypeTab === 'ALL' ? 'bg-white/25 text-white' : 'bg-slate-100 text-slate-700'
-            }`}
-          >
-            {movements.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setItemTypeTab('INGREDIENTS')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-            itemTypeTab === 'INGREDIENTS'
-              ? 'bg-blue-900 text-white shadow-md shadow-blue-950/20'
-              : 'text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900'
-          }`}
-        >
-          <Package className="w-4 h-4 shrink-0" />
-          <span>Bahan Baku Mentah (Resep F&amp;B)</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setItemTypeTab('PRODUCTS')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-            itemTypeTab === 'PRODUCTS'
-              ? 'bg-blue-900 text-white shadow-md shadow-blue-950/20'
-              : 'text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900'
-          }`}
-        >
-          <Boxes className="w-4 h-4 shrink-0" />
-          <span>Produk Jadi (Retail)</span>
-        </button>
-      </div>
-
-      {/* Filter & Search Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        {/* Search Bar */}
-        <form onSubmit={handleSearchSubmit} className="relative flex-1 min-w-0">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 shrink-0" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari item, SKU, kode bahan, petugas, atau catatan mutasi..."
-            className="w-full h-10 pl-10 pr-4 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-blue-900 font-medium text-slate-800 transition-colors"
-          />
-        </form>
-
-        {/* Dropdown Filters */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Lokasi / Toko / Gudang */}
-          <div className="relative">
-            <select
-              value={selectedOutletId}
-              onChange={(e) => setSelectedOutletId(e.target.value)}
-              className="appearance-none h-10 pr-8 pl-3.5 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-800 font-bold focus:outline-none focus:bg-white focus:border-blue-900 cursor-pointer"
-            >
-              <option value="ALL">Semua Lokasi &amp; Gudang</option>
-              {outlets.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name} {o.isWarehouse ? '(Gudang)' : '(Toko)'}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none shrink-0" />
-          </div>
-
-          {/* Tipe Mutasi */}
-          <div className="relative">
-            <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="appearance-none h-10 pr-8 pl-3.5 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-800 font-bold focus:outline-none focus:bg-white focus:border-blue-900 cursor-pointer"
-            >
-              <option value="ALL">Semua Jenis Mutasi</option>
-              <option value="SALE_OUT">Penjualan Kasir</option>
-              <option value="PURCHASE_IN">Stok Masuk (PO)</option>
-              <option value="TRANSFER_IN">Mutasi Masuk Toko</option>
-              <option value="TRANSFER_OUT">Mutasi Keluar Toko</option>
-              <option value="ADJUSTMENT">Stock Opname / Koreksi</option>
-              <option value="DAMAGE_OUT">Barang Rusak / Kadaluarsa</option>
-              <option value="PRODUCTION_OUTPUT">Resep Dapur (BOM)</option>
-              <option value="SALE_VOID">Retur / Batal Kasir</option>
-            </select>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none shrink-0" />
-          </div>
-
-          {/* Filter Periode Waktu */}
-          <div className="relative">
-            <select
-              value={dateFilter}
-              onChange={(e) => setDateFilter(e.target.value as any)}
-              className="appearance-none h-10 pr-8 pl-3.5 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-800 font-bold focus:outline-none focus:bg-white focus:border-blue-900 cursor-pointer"
-            >
-              <option value="ALL">Semua Periode</option>
-              <option value="TODAY">Hari Ini</option>
-              <option value="7D">7 Hari Terakhir</option>
-              <option value="30D">30 Hari Terakhir</option>
-              <option value="THIS_MONTH">Bulan Ini</option>
-            </select>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none shrink-0" />
-          </div>
-        </div>
-      </div>
-
-      {/* Tabel Riwayat Kartu Stok */}
-      <div className="bg-white border border-slate-200 rounded-3xl shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs min-w-[1050px]">
             <thead>

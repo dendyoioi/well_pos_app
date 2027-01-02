@@ -29,6 +29,10 @@ const receiveTransferSchema = z.object({
   items: z.array(receiveTransferItemSchema).optional(),
 });
 
+const cancelTransferSchema = z.object({
+  reason: z.string().max(500, 'Alasan pembatalan maksimal 500 karakter').optional(),
+});
+
 export const getTransfers = async (req: Request, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || (req.headers['x-tenant-id'] as string);
@@ -36,15 +40,26 @@ export const getTransfers = async (req: Request, res: Response) => {
       return res.status(400).json({ status: 'error', message: 'Tenant context is required' });
     }
 
-    const { sourceOutletId, targetOutletId, status, page = '1', limit = '20' } = req.query;
-    const where: any = { tenantId };
+    const { sourceOutletId, targetOutletId, status, search, page = '1', limit = '20' } = req.query;
+    const baseWhere: any = { tenantId };
 
     if (sourceOutletId && typeof sourceOutletId === 'string') {
-      where.sourceOutletId = sourceOutletId;
+      baseWhere.sourceOutletId = sourceOutletId;
     }
     if (targetOutletId && typeof targetOutletId === 'string') {
-      where.targetOutletId = targetOutletId;
+      baseWhere.targetOutletId = targetOutletId;
     }
+    if (search && typeof search === 'string' && search.trim()) {
+      const q = search.trim();
+      baseWhere.OR = [
+        { transferNumber: { contains: q, mode: 'insensitive' } },
+        { notes: { contains: q, mode: 'insensitive' } },
+        { sourceOutlet: { name: { contains: q, mode: 'insensitive' } } },
+        { targetOutlet: { name: { contains: q, mode: 'insensitive' } } },
+      ];
+    }
+
+    const where: any = { ...baseWhere };
     if (status && typeof status === 'string' && Object.values(StockTransferStatus).includes(status as any)) {
       where.status = status as StockTransferStatus;
     }
@@ -52,7 +67,7 @@ export const getTransfers = async (req: Request, res: Response) => {
     const take = parseInt(limit as string, 10) || 20;
     const skip = ((parseInt(page as string, 10) || 1) - 1) * take;
 
-    const [transfers, total] = await Promise.all([
+    const [transfers, total, summaryGroups] = await Promise.all([
       prisma.stockTransfer.findMany({
         where,
         take,
@@ -67,11 +82,34 @@ export const getTransfers = async (req: Request, res: Response) => {
         },
       }),
       prisma.stockTransfer.count({ where }),
+      prisma.stockTransfer.groupBy({
+        by: ['status'],
+        where: baseWhere,
+        _count: { _all: true },
+      }),
     ]);
+
+    const summary = {
+      total: 0,
+      drafts: 0,
+      inTransit: 0,
+      received: 0,
+      cancelled: 0,
+    };
+
+    for (const g of summaryGroups as any[]) {
+      const cnt = g._count?._all || 0;
+      summary.total += cnt;
+      if (g.status === StockTransferStatus.DRAFT) summary.drafts += cnt;
+      else if (g.status === StockTransferStatus.IN_TRANSIT) summary.inTransit += cnt;
+      else if (g.status === StockTransferStatus.RECEIVED) summary.received += cnt;
+      else if (g.status === StockTransferStatus.CANCELLED) summary.cancelled += cnt;
+    }
 
     return res.status(200).json({
       status: 'success',
       data: transfers,
+      summary,
       pagination: {
         total,
         page: parseInt(page as string, 10) || 1,
@@ -201,5 +239,36 @@ export const receiveTransfer = async (req: Request, res: Response) => {
     }
     console.error('Error in receiveTransfer:', error);
     return res.status(400).json({ status: 'error', message: error.message || 'Gagal menerima Stock Transfer' });
+  }
+};
+
+export const cancelTransfer = async (req: Request, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId || (req.headers['x-tenant-id'] as string);
+    if (!tenantId) {
+      return res.status(400).json({ status: 'error', message: 'Tenant context is required' });
+    }
+
+    const { id } = req.params;
+    const validatedData = cancelTransferSchema.parse(req.body || {});
+
+    const transfer = await stockTransferService.cancelTransfer(
+      id,
+      tenantId,
+      req.user?.id,
+      validatedData.reason
+    );
+
+    return res.status(200).json({
+      status: 'success',
+      message: 'Stock Transfer berhasil dibatalkan (CANCELLED)',
+      data: transfer,
+    });
+  } catch (error: any) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ status: 'error', message: error.errors[0].message, errors: error.errors });
+    }
+    console.error('Error in cancelTransfer:', error);
+    return res.status(400).json({ status: 'error', message: error.message || 'Gagal membatalkan Stock Transfer' });
   }
 };

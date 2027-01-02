@@ -86,7 +86,10 @@ export const printElementViaThermalIframe = (
           .italic { font-style: italic; }
           .flex { display: flex; }
           .justify-between { justify-content: space-between; }
+          .justify-center { justify-content: center; }
           .items-center { align-items: center; }
+          .block { display: block; }
+          .mx-auto { margin-left: auto; margin-right: auto; }
           .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
           .border-b { border-bottom: 1px dashed #333; }
           .border-t { border-top: 1px solid #333; }
@@ -116,6 +119,13 @@ export const printElementViaThermalIframe = (
             background-color: #000000 !important;
             color: #ffffff !important;
           }
+          img.receipt-qr-img {
+            display: block !important;
+            margin: 4px auto !important;
+            width: ${paperWidth === '58mm' ? '72px' : '84px'} !important;
+            height: ${paperWidth === '58mm' ? '72px' : '84px'} !important;
+            object-fit: contain;
+          }
           svg { display: none !important; }
         </style>
       </head>
@@ -126,7 +136,7 @@ export const printElementViaThermalIframe = (
   `);
   doc.close();
 
-  setTimeout(() => {
+  const triggerPrint = () => {
     try {
       iframe?.contentWindow?.focus();
       iframe?.contentWindow?.print();
@@ -135,7 +145,42 @@ export const printElementViaThermalIframe = (
       console.error('Iframe print error, fallback to window.print', err);
       window.print();
     }
-  }, 250);
+  };
+
+  const images = Array.from(doc.images || []);
+  const pendingImages = images.filter((img) => !(img.complete && img.naturalWidth > 0));
+
+  let finished = false;
+  const finalizePrint = () => {
+    if (finished) return;
+    finished = true;
+    const raf = iframe?.contentWindow?.requestAnimationFrame || window.requestAnimationFrame;
+    if (typeof raf === 'function') {
+      raf(() => setTimeout(triggerPrint, 80));
+    } else {
+      setTimeout(triggerPrint, 80);
+    }
+  };
+
+  if (pendingImages.length === 0) {
+    finalizePrint();
+    return true;
+  }
+
+  let remaining = pendingImages.length;
+  const safetyTimer = setTimeout(finalizePrint, 1500);
+  const handleImageSettled = () => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      clearTimeout(safetyTimer);
+      finalizePrint();
+    }
+  };
+
+  pendingImages.forEach((img) => {
+    img.addEventListener('load', handleImageSettled, { once: true });
+    img.addEventListener('error', handleImageSettled, { once: true });
+  });
 
   return true;
 };

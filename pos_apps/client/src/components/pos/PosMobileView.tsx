@@ -24,12 +24,16 @@ import {
   LogOut,
   Users,
   Bike,
-  Bluetooth,
+  Printer,
   Camera,
   WifiOff,
   CloudUpload,
   RefreshCw,
   Tag,
+  PercentCircle,
+  Split,
+  ChefHat,
+  UserCheck,
 } from 'lucide-react';
 import type { Product, Category } from '../../types/product';
 import type { CartItem, OrderChannel } from '../../types/order';
@@ -41,8 +45,11 @@ import type { Promotion, ActiveItemDiscount } from '../../types/promotion';
 import type { Shift } from '../../types/shift';
 import type { QrTable } from '../../types/qr_menu';
 import { PwaInstallButton } from '../PwaInstallBanner';
-import { BluetoothSettingsModal } from './BluetoothSettingsModal';
-import { useBluetoothPrinter } from '../../hooks/useBluetoothPrinter';
+import { ThermalPrinterModal } from './ThermalPrinterModal';
+import { useThermalPrinterHub } from '../../hooks/useThermalPrinterHub';
+import { getEffectiveItemPricing, getCartItemSubtotal } from '../../utils/pricing';
+import { resolveBusinessVertical } from '../../utils/businessType';
+import { formatCacheTime } from '../../utils/offlineDataCache';
 
 export interface PosMobileViewProps {
   activeOutlet: Outlet | null | undefined;
@@ -115,11 +122,33 @@ export interface PosMobileViewProps {
   pendingOfflineCount?: number;
   isSyncingQueue?: boolean;
   onSyncOfflineQueue?: () => void;
+  onOpenOfflineQueue?: () => void;
+  lastCatalogSyncAt?: string | null;
   activeItemDiscounts?: ActiveItemDiscount[];
   /** Callback ubah / tambah catatan item pesanan kasir */
   onUpdateItemNote?: (index: number, note: string) => void;
   /** Callback ubah / tambah diskon item pesanan kasir */
   onUpdateItemDiscount?: (index: number, discountAmount: number) => void;
+  /** Tagihan meja aktif (Open Tab) */
+  activeOpenTab?: any;
+  onClearOpenTab?: () => void;
+  /** Pesanan meja / QR yang sedang ditarik kasir */
+  activePulledOrder?: {
+    id: string;
+    invoiceNumber: string;
+    tableNumber: string;
+    customerName: string;
+    customerPhone?: string;
+    channel: string;
+    source: 'OPEN_TAB' | 'QR_MENU';
+  } | null;
+  onCancelPulledOrder?: () => void;
+  /** Callback Split Bill */
+  onSplitBill?: () => void;
+  /** Callback cetak tiket dapur tanpa harga (KDS Kitchen Check) */
+  onPrintKitchenTicket?: () => void;
+  /** Callback buka modal absensi staf */
+  onOpenAttendance?: () => void;
 }
 
 export const PosMobileView: React.FC<PosMobileViewProps> = ({
@@ -135,6 +164,8 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
   pendingOfflineCount = 0,
   isSyncingQueue = false,
   onSyncOfflineQueue,
+  onOpenOfflineQueue,
+  lastCatalogSyncAt = null,
   onlineOrderId,
   onChangeOnlineOrderId,
   channelsConfig,
@@ -180,6 +211,8 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
   appliedPromotion,
   onOpenVoucherPicker,
   onRemovePromotion,
+  globalDiscount,
+  onChangeGlobalDiscount,
   activeFees,
   onDemandQuantities,
   onOpenOnDemandPicker,
@@ -191,18 +224,28 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
   activeItemDiscounts,
   onUpdateItemNote,
   onUpdateItemDiscount: _onUpdateItemDiscount,
+  activeOpenTab,
+  onClearOpenTab,
+  activePulledOrder,
+  onCancelPulledOrder,
+  onSplitBill,
+  onPrintKitchenTicket,
+  onOpenAttendance,
 }) => {
   // Mobile UI States
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
   const [quickMenuOpen, setQuickMenuOpen] = useState(false);
   const [tablePickerOpen, setTablePickerOpen] = useState(false);
   const [showCustomerInputs, setShowCustomerInputs] = useState(false);
-  const [bluetoothModalOpen, setBluetoothModalOpen] = useState(false);
+  const [printerModalOpen, setPrinterModalOpen] = useState(false);
   const [editingMobileNoteIdx, setEditingMobileNoteIdx] = useState<number | null>(null);
   const [tempMobileNoteText, setTempMobileNoteText] = useState('');
 
 
-  const btPrinter = useBluetoothPrinter();
+  const printerHub = useThermalPrinterHub();
+  const resolvedVertical = resolveBusinessVertical(activeOutlet, currentUser);
+  const isLaundryMode = resolvedVertical === 'LAUNDRY';
+  const isRetailMode = resolvedVertical === 'RETAIL';
 
   // Deteksi khusus apakah sedang berjalan sebagai PWA Standalone di iPhone / Handheld
   const isPwaStandalone = useMemo(() => {
@@ -267,7 +310,7 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
         className="bg-gradient-to-r from-blue-950 via-blue-900 to-indigo-950 text-white px-3.5 pb-2.5 shrink-0 shadow-md z-20 flex items-center justify-between gap-2"
       >
         {/* Left: Mobile Hamburger & Outlet & Shift Status */}
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           {/* Unified Left Hamburger Menu Button */}
           <button
             type="button"
@@ -307,7 +350,7 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
         </div>
 
         {/* Right: Quick Action Controls */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 max-w-[44%]">
           {/* Channel selector badge */}
           <button
             type="button"
@@ -318,16 +361,16 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
               const nextIndex = (targetList.indexOf(orderChannel) + 1) % targetList.length;
               onChangeOrderChannel(targetList[nextIndex]);
             }}
-            className="px-2.5 py-1.5 rounded-lg bg-blue-800/80 hover:bg-blue-700/80 border border-blue-700 text-[10px] font-bold text-white flex items-center gap-1 transition-all"
+            className="max-w-full px-2.5 py-1.5 rounded-lg bg-blue-800/80 hover:bg-blue-700/80 border border-blue-700 text-[10px] font-bold text-white flex items-center gap-1 transition-all min-w-0"
             title="Klik untuk beralih saluran pesanan"
           >
-            {isOnlineDelivery && <Bike className="w-3 h-3 text-amber-300" />}
-            <span>{currentChannelConfig?.name || ORDER_CHANNEL_LABELS[orderChannel]?.label || orderChannel}</span>
+            {isOnlineDelivery && <Bike className="w-3 h-3 text-amber-300 shrink-0" />}
+            <span className="truncate">{currentChannelConfig?.name || ORDER_CHANNEL_LABELS[orderChannel]?.label || orderChannel}</span>
             {orderChannel === 'DINE_IN' && tableNumber && (
-              <span className="text-amber-300">#{tableNumber}</span>
+              <span className="text-amber-300 shrink-0">#{tableNumber}</span>
             )}
             {isOnlineDelivery && onlineOrderId && (
-              <span className="text-amber-300 font-mono">#{onlineOrderId}</span>
+              <span className="text-amber-300 font-mono shrink-0">#{onlineOrderId}</span>
             )}
           </button>
         </div>
@@ -348,22 +391,27 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
             ) : (
               <CloudUpload className="w-4 h-4 text-amber-600 shrink-0" />
             )}
-            <div className="truncate">
+            <div className="truncate min-w-0">
               <span className="font-extrabold text-[11px]">
                 {!isOnline ? 'Mode Offline' : 'Data Lokal'}
               </span>
               <span className="ml-1 text-[11px] opacity-90">
                 {!isOnline
-                  ? 'Bisa transaksi tunai & cetak struk'
+                  ? `Bisa transaksi Tunai/QRIS statis & cetak struk${lastCatalogSyncAt ? ` • Katalog: ${formatCacheTime(lastCatalogSyncAt)}` : ''}`
                   : `${pendingOfflineCount} antrean offline`}
               </span>
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {pendingOfflineCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full font-bold text-[10px] bg-amber-200 text-amber-900">
-                {pendingOfflineCount}
-              </span>
+              <button
+                type="button"
+                onClick={onOpenOfflineQueue}
+                className="px-2 py-0.5 rounded-full font-bold text-[10px] bg-amber-200 hover:bg-amber-300 text-amber-950 transition-colors cursor-pointer whitespace-nowrap"
+                title="Lihat daftar antrean offline"
+              >
+                {pendingOfflineCount} Antrean
+              </button>
             )}
             {isOnline && pendingOfflineCount > 0 && onSyncOfflineQueue && (
               <button
@@ -495,9 +543,12 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                 : 0;
               const discountedPrice = Math.max(0, price - promoDisc);
               const hasModifiers = (product.modifiers?.length || 0) > 0;
-              const isComposite = product.productType === 'COMPOSITE' || product.hasStock === false;
+              const isBundle = Boolean(product.isBundle || (product.bundleItems && product.bundleItems.length > 0));
+              const hasPriceTiers = Boolean(product.priceTiers && product.priceTiers.length > 0);
+              const isCompositeRecipe = !isBundle && product.hasStock === false;
+              const hasBundleStockLimit = isBundle && product.bundleLimitStock !== null && product.bundleLimitStock !== undefined;
               const stock = product.stock ?? 0;
-              const isUnlimited = isComposite || stock >= 99999;
+              const isUnlimited = isCompositeRecipe || (isBundle && !hasBundleStockLimit) || stock >= 99999;
               const isOutOfStock = !isUnlimited && stock <= 0;
               const inCartQty = cartProductQuantities.get(product.id) || 0;
 
@@ -521,7 +572,7 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                   )}
 
                   {/* Thumbnail Image */}
-                  <div className="w-full h-24 rounded-xl bg-slate-100 flex items-center justify-center overflow-hidden relative mb-2">
+                  <div className="w-full aspect-square rounded-xl bg-slate-100 flex items-center justify-center overflow-hidden relative mb-2">
                     {product.imageUrl ? (
                       <img
                         src={product.imageUrl}
@@ -571,9 +622,29 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                       <h3 className="font-extrabold text-xs text-slate-900 line-clamp-2 leading-tight">
                         {product.name}
                       </h3>
-                      <p className="text-[10px] text-slate-400 font-medium truncate mt-0.5">
-                        {product.category?.name || 'Menu'}
-                      </p>
+                      <div className="flex items-center gap-1 flex-wrap mt-0.5">
+                        <span className="text-[10px] text-slate-400 font-medium truncate">
+                          {product.category?.name || 'Menu'}
+                        </span>
+                        {isBundle && (
+                          <span
+                            className={`text-[8px] font-black px-1 rounded border ${
+                              isOutOfStock
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-purple-50 text-purple-700 border-purple-200'
+                            }`}
+                          >
+                            {product.bundleSlotsCount && product.bundleSlotsCount > 0
+                              ? `✨ Kombo (${product.bundleSlotsCount})`
+                              : `📦 Paket ${hasBundleStockLimit ? (isOutOfStock ? `(Habis)` : `(${stock})`) : ''}`}
+                          </span>
+                        )}
+                        {hasPriceTiers && (
+                          <span className="text-[8px] font-bold px-1 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                            🏷️ Grosir
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between">
@@ -649,7 +720,7 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
 
           <div
             style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))' }}
-            className="bg-white rounded-t-3xl shadow-2xl border-t border-slate-200 flex flex-col max-h-[88vh] animate-in slide-in-from-bottom duration-200"
+            className="bg-white rounded-t-3xl shadow-2xl border-t border-slate-200 flex flex-col max-h-[92dvh] animate-in slide-in-from-bottom duration-200"
           >
             {/* Sheet Handle */}
             <div className="w-12 h-1.5 bg-slate-300 rounded-full mx-auto mt-2.5 shrink-0" />
@@ -685,6 +756,60 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Scrollable Middle Area: Banners, Channel/Customer/Table Controls & Cart Items (Anti-Squish) */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col">
+              {/* Banner Mode Open Tab Meja Aktif */}
+              {activeOpenTab && (
+                <div className="px-3.5 py-2 bg-blue-50 border-b border-blue-200 flex items-center justify-between gap-2 text-xs shrink-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="w-2 h-2 rounded-full bg-blue-900 animate-pulse shrink-0" />
+                    <span className="font-black text-blue-950 truncate">
+                      {activeOpenTab.tableNumber ? `Meja ${activeOpenTab.tableNumber}` : 'Tagihan Meja'}
+                    </span>
+                    {activeOpenTab.invoiceNumber && (
+                      <span className="text-[10px] text-blue-700 font-mono truncate">
+                        (#{activeOpenTab.invoiceNumber})
+                      </span>
+                    )}
+                  </div>
+                  {onClearOpenTab && (
+                    <button
+                      type="button"
+                      onClick={onClearOpenTab}
+                      className="text-[10px] font-bold text-rose-600 hover:text-rose-800 bg-white px-2 py-0.5 rounded-lg border border-rose-200 transition-colors shrink-0"
+                    >
+                      Lepas Tagihan
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Banner Pesanan Meja / QR yang Sedang Ditarik Kasir */}
+              {activePulledOrder && (
+                <div className="mx-3 mt-2 mb-1 p-2.5 bg-blue-50/90 border border-blue-200 rounded-xl flex items-center justify-between gap-2 text-xs shrink-0">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 font-black text-blue-950">
+                      <span className="truncate">Meja {activePulledOrder.tableNumber}</span>
+                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-blue-200 text-blue-900 shrink-0">
+                        {activePulledOrder.source === 'QR_MENU' ? 'Pesanan QR' : 'Tagihan Terbuka'}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-blue-700 truncate mt-0.5">
+                      #{activePulledOrder.invoiceNumber} • {activePulledOrder.customerName || 'Tamu'}
+                    </p>
+                  </div>
+                  {onCancelPulledOrder && (
+                    <button
+                      type="button"
+                      onClick={onCancelPulledOrder}
+                      className="px-2 py-1 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200 hover:border-rose-300 font-bold rounded-lg text-[10px] transition-colors shrink-0"
+                    >
+                      Batal Tarik
+                    </button>
+                  )}
+                </div>
+              )}
 
             {/* Sheet Subheader: Order Channel & Table / Driver Controls */}
             <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex flex-col gap-2 shrink-0">
@@ -790,20 +915,21 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
             </div>
 
             {showCustomerInputs && (
-              <div className="p-3 bg-slate-50 border-b border-slate-200 flex gap-2">
+              <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row gap-2 shrink-0">
                 <input
                   type="text"
                   placeholder="Nama Pelanggan..."
                   value={customerName}
                   onChange={(e) => onChangeCustomerName(e.target.value)}
-                  className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 outline-none"
+                  className="flex-1 min-w-0 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 outline-none"
                 />
                 <input
-                  type="text"
-                  placeholder="No. WhatsApp..."
+                  type="tel"
+                  inputMode="tel"
+                  placeholder="No. WhatsApp (08...)"
                   value={customerPhone}
                   onChange={(e) => onChangeCustomerPhone(e.target.value)}
-                  className="w-32 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 outline-none"
+                  className="flex-1 sm:flex-initial sm:w-40 min-w-0 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 outline-none"
                 />
               </div>
             )}
@@ -835,7 +961,7 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                         </button>
                       )}
                     </div>
-                    <div className="grid grid-cols-4 gap-1.5 max-h-40 overflow-y-auto">
+                    <div className="grid grid-cols-4 gap-1.5 max-h-32 overflow-y-auto">
                       {tables.map((tbl) => (
                         <button
                           key={tbl.id}
@@ -860,23 +986,71 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
             )}
 
             {/* Scrollable Cart Items */}
-            <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5 divide-y divide-slate-100">
+            <div className="min-h-[140px] flex-1 p-3.5 space-y-2.5 divide-y divide-slate-100">
               {cart.map((item, index) => {
-                const itemPrice = item.customPrice || item.product.price || item.product.basePrice || 0;
-                const itemNet = Math.max(0, itemPrice - (item.discountAmount || 0));
-                const itemTotal = itemNet * item.quantity;
+                const effectivePricing = getEffectiveItemPricing(item);
+                const itemPrice = effectivePricing.price;
+                const itemTotal = getCartItemSubtotal(item);
+                const isBundle = Boolean(item.product.isBundle || (item.product.bundleItems && item.product.bundleItems.length > 0));
+                const bundleItems = item.product.bundleItems || [];
                 const hasModifiers = item.selectedModifiers && item.selectedModifiers.length > 0;
 
                 return (
                   <div key={`${item.product.id}-${index}`} className="pt-2.5 first:pt-0">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <h4 className="font-extrabold text-xs text-slate-900 leading-tight">
-                          {item.product.name}
-                        </h4>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h4 className="font-extrabold text-xs text-slate-900 leading-tight">
+                            {item.product.name}
+                          </h4>
+                          {isBundle && (
+                            <span className="text-[8px] font-black px-1 rounded bg-purple-50 text-purple-700 border border-purple-200">
+                              📦 Paket
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] font-bold font-mono text-slate-500 mt-0.5">
                           Rp {itemPrice.toLocaleString('id-ID')}
                         </div>
+
+                        {/* Rincian Komponen Paket Bundle */}
+                        {isBundle && bundleItems.length > 0 && (
+                          <div className="mt-1 space-y-0.5 pl-2 border-l-2 border-purple-200">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[8px] font-bold text-purple-700 block">Isi Paket:</span>
+                              {item.product.bundleLimitStock !== null && item.product.bundleLimitStock !== undefined && (
+                                <span className="text-[8px] font-black text-purple-800 bg-purple-50 px-1 rounded border border-purple-200">
+                                  Maks: {item.product.bundleLimitStock} paket
+                                </span>
+                              )}
+                            </div>
+                            {bundleItems.map((bi, biIdx) => (
+                              <p
+                                key={bi.id || biIdx}
+                                className={`text-[9px] flex justify-between items-center rounded px-0.5 ${
+                                  bi.isBottleneck ? 'text-amber-900 bg-amber-50 font-semibold' : 'text-slate-600'
+                                }`}
+                              >
+                                <span>
+                                  • {bi.childProductName || bi.childProduct?.name || 'Produk'}
+                                  {bi.childStock !== undefined ? (
+                                    <span className="text-[8px] font-normal text-slate-400 ml-1">
+                                      (Stok: {bi.childStock} {bi.childUnit || ''})
+                                    </span>
+                                  ) : (
+                                    <span className="text-[8px] font-normal text-emerald-600 ml-1">(Dapur)</span>
+                                  )}
+                                  {bi.isBottleneck && (
+                                    <span className="text-[7px] font-black text-amber-700 ml-1 px-1 py-0.2 rounded bg-amber-100">
+                                      Pembatas
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="font-mono text-slate-500 font-bold ml-1">{bi.quantity}x</span>
+                              </p>
+                            ))}
+                          </div>
+                        )}
 
                         {/* Modifiers List */}
                         {hasModifiers && (
@@ -969,9 +1143,10 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                                     setEditingMobileNoteIdx(index);
                                     setTempMobileNoteText('');
                                   }}
-                                  className="text-[9px] text-slate-400 hover:text-blue-900 font-medium hover:underline"
+                                  className="text-[9px] text-slate-400 hover:text-blue-900 font-medium hover:underline inline-flex items-center gap-0.5"
                                 >
-                                  + Catatan
+                                  <Plus className="w-2.5 h-2.5" />
+                                  <span>Catatan</span>
                                 </button>
                               )
                             )}
@@ -983,6 +1158,14 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                                 <span>Promo: -Rp {Number(item.discountAmount).toLocaleString('id-ID')}/pcs</span>
                               </div>
                             ) : null}
+
+                            {/* Badge Harga Grosir Bertingkat */}
+                            {effectivePricing.isTierApplied && (
+                              <div className="flex items-center gap-1 bg-amber-50 border border-amber-200 text-amber-900 px-1.5 py-0.2 rounded text-[10px] font-bold">
+                                <Tag className="w-2.5 h-2.5 text-amber-600 shrink-0" />
+                                <span>Grosir ({effectivePricing.minQuantity}+): Hemat Rp {effectivePricing.tierSavingsPerUnit.toLocaleString('id-ID')}/pcs</span>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1018,9 +1201,13 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                         <X className="w-3 h-3" /> Hapus
                       </button>
                       <div className="flex items-baseline gap-1">
-                        {Number(item.discountAmount || 0) > 0 ? (
+                        {effectivePricing.isTierApplied ? (
                           <span className="text-[10px] line-through text-slate-400 font-medium font-mono">
-                            Rp {(itemPrice * item.quantity).toLocaleString('id-ID')}
+                            Rp {(effectivePricing.basePrice * item.quantity).toLocaleString('id-ID')}
+                          </span>
+                        ) : Number(item.discountAmount || 0) > 0 ? (
+                          <span className="text-[10px] line-through text-slate-400 font-medium font-mono">
+                            Rp {(effectivePricing.basePrice * item.quantity).toLocaleString('id-ID')}
                           </span>
                         ) : null}
                         <span className="font-extrabold font-mono text-xs text-blue-950">
@@ -1031,6 +1218,7 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                   </div>
                 );
               })}
+            </div>
             </div>
 
             {/* Financial Summary & Promo */}
@@ -1072,6 +1260,30 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                     )}
                   </button>
                 )}
+              </div>
+
+              {/* Manual Discount (%) Input Bar */}
+              <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs">
+                <div className="flex items-center gap-1.5 text-slate-600 font-semibold">
+                  <PercentCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span className="text-[11px]">Diskon Manual</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    max="100"
+                    value={globalDiscount || ''}
+                    onChange={(e) => {
+                      const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                      onChangeGlobalDiscount(val);
+                    }}
+                    placeholder="0"
+                    className="w-12 text-right font-black text-slate-900 outline-none text-xs bg-slate-50 border border-slate-200 rounded-md px-1.5 py-0.5"
+                  />
+                  <span className="text-xs font-bold text-slate-500">%</span>
+                </div>
               </div>
 
               {/* Total Breakdown */}
@@ -1160,13 +1372,13 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                       setCartDrawerOpen(false);
                       onHoldOrder();
                     }}
-                    className="flex-1 py-2 bg-amber-50 border border-amber-300 text-amber-900 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-amber-100 disabled:opacity-50"
+                    className="flex-1 min-h-[40px] py-2 px-2 bg-amber-50 border border-amber-300 text-amber-900 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-amber-100 disabled:opacity-50 whitespace-nowrap"
                   >
-                    <PauseCircle className="w-3.5 h-3.5 text-amber-700" />
+                    <PauseCircle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
                     <span>Tahan Antrean</span>
                   </button>
 
-                  {(orderChannel === 'DINE_IN' || orderChannel === 'QR_MENU') && onSaveOpenTab && (
+                  {!isLaundryMode && (orderChannel === 'DINE_IN' || orderChannel === 'QR_MENU') && onSaveOpenTab && (
                     <button
                       type="button"
                       disabled={cart.length === 0 || !currentShift}
@@ -1182,13 +1394,47 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                         setCartDrawerOpen(false);
                         onSaveOpenTab();
                       }}
-                      className="flex-1 py-2 bg-white border border-blue-300 text-blue-950 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-blue-50/60 disabled:opacity-50"
+                      className="flex-1 min-h-[40px] py-2 px-2 bg-white border border-blue-300 text-blue-950 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-blue-50/60 disabled:opacity-50 whitespace-nowrap"
                     >
-                      <UtensilsCrossed className="w-3.5 h-3.5 text-blue-900" />
+                      <UtensilsCrossed className="w-3.5 h-3.5 text-blue-900 shrink-0" />
                       <span>Kirim Dapur</span>
                     </button>
                   )}
                 </div>
+
+                {/* Secondary Action Row: Split Bill & Tiket Dapur (KDS) */}
+                {(onSplitBill || (!isLaundryMode && (orderChannel === 'DINE_IN' || orderChannel === 'QR_MENU') && onPrintKitchenTicket)) && (
+                  <div className="flex items-center gap-2">
+                    {onSplitBill && (
+                      <button
+                        type="button"
+                        disabled={cart.length === 0 || !currentShift}
+                        onClick={() => {
+                          setCartDrawerOpen(false);
+                          onSplitBill();
+                        }}
+                        className="flex-1 min-h-[38px] py-1.5 px-2 bg-white border border-slate-200 text-slate-700 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <Split className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                        <span>Split Bill</span>
+                      </button>
+                    )}
+
+                    {!isLaundryMode && (orderChannel === 'DINE_IN' || orderChannel === 'QR_MENU') && onPrintKitchenTicket && cart.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCartDrawerOpen(false);
+                          onPrintKitchenTicket();
+                        }}
+                        className="flex-1 min-h-[38px] py-1.5 px-2 bg-amber-50/70 border border-amber-200 text-amber-900 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-amber-100/80 whitespace-nowrap"
+                      >
+                        <ChefHat className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                        <span>Tiket Dapur (KDS)</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1205,7 +1451,7 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
             }}
             className="bg-white w-[300px] h-full shadow-2xl flex flex-col justify-between px-4 animate-in slide-in-from-left duration-200"
           >
-            <div className="space-y-4 overflow-y-auto max-h-[calc(100vh-135px)] pr-1">
+            <div className="flex-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain pr-1">
               {/* Header Drawer */}
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -1280,7 +1526,7 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                       <Ticket className="w-4 h-4 text-emerald-700" />
                       <span>Pesanan QR Meja</span>
                     </div>
-                    {qrOrdersCount > 0 && (
+                    {!isLaundryMode && !isRetailMode && qrOrdersCount > 0 && (
                       <span className="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[10px] font-black">
                         {qrOrdersCount}
                       </span>
@@ -1339,6 +1585,20 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                   </button>
                 )}
 
+                {onOpenAttendance && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickMenuOpen(false);
+                      onOpenAttendance();
+                    }}
+                    className="w-full p-2.5 rounded-xl bg-indigo-50/70 hover:bg-indigo-100/80 border border-indigo-200 text-indigo-900 font-bold text-xs flex items-center gap-2.5 transition-colors"
+                  >
+                    <UserCheck className="w-4 h-4 text-indigo-700" />
+                    <span>Absensi Staf</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
@@ -1381,27 +1641,29 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
               {/* 3. Antrean & Tagihan Meja */}
               <div className="space-y-1.5 pt-2 border-t border-slate-100">
                 <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                  Antrean &amp; Tagihan Meja
+                  {isLaundryMode || isRetailMode ? 'Antrean Kasir' : 'Antrean & Tagihan Meja'}
                 </span>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuickMenuOpen(false);
-                    onOpenOpenTabs();
-                  }}
-                  className="w-full p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold text-xs flex items-center justify-between transition-colors border border-slate-200"
-                >
-                  <div className="flex items-center gap-2">
-                    <UtensilsCrossed className="w-4 h-4 text-blue-900" />
-                    <span>Tagihan Meja (Open Tabs)</span>
-                  </div>
-                  {openTabsCount > 0 && (
-                    <span className="px-1.5 py-0.2 rounded-full bg-blue-900 text-white text-[10px] font-black">
-                      {openTabsCount}
-                    </span>
-                  )}
-                </button>
+                {!isLaundryMode && !isRetailMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickMenuOpen(false);
+                      onOpenOpenTabs();
+                    }}
+                    className="w-full p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold text-xs flex items-center justify-between transition-colors border border-slate-200"
+                  >
+                    <div className="flex items-center gap-2">
+                      <UtensilsCrossed className="w-4 h-4 text-blue-900" />
+                      <span>Tagihan Meja (Open Tabs)</span>
+                    </div>
+                    {openTabsCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-blue-900 text-white text-[10px] font-black">
+                        {openTabsCount}
+                      </span>
+                    )}
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -1422,7 +1684,7 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                   )}
                 </button>
 
-                {qrOrdersCount > 0 && (
+                {!isLaundryMode && !isRetailMode && qrOrdersCount > 0 && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1452,22 +1714,22 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
                   type="button"
                   onClick={() => {
                     setQuickMenuOpen(false);
-                    setBluetoothModalOpen(true);
+                    setPrinterModalOpen(true);
                   }}
                   className="w-full p-2.5 rounded-xl bg-slate-50 hover:bg-blue-50 hover:text-blue-900 text-slate-800 font-bold text-xs flex items-center justify-between transition-colors border border-slate-200 text-left cursor-pointer"
                 >
                   <div className="flex items-center gap-2.5">
-                    <Bluetooth className={`w-4 h-4 ${btPrinter.isConnected ? 'text-emerald-600' : 'text-blue-900'}`} />
-                    <span>Printer Bluetooth</span>
+                    <Printer className={`w-4 h-4 ${printerHub.isConnected ? 'text-emerald-600' : 'text-blue-900'}`} />
+                    <span>Printer Thermal &amp; Kasir</span>
                   </div>
                   <span
                     className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
-                      btPrinter.isConnected
+                      printerHub.isConnected
                         ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                         : 'bg-slate-200 text-slate-600'
                     }`}
                   >
-                    {btPrinter.isConnected ? '● Terhubung' : 'Terputus'}
+                    {printerHub.isConnected ? `● Terhubung (${printerHub.connectionType.toUpperCase()})` : 'Terputus'}
                   </span>
                 </button>
               </div>
@@ -1524,11 +1786,12 @@ export const PosMobileView: React.FC<PosMobileViewProps> = ({
         </div>
       )}
 
-      {/* 7. Modal Pengaturan Printer Bluetooth Kasir */}
-      <BluetoothSettingsModal
-        isOpen={bluetoothModalOpen}
-        onClose={() => setBluetoothModalOpen(false)}
+      {/* 7. Modal Pengaturan Printer Thermal & Hardware Kasir */}
+      <ThermalPrinterModal
+        isOpen={printerModalOpen}
+        onClose={() => setPrinterModalOpen(false)}
         defaultPaperSize={activeOutlet?.receiptConfig?.paperSize || '58mm'}
+        isLaundryMode={isLaundryMode}
       />
     </div>
   );

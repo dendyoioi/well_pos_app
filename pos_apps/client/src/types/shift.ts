@@ -44,6 +44,7 @@ export interface Shift {
     name: string;
     address?: string | null;
     phone?: string | null;
+    industries?: string[];
   };
   cashier?: {
     name: string;
@@ -55,6 +56,10 @@ export interface Shift {
     cashSalesCount: number;
     qrisSalesTotal: number;
     qrisSalesCount: number;
+    transferSalesTotal?: number;
+    transferSalesCount?: number;
+    otherNonCashSalesTotal?: number;
+    otherNonCashSalesCount?: number;
     totalRevenue: number;
     totalCashOut?: number;
     totalCashIn?: number;
@@ -92,7 +97,15 @@ export interface XReportData {
   paymentSummary: {
     cashSales: number;
     qrisSales: number;
+    transferSales?: number;
+    transferSalesCount?: number;
+    otherNonCashSales?: number;
+    nonCashSales?: number;
     netRevenue: number;
+  };
+  receivablesSummary?: {
+    unpaidCount: number;
+    totalReceivables: number;
   };
   transactionSummary: {
     totalOrders: number;
@@ -108,6 +121,7 @@ export interface XReportData {
     paymentMethod: string;
   }>;
   allOrders?: ShiftOrder[];
+  notes?: string | null;
 }
 
 export interface ZReportData {
@@ -133,8 +147,16 @@ export interface ZReportData {
   cashMovements?: any[];
   nonCashSummary: {
     totalQrisSales: number;
+    totalTransferSales?: number;
+    transferSalesCount?: number;
+    totalOtherNonCashSales?: number;
+    totalNonCashSales?: number;
     totalRevenue: number;
     avgOrderValue?: number;
+  };
+  receivablesSummary?: {
+    unpaidCount: number;
+    totalReceivables: number;
   };
   /** Breakdown omset per kanal penjualan (DINE_IN, TAKEAWAY, DELIVERY, dll) */
   channelBreakdown?: Array<{

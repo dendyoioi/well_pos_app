@@ -4,7 +4,10 @@ import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { Role } from '@prisma/client';
 import { prisma } from '../config/prisma';
+import { storageService } from '../services/storage.service';
 import { locationDualWriteService } from '../services/dual_write';
+import { clearLaundryOutletScopeCache } from '../services/laundry_analytics/laundryOutletScope.helper';
+import { getDefaultFeesByVertical, resolveOutletVertical } from '../utils/businessVertical';
 
 // Skema Biaya Dinamis Outlet
 const feeItemSchema = z
@@ -36,6 +39,13 @@ const updateFeesSchema = z.object({
   supervisorPin: z.string().optional(),
 });
 
+const operatingHoursConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  openTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Format jam buka harus HH:mm').default('08:00'),
+  closeTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Format jam tutup harus HH:mm').default('21:00'),
+  closedDays: z.array(z.number().int().min(0).max(6)).default([]),
+});
+
 const createOutletSchema = z.object({
   name: z.string().min(2, 'Nama toko / outlet minimal 2 karakter'),
   address: z.string().optional(),
@@ -43,6 +53,9 @@ const createOutletSchema = z.object({
   isWarehouse: z.boolean().optional(),
   warehouseId: z.string().uuid().nullable().optional(),
   feesConfig: z.array(feeItemSchema).optional(),
+  industries: z.array(z.string()).optional(),
+  businessId: z.string().uuid().optional().nullable(),
+  operatingHoursConfig: operatingHoursConfigSchema.optional().nullable(),
 });
 
 const updateOutletSchema = z.object({
@@ -52,6 +65,10 @@ const updateOutletSchema = z.object({
   isWarehouse: z.boolean().optional(),
   warehouseId: z.string().uuid().nullable().optional(),
   isActive: z.boolean().optional(),
+  googleReviewUrl: z.string().optional().nullable(),
+  industries: z.array(z.string()).optional(),
+  businessId: z.string().uuid().optional().nullable(),
+  operatingHoursConfig: operatingHoursConfigSchema.optional().nullable(),
   receiptConfig: z.object({
     paperSize: z.enum(['58mm', '80mm']).default('58mm'),
     footerText: z.string().optional(),
@@ -74,6 +91,26 @@ const updateOutletSchema = z.object({
   }).optional(),
 });
 
+interface CachedOutlets {
+  data: any[];
+  expiresAt: number;
+}
+
+const OUTLETS_CACHE_TTL_MS = 60 * 1000; // 60 detik
+const OUTLETS_CACHE_MAX_ENTRIES = 500;
+const outletsCache = new Map<string, CachedOutlets>();
+
+/**
+ * Invalidate in-memory outlets cache for a specific tenant, or all tenants if tenantId is omitted.
+ */
+export const invalidateOutletsCache = (tenantId?: string): void => {
+  if (tenantId) {
+    outletsCache.delete(tenantId);
+  } else {
+    outletsCache.clear();
+  }
+};
+
 /**
  * Controller: Ambil Seluruh Cabang Toko (Tenant Outlets)
  * @route GET /api/outlets
@@ -85,22 +122,44 @@ export const getOutlets = async (req: Request, res: Response) => {
       return res.status(400).json({ status: 'error', message: 'Tenant ID tidak ditemukan' });
     }
 
-    const outlets = await prisma.outlet.findMany({
-      where: { tenantId },
-      include: {
-        _count: {
-          select: {
-            users: true,
-            orders: true,
+    const { businessId } = req.query;
+    const now = Date.now();
+    const cached = outletsCache.get(tenantId);
+    let allOutlets: any[];
+
+    if (cached && cached.expiresAt > now) {
+      allOutlets = cached.data;
+    } else {
+      allOutlets = await prisma.outlet.findMany({
+        where: { tenantId },
+        include: {
+          _count: {
+            select: {
+              users: true,
+              orders: true,
+            },
           },
         },
-      },
-      orderBy: { createdAt: 'asc' },
-    });
+        orderBy: { createdAt: 'asc' },
+      });
+
+      if (outletsCache.size >= OUTLETS_CACHE_MAX_ENTRIES) {
+        const oldestKey = outletsCache.keys().next().value;
+        if (oldestKey) outletsCache.delete(oldestKey);
+      }
+      outletsCache.set(tenantId, {
+        data: allOutlets,
+        expiresAt: now + OUTLETS_CACHE_TTL_MS,
+      });
+    }
+
+    const data = businessId
+      ? allOutlets.filter((o: any) => o.businessId === businessId)
+      : allOutlets;
 
     return res.status(200).json({
       status: 'success',
-      data: outlets,
+      data,
     });
   } catch (error) {
     console.error('Error saat mengambil daftar outlet:', error);
@@ -178,7 +237,49 @@ export const createOutlet = async (req: Request, res: Response) => {
       });
     }
 
-    const { name, address, phone, isWarehouse, warehouseId, feesConfig } = parseResult.data;
+    const { name, address, phone, isWarehouse, warehouseId, feesConfig, industries, businessId, operatingHoursConfig } = parseResult.data;
+
+    if (operatingHoursConfig && operatingHoursConfig.enabled && operatingHoursConfig.closeTime <= operatingHoursConfig.openTime) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Jam tutup operasional harus lebih besar dari jam buka.',
+      });
+    }
+
+    // Guardrail: Validasi businessId jika dikirimkan, atau auto-tautkan ke bisnis tunggal tenant
+    let targetBusiness: any = null;
+    let effectiveBusinessId: string | null = businessId || null;
+    if (effectiveBusinessId) {
+      targetBusiness = await prisma.business.findFirst({
+        where: { id: effectiveBusinessId, tenantId },
+      });
+      if (!targetBusiness) {
+        return res.status(400).json({
+          status: 'error',
+          message: 'Bisnis yang dipilih tidak valid atau tidak ditemukan.',
+        });
+      }
+    } else {
+      const tenantBusinesses = await prisma.business.findMany({
+        where: { tenantId },
+        take: 2,
+      });
+      if (tenantBusinesses.length === 1) {
+        targetBusiness = tenantBusinesses[0];
+        effectiveBusinessId = targetBusiness.id;
+      }
+    }
+
+    let effectiveIndustries = industries;
+    if ((!effectiveIndustries || effectiveIndustries.length === 0) && targetBusiness) {
+      if (targetBusiness.vertical === 'LAUNDRY') {
+        effectiveIndustries = ['LAUNDRY'];
+      } else if (targetBusiness.vertical === 'FNB') {
+        effectiveIndustries = ['FOOD_AND_BEVERAGE'];
+      } else {
+        effectiveIndustries = ['RETAIL'];
+      }
+    }
 
     // Guardrail: Jika outlet adalah gudang, tidak boleh memiliki warehouseId
     const effectiveWarehouseId = isWarehouse ? null : warehouseId;
@@ -225,33 +326,13 @@ export const createOutlet = async (req: Request, res: Response) => {
       });
     }
 
-    // Default Fees Config jika tidak disediakan (default belum tersetting / non-aktif)
-    const defaultFees = feesConfig || [
-      {
-        id: 'fee_tax',
-        name: 'PPN / PB1 Pajak',
-        type: 'PERCENTAGE',
-        rate: 10,
-        channelScope: 'ALL',
-        isActive: false,
-      },
-      {
-        id: 'fee_service',
-        name: 'Biaya Layanan (Service Charge)',
-        type: 'PERCENTAGE',
-        rate: 5,
-        channelScope: 'DINE_IN',
-        isActive: false,
-      },
-      {
-        id: 'fee_box',
-        name: 'Biaya Kemasan Box / Takeaway',
-        type: 'FIXED',
-        rate: 2000,
-        channelScope: 'TAKEAWAY',
-        isActive: false,
-      },
-    ];
+    // Default Fees Config sesuai vertikal bisnis (Retail/Laundry tidak mewarisi biaya DINE_IN/TAKEAWAY F&B)
+    const detectedVertical = resolveOutletVertical({
+      name,
+      industries: effectiveIndustries,
+      business: targetBusiness ? { vertical: targetBusiness.vertical } : null,
+    });
+    const defaultFees = feesConfig || getDefaultFeesByVertical(detectedVertical);
 
     const newOutlet = await prisma.$transaction(async (tx) => {
       const dwResult = await locationDualWriteService.createOutlet(
@@ -273,6 +354,20 @@ export const createOutlet = async (req: Request, res: Response) => {
           data: { warehouseId: effectiveWarehouseId },
         });
         outlet.warehouseId = effectiveWarehouseId;
+      }
+
+      if (effectiveBusinessId || effectiveIndustries || operatingHoursConfig !== undefined) {
+        await tx.outlet.update({
+          where: { id: outlet.id },
+          data: {
+            ...(effectiveBusinessId && { businessId: effectiveBusinessId }),
+            ...(effectiveIndustries && { industries: effectiveIndustries }),
+            ...(operatingHoursConfig !== undefined && { operatingHoursConfig: operatingHoursConfig as any }),
+          },
+        });
+        if (effectiveBusinessId) outlet.businessId = effectiveBusinessId;
+        if (effectiveIndustries) outlet.industries = effectiveIndustries;
+        if (operatingHoursConfig !== undefined) outlet.operatingHoursConfig = operatingHoursConfig;
       }
 
       // Duplikasi master produk ke OutletProduct cabang baru (stok awal 0)
@@ -315,6 +410,9 @@ export const createOutlet = async (req: Request, res: Response) => {
       return outlet;
     });
 
+    invalidateOutletsCache(tenantId);
+    clearLaundryOutletScopeCache(tenantId);
+
     return res.status(201).json({
       status: 'success',
       message: `Toko / Outlet "${newOutlet.name}" berhasil dibuat`,
@@ -334,6 +432,9 @@ export const updateOutlet = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId || req.tenantId;
+    if (!tenantId) {
+      return res.status(401).json({ status: 'error', message: 'Tenant ID tidak ditemukan' });
+    }
 
     const parseResult = updateOutletSchema.safeParse(req.body);
     if (!parseResult.success) {
@@ -345,6 +446,36 @@ export const updateOutlet = async (req: Request, res: Response) => {
     }
 
     const updateData = { ...parseResult.data };
+
+    if (
+      updateData.operatingHoursConfig &&
+      updateData.operatingHoursConfig.enabled &&
+      updateData.operatingHoursConfig.closeTime <= updateData.operatingHoursConfig.openTime
+    ) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Jam tutup operasional harus lebih besar dari jam buka.',
+      });
+    }
+
+    // Konversi logo struk jika berupa Base64 Data URL menjadi URL media tersimpan
+    if (updateData.receiptConfig && typeof updateData.receiptConfig === 'object') {
+      const rc = updateData.receiptConfig as any;
+      if (rc.logoUrl) {
+        rc.logoUrl = await storageService.resolveDataUrlToStorage({
+          input: rc.logoUrl,
+          tenantId,
+          module: 'outlets',
+        });
+      }
+      if (rc.logo) {
+        rc.logo = await storageService.resolveDataUrlToStorage({
+          input: rc.logo,
+          tenantId,
+          module: 'outlets',
+        });
+      }
+    }
 
     // Validasi kepemilikan tenant
     const existingOutlet = await prisma.outlet.findFirst({
@@ -381,10 +512,60 @@ export const updateOutlet = async (req: Request, res: Response) => {
       }
     }
 
+    // Guardrail: Cegah menonaktifkan gudang jika masih ada transfer IN_TRANSIT atau toko aktif yang terhubung
+    if (existingOutlet.isWarehouse && updateData.isActive === false) {
+      const [inTransitCount, linkedActiveStores] = await Promise.all([
+        prisma.stockTransfer.count({
+          where: {
+            tenantId,
+            status: 'IN_TRANSIT',
+            OR: [{ sourceOutletId: id }, { targetOutletId: id }],
+          },
+        }),
+        prisma.outlet.count({
+          where: {
+            tenantId,
+            warehouseId: id,
+            isActive: true,
+          },
+        }),
+      ]);
+
+      if (inTransitCount > 0) {
+        return res.status(400).json({
+          status: 'error',
+          message: `Gudang tidak dapat dinonaktifkan karena masih ada ${inTransitCount} transfer stok berstatus Dalam Perjalanan (IN_TRANSIT). Selesaikan atau batalkan transfer tersebut terlebih dahulu.`,
+        });
+      }
+
+      if (linkedActiveStores > 0) {
+        return res.status(400).json({
+          status: 'error',
+          message: `Gudang tidak dapat dinonaktifkan karena masih menyuplai ${linkedActiveStores} toko/outlet aktif. Lepaskan atau pindahkan relasi gudang sumber pasokan pada toko terkait terlebih dahulu.`,
+        });
+      }
+    }
+
+    // Guardrail: Validasi businessId jika dikirimkan
+    if (updateData.businessId) {
+      const targetBusiness = await prisma.business.findFirst({
+        where: { id: updateData.businessId, tenantId },
+      });
+      if (!targetBusiness) {
+        return res.status(400).json({
+          status: 'error',
+          message: 'Bisnis yang dipilih tidak valid atau tidak ditemukan.',
+        });
+      }
+    }
+
     const updated = await prisma.outlet.update({
       where: { id },
       data: updateData as any,
     });
+
+    invalidateOutletsCache(tenantId);
+    clearLaundryOutletScopeCache(tenantId);
 
     return res.status(200).json({
       status: 'success',
@@ -436,9 +617,8 @@ export const updateOutletFees = async (req: Request, res: Response) => {
           tenantId: tenantId || undefined,
           role: { in: [Role.SUPERVISOR, Role.ADMIN, Role.OWNER] },
           isActive: true,
-          pinHash: { not: null },
         },
-        select: { id: true, pinHash: true },
+        select: { id: true, pinHash: true, passwordHash: true },
       });
 
       let spvValid = false;
@@ -447,12 +627,17 @@ export const updateOutletFees = async (req: Request, res: Response) => {
           spvValid = true;
           break;
         }
+        if (spv.passwordHash && (await bcrypt.compare(supervisorPin, spv.passwordHash))) {
+          spvValid = true;
+          break;
+        }
       }
 
       if (!spvValid) {
-        return res.status(401).json({
+        return res.status(403).json({
           status: 'error',
-          message: 'PIN Supervisor tidak valid atau akun dinonaktifkan',
+          code: 'INVALID_SUPERVISOR_PIN',
+          message: 'PIN Supervisor atau Owner tidak valid atau akun dinonaktifkan',
         });
       }
     }
@@ -471,6 +656,8 @@ export const updateOutletFees = async (req: Request, res: Response) => {
         id
       );
     }
+
+    invalidateOutletsCache(tenantId);
 
     return res.status(200).json({
       status: 'success',
@@ -514,6 +701,9 @@ export const updateOutletChannels = async (req: Request, res: Response) => {
       id
     );
 
+    const tenantId = req.user?.tenantId || req.tenantId;
+    invalidateOutletsCache(tenantId);
+
     return res.status(200).json({
       status: 'success',
       message: 'Konfigurasi kanal penjualan berhasil diperbarui',
@@ -533,6 +723,14 @@ export const updateOutletPaymentConfig = async (req: Request, res: Response) => 
   try {
     const { id } = req.params;
     const userRole = req.user?.role;
+    const tenantId = req.user?.tenantId || req.tenantId;
+
+    if (!tenantId) {
+      return res.status(401).json({
+        status: 'error',
+        message: 'Tenant ID tidak ditemukan pada sesi autentikasi',
+      });
+    }
 
     if (userRole !== Role.OWNER && userRole !== Role.ADMIN && userRole !== Role.SUPERVISOR) {
       return res.status(403).json({
@@ -542,23 +740,164 @@ export const updateOutletPaymentConfig = async (req: Request, res: Response) => 
     }
 
     const { paymentConfig } = req.body;
-    if (!paymentConfig || typeof paymentConfig !== 'object') {
+    if (!paymentConfig || typeof paymentConfig !== 'object' || Array.isArray(paymentConfig)) {
       return res.status(400).json({
         status: 'error',
         message: 'Format paymentConfig tidak valid',
       });
     }
 
+    const existingOutlet = await prisma.outlet.findFirst({
+      where: { id, tenantId },
+      select: { id: true, paymentConfig: true },
+    });
+
+    if (!existingOutlet) {
+      return res.status(404).json({
+        status: 'error',
+        message: 'Toko / Outlet tidak ditemukan pada tenant ini',
+      });
+    }
+
+    const prevConfig =
+      existingOutlet.paymentConfig && typeof existingOutlet.paymentConfig === 'object'
+        ? (existingOutlet.paymentConfig as Record<string, any>)
+        : {};
+
+    const nextPaymentConfig: Record<string, any> = {
+      ...prevConfig,
+      ...paymentConfig,
+    };
+
+    // Validasi dan sanitasi konfigurasi Transfer Bank (Rekening per Toko/Outlet)
+    if (paymentConfig.bankTransfer !== undefined && paymentConfig.bankTransfer !== null) {
+      if (typeof paymentConfig.bankTransfer !== 'object' || Array.isArray(paymentConfig.bankTransfer)) {
+        return res.status(400).json({
+          status: 'error',
+          message: 'Format konfigurasi Transfer Bank tidak valid',
+        });
+      }
+
+      const rawBt = paymentConfig.bankTransfer;
+      const rawAccounts = Array.isArray(rawBt.accounts) ? rawBt.accounts : [];
+      const seenIds = new Set<string>();
+      const sanitizedAccounts: Array<{
+        id: string;
+        bankName: string;
+        accountNumber: string;
+        accountHolder: string;
+        isActive: boolean;
+        isDefault: boolean;
+        notes?: string;
+      }> = [];
+
+      for (let i = 0; i < rawAccounts.length; i++) {
+        const acc = rawAccounts[i];
+        if (!acc || typeof acc !== 'object') {
+          return res.status(400).json({
+            status: 'error',
+            message: `Format data rekening transfer ke-${i + 1} tidak valid`,
+          });
+        }
+
+        const bankName = typeof acc.bankName === 'string' ? acc.bankName.trim() : '';
+        const accountNumber = typeof acc.accountNumber === 'string' ? acc.accountNumber.trim() : '';
+        const accountHolder = typeof acc.accountHolder === 'string' ? acc.accountHolder.trim() : '';
+        const notes = typeof acc.notes === 'string' && acc.notes.trim() ? acc.notes.trim() : undefined;
+
+        if (!bankName || !accountNumber || !accountHolder) {
+          return res.status(400).json({
+            status: 'error',
+            message: `Rekening transfer ke-${i + 1}: Nama Bank, Nomor Rekening, dan Nama Pemilik wajib diisi`,
+          });
+        }
+
+        let accId = typeof acc.id === 'string' && acc.id.trim() ? acc.id.trim() : randomUUID();
+        while (seenIds.has(accId)) {
+          accId = randomUUID();
+        }
+        seenIds.add(accId);
+
+        const accIsActive = acc.isActive !== false;
+        sanitizedAccounts.push({
+          id: accId,
+          bankName,
+          accountNumber,
+          accountHolder,
+          isActive: accIsActive,
+          isDefault: Boolean(acc.isDefault) && accIsActive,
+          ...(notes ? { notes } : {}),
+        });
+      }
+
+      // Pastikan maksimal 1 rekening default yang aktif; jika ada rekening aktif namun belum ada default, pilih yang pertama
+      let hasDefault = false;
+      for (const acc of sanitizedAccounts) {
+        if (acc.isDefault && acc.isActive && !hasDefault) {
+          hasDefault = true;
+        } else {
+          acc.isDefault = false;
+        }
+      }
+      if (!hasDefault) {
+        const firstActive = sanitizedAccounts.find((a) => a.isActive);
+        if (firstActive) {
+          firstActive.isDefault = true;
+        }
+      }
+
+      nextPaymentConfig.bankTransfer = {
+        isActive: Boolean(rawBt.isActive),
+        requireReferenceNumber: Boolean(rawBt.requireReferenceNumber),
+        accounts: sanitizedAccounts,
+      };
+    }
+
+    // Konversi gambar QRIS jika berupa Base64 Data URL menjadi URL media tersimpan
+    if (nextPaymentConfig.qrisImageUrl) {
+      nextPaymentConfig.qrisImageUrl = await storageService.resolveDataUrlToStorage({
+        input: nextPaymentConfig.qrisImageUrl,
+        tenantId,
+        module: 'outlets',
+      });
+    }
+    if (nextPaymentConfig.qrisImage) {
+      nextPaymentConfig.qrisImage = await storageService.resolveDataUrlToStorage({
+        input: nextPaymentConfig.qrisImage,
+        tenantId,
+        module: 'outlets',
+      });
+    }
+    if (nextPaymentConfig.qris && typeof nextPaymentConfig.qris === 'object') {
+      if (nextPaymentConfig.qris.imageUrl) {
+        nextPaymentConfig.qris.imageUrl = await storageService.resolveDataUrlToStorage({
+          input: nextPaymentConfig.qris.imageUrl,
+          tenantId,
+          module: 'outlets',
+        });
+      }
+      if (nextPaymentConfig.qris.qrisImage) {
+        nextPaymentConfig.qris.qrisImage = await storageService.resolveDataUrlToStorage({
+          input: nextPaymentConfig.qris.qrisImage,
+          tenantId,
+          module: 'outlets',
+        });
+      }
+    }
+
     await prisma.$executeRawUnsafe(
-      `UPDATE "outlets" SET payment_config = $1::jsonb, updated_at = NOW() WHERE id = $2;`,
-      JSON.stringify(paymentConfig),
-      id
+      `UPDATE "outlets" SET payment_config = $1::jsonb, updated_at = NOW() WHERE id = $2 AND tenant_id = $3;`,
+      JSON.stringify(nextPaymentConfig),
+      id,
+      tenantId
     );
+
+    invalidateOutletsCache(tenantId);
 
     return res.status(200).json({
       status: 'success',
       message: 'Pengaturan pembayaran berhasil diperbarui',
-      data: paymentConfig,
+      data: nextPaymentConfig,
     });
   } catch (error) {
     console.error('Error saat memperbarui pengaturan pembayaran outlet:', error);

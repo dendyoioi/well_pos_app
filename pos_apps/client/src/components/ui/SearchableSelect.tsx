@@ -16,6 +16,7 @@ export interface SearchableSelectProps {
   searchPlaceholder?: string;
   emptyMessage?: string;
   className?: string;
+  triggerClassName?: string;
   disabled?: boolean;
   clearable?: boolean;
   allowEmpty?: boolean;
@@ -31,12 +32,14 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   searchPlaceholder = 'Ketik untuk mencari...',
   emptyMessage = 'Tidak ada pilihan yang cocok',
   className = '',
+  triggerClassName = '',
   disabled = false,
   allowEmpty = true,
   emptyLabel = '-- Tanpa Efek Bahan Baku --',
-  accentColor = 'amber',
+  accentColor = 'blue',
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [openUpward, setOpenUpward] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -74,10 +77,15 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
     };
   }, [isOpen]);
 
-  // Fokuskan input pencarian saat dropdown dibuka
+  // Fokuskan input pencarian & cek posisi drop-up saat dropdown dibuka
   useEffect(() => {
     if (isOpen) {
       setSearchQuery('');
+      if (containerRef.current) {
+        const rect = containerRef.current.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - rect.bottom;
+        setOpenUpward(spaceBelow < 260 && rect.top > 260);
+      }
       setTimeout(() => {
         searchInputRef.current?.focus();
       }, 50);
@@ -105,6 +113,19 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
       ? 'focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500'
       : 'focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900';
 
+  const hasCustomHeight = /\bh-/.test(triggerClassName);
+  const hasCustomRounded = /\brounded(-|\b)/.test(triggerClassName);
+  const hasCustomTextSize = /\btext-(xs|sm|base|\[)/.test(triggerClassName);
+  const hasCustomBg = /\bbg-/.test(triggerClassName);
+  const hasCustomBorder = /\bborder-/.test(triggerClassName);
+  const hasCustomPx = /\bpx-/.test(triggerClassName);
+  const hasCustomPy = /\bpy-/.test(triggerClassName);
+
+  const openRing =
+    accentColor === 'amber'
+      ? 'border-amber-500 bg-white ring-2 ring-amber-500/20'
+      : 'border-blue-900 bg-white ring-2 ring-blue-900/15';
+
   return (
     <div ref={containerRef} className={`relative ${className}`}>
       {/* Tombol Pemicu Dropdown */}
@@ -112,26 +133,30 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
         type="button"
         disabled={disabled}
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`w-full flex items-center justify-between gap-2 px-3 py-2 bg-slate-50/80 hover:bg-white border rounded-lg text-xs transition-all text-left cursor-pointer disabled:opacity-50 disabled:pointer-events-none ${
+        className={`w-full flex items-center justify-between gap-2 ${hasCustomPx ? '' : 'px-3.5'} ${
+          hasCustomPy ? '' : 'py-2'
+        } ${hasCustomHeight ? '' : 'h-10'} ${hasCustomRounded ? '' : 'rounded-xl'} ${
+          hasCustomTextSize ? '' : 'text-sm'
+        } border transition-all text-left cursor-pointer outline-none disabled:opacity-50 disabled:pointer-events-none ${
           isOpen
-            ? accentColor === 'amber'
-              ? 'border-amber-500 bg-white ring-2 ring-amber-500/20'
-              : 'border-blue-900 bg-white ring-2 ring-blue-900/10'
-            : 'border-slate-300 hover:border-slate-400'
-        } ${ringStyles}`}
+            ? openRing
+            : `${hasCustomBg ? '' : 'bg-slate-50 hover:bg-white'} ${
+                hasCustomBorder ? '' : 'border-slate-200 hover:border-slate-300'
+              }`
+        } ${ringStyles} ${triggerClassName}`}
       >
-        <div className="flex-1 min-w-0 flex items-center gap-2">
+        <div className="flex-1 min-w-0 flex items-center gap-1.5">
           {selectedOption ? (
-            <span className="font-semibold text-slate-900 truncate">
+            <span className="font-medium text-slate-900 truncate">
               {selectedOption.label}
               {selectedOption.sublabel && (
-                <span className="text-slate-400 font-normal ml-1 text-[11px]">
-                  ({selectedOption.sublabel})
+                <span className="text-slate-400 font-normal ml-1 text-xs">
+                  — {selectedOption.sublabel}
                 </span>
               )}
             </span>
           ) : (
-            <span className="text-slate-500 font-medium truncate">
+            <span className="text-slate-400 font-normal truncate">
               {placeholder}
             </span>
           )}
@@ -148,7 +173,11 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
 
       {/* Popover Menu Dropdown dengan Pencarian */}
       {isOpen && (
-        <div className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-white border border-slate-200 rounded-xl shadow-xl shadow-slate-200/80 overflow-hidden animate-in fade-in zoom-in-95 duration-100 flex flex-col min-w-[260px]">
+        <div
+          className={`absolute left-0 right-0 ${
+            openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+          } z-50 bg-white border border-slate-200 rounded-xl shadow-xl shadow-slate-900/10 overflow-hidden animate-in fade-in zoom-in-95 duration-100 flex flex-col min-w-[220px]`}
+        >
           {/* Kolom Pencarian */}
           <div className="p-2 border-b border-slate-100 bg-slate-50/50">
             <div className="relative">

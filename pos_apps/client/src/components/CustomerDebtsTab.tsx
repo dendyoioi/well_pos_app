@@ -8,7 +8,6 @@ import {
   Calendar,
   Phone,
   Receipt,
-  DollarSign,
   CreditCard,
   Banknote,
   QrCode,
@@ -317,8 +316,12 @@ export const CustomerDebtsTab: React.FC<CustomerDebtsTabProps> = ({ activeOutlet
       {/* 3. Table Data */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
         {loading ? (
-          <div className="p-6">
-            <TableSkeleton rows={5} columns={6} />
+          <div className="overflow-x-auto p-4">
+            <table className="w-full text-left border-collapse text-xs sm:text-sm">
+              <tbody className="divide-y divide-slate-100">
+                <TableSkeleton rows={5} columns={6} />
+              </tbody>
+            </table>
           </div>
         ) : debts.length === 0 ? (
           <div className="p-8">
@@ -479,7 +482,7 @@ export const CustomerDebtsTab: React.FC<CustomerDebtsTabProps> = ({ activeOutlet
                                 onClick={() => handleOpenPay(debt)}
                                 className="h-8 px-3 rounded-xl bg-blue-900 hover:bg-blue-950 text-white font-bold text-xs shadow-xs transition-all active:scale-95 cursor-pointer flex items-center gap-1"
                               >
-                                <DollarSign className="w-3.5 h-3.5" />
+                                <Banknote className="w-3.5 h-3.5" />
                                 <span>Bayar</span>
                               </button>
                             )}
@@ -852,7 +855,7 @@ export const CustomerDebtsTab: React.FC<CustomerDebtsTabProps> = ({ activeOutlet
                   }}
                   className="h-10 px-5 rounded-xl bg-blue-900 hover:bg-blue-950 text-white font-bold text-xs shadow-sm hover:shadow transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
                 >
-                  <DollarSign className="w-4 h-4" />
+                  <Banknote className="w-4 h-4" />
                   <span>Catat Pelunasan Sekarang</span>
                 </button>
               )}

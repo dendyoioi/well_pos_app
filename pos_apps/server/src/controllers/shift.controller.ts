@@ -144,12 +144,16 @@ export const getCurrentShift = async (req: Request, res: Response) => {
       });
     }
 
-    // Ambil rekap transaksi berjalan selama shift ini
+    // Ambil rekap transaksi berjalan selama shift ini (termasuk DP dan pelunasan lintas-shift, kecualikan pelunasan kasbon agar tidak double count)
     const paymentRows = await prisma.$queryRawUnsafe<any[]>(
       `SELECT pt.payment_method as "paymentMethod", pt.amount
        FROM "payment_transactions" pt
        JOIN "orders" o ON o.id = pt.order_id
-       WHERE o.shift_id = $1 AND pt.status = 'CAPTURED' AND o.order_status NOT IN ('CANCELLED', 'VOIDED');`,
+       WHERE COALESCE(pt.shift_id, o.shift_id) = $1 
+         AND pt.status = 'CAPTURED' 
+         AND o.order_status NOT IN ('CANCELLED', 'VOIDED')
+         AND (pt.reference_number IS NULL OR pt.reference_number NOT LIKE 'DEBT-PAY-%')
+         AND (pt.metadata IS NULL OR (pt.metadata->>'debtPaymentId') IS NULL);`,
       activeShift.id
     );
 
@@ -157,16 +161,32 @@ export const getCurrentShift = async (req: Request, res: Response) => {
     let cashSalesCount = 0;
     let qrisSalesTotal = 0;
     let qrisSalesCount = 0;
+    let transferSalesTotal = 0;
+    let transferSalesCount = 0;
+    let otherNonCashSalesTotal = 0;
+    let otherNonCashSalesCount = 0;
 
     paymentRows.forEach((p) => {
-      if (p.paymentMethod === 'CASH') {
-        cashSalesTotal += Number(p.amount);
+      const amt = Number(p.amount);
+      const pm = String(p.paymentMethod || '').toUpperCase();
+      if (pm === 'CASH') {
+        cashSalesTotal += amt;
         cashSalesCount += 1;
-      } else if (p.paymentMethod === 'QRIS') {
-        qrisSalesTotal += Number(p.amount);
+      } else if (pm === 'QRIS') {
+        qrisSalesTotal += amt;
         qrisSalesCount += 1;
+      } else if (pm === 'BANK_TRANSFER' || pm === 'TRANSFER') {
+        transferSalesTotal += amt;
+        transferSalesCount += 1;
+      } else {
+        otherNonCashSalesTotal += amt;
+        otherNonCashSalesCount += 1;
       }
     });
+
+    const nonCashSalesTotal = qrisSalesTotal + transferSalesTotal + otherNonCashSalesTotal;
+    const nonCashSalesCount = qrisSalesCount + transferSalesCount + otherNonCashSalesCount;
+    const totalRevenue = cashSalesTotal + nonCashSalesTotal;
 
     const countRows = await prisma.$queryRawUnsafe<any[]>(
       `SELECT count(*)::int as count FROM "orders" 
@@ -193,7 +213,10 @@ export const getCurrentShift = async (req: Request, res: Response) => {
       if (cm.type === 'CASH_OUT') {
         totalCashOut += Number(cm.amount);
       } else if (cm.type === 'CASH_IN') {
-        totalCashIn += Number(cm.amount);
+        // Kecualikan DEBT_REPAYMENT agar tidak double count dengan totalDebtCashIn
+        if (cm.category !== 'DEBT_REPAYMENT') {
+          totalCashIn += Number(cm.amount);
+        }
       }
     });
 
@@ -284,7 +307,13 @@ export const getCurrentShift = async (req: Request, res: Response) => {
           cashSalesCount,
           qrisSalesTotal,
           qrisSalesCount,
-          totalRevenue: cashSalesTotal + qrisSalesTotal,
+          transferSalesTotal,
+          transferSalesCount,
+          otherNonCashSalesTotal,
+          otherNonCashSalesCount,
+          nonCashSalesTotal,
+          nonCashSalesCount,
+          totalRevenue,
           totalCashOut,
           totalCashIn,
           totalDebtCashIn,
@@ -331,16 +360,31 @@ export const getXReport = async (req: Request, res: Response) => {
       });
     }
 
-    const orderRows = await prisma.$queryRawUnsafe<any[]>(
-      `SELECT o.id, o.invoice_number as "invoiceNumber", o.subtotal, o.discount_amount as "discountAmount",
-              o.tax_amount as "taxAmount", COALESCE(o.service_total, 0) as "serviceCharge", o.grand_total as "grandTotal",
-              o.created_at as "createdAt", pt.payment_method as "paymentMethod", pt.amount
-       FROM "orders" o
-       LEFT JOIN "payment_transactions" pt ON pt.order_id = o.id AND pt.status = 'CAPTURED'
-       WHERE o.shift_id = $1 AND o.payment_status = 'PAID' AND o.order_status NOT IN ('CANCELLED', 'VOIDED')
-       ORDER BY o.created_at DESC;`,
+    const paymentRows = await prisma.$queryRawUnsafe<any[]>(
+      `SELECT pt.payment_method as "paymentMethod", pt.amount
+       FROM "payment_transactions" pt
+       JOIN "orders" o ON o.id = pt.order_id
+       WHERE COALESCE(pt.shift_id, o.shift_id) = $1 
+         AND pt.status = 'CAPTURED' 
+         AND o.order_status NOT IN ('CANCELLED', 'VOIDED')
+         AND (pt.reference_number IS NULL OR pt.reference_number NOT LIKE 'DEBT-PAY-%')
+         AND (pt.metadata IS NULL OR (pt.metadata->>'debtPaymentId') IS NULL);`,
       activeShift.id
     );
+
+    const shiftOrders = await prisma.order.findMany({
+      where: {
+        shiftId: activeShift.id,
+        orderStatus: { notIn: ['CANCELLED', 'VOIDED'] },
+      },
+      include: {
+        payments: {
+          where: { status: 'CAPTURED' },
+          select: { paymentMethod: true, amount: true },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
 
     let totalGrossSales = 0;
     let totalDiscounts = 0;
@@ -348,27 +392,54 @@ export const getXReport = async (req: Request, res: Response) => {
     let totalService = 0;
     let totalCashSales = 0;
     let totalQrisSales = 0;
-    const orderMap = new Map<string, any>();
+    let totalTransferSales = 0;
+    let transferSalesCount = 0;
+    let totalOtherNonCashSales = 0;
 
-    orderRows.forEach((row) => {
-      if (!orderMap.has(row.id)) {
-        orderMap.set(row.id, {
-          invoiceNumber: row.invoiceNumber,
-          createdAt: row.createdAt,
-          grandTotal: Number(row.grandTotal || 0),
-          paymentMethod: row.paymentMethod || 'CASH',
-        });
-        totalGrossSales += Number(row.subtotal || 0);
-        totalDiscounts += Number(row.discountAmount || 0);
-        totalTax += Number(row.taxAmount || 0);
-        totalService += Number(row.serviceCharge || 0);
-      }
-      if (row.paymentMethod === 'CASH') {
-        totalCashSales += Number(row.amount || 0);
-      } else if (row.paymentMethod === 'QRIS') {
-        totalQrisSales += Number(row.amount || 0);
+    shiftOrders.forEach((o) => {
+      totalGrossSales += Number(o.subtotal || 0);
+      totalDiscounts += Number(o.discountTotal || 0);
+      totalTax += Number(o.taxTotal || 0);
+      totalService += Number(o.serviceTotal || 0);
+    });
+
+    paymentRows.forEach((p) => {
+      const amt = Number(p.amount || 0);
+      const pm = String(p.paymentMethod || '').toUpperCase();
+      if (pm === 'CASH') {
+        totalCashSales += amt;
+      } else if (pm === 'QRIS') {
+        totalQrisSales += amt;
+      } else if (pm === 'BANK_TRANSFER' || pm === 'TRANSFER') {
+        totalTransferSales += amt;
+        transferSalesCount += 1;
+      } else {
+        totalOtherNonCashSales += amt;
       }
     });
+
+    const totalNonCashSales = totalQrisSales + totalTransferSales + totalOtherNonCashSales;
+    const netRevenue = totalCashSales + totalNonCashSales;
+
+    const unpaidLaundryOrders = shiftOrders.filter(
+      (o) => o.paymentStatus === 'UNPAID' || o.paymentStatus === 'PARTIALLY_PAID'
+    );
+    const totalUnpaidReceivables = unpaidLaundryOrders.reduce((sum, o) => {
+      const tot = Number(o.totalAmount || 0);
+      const paid = Number(o.paidAmount || 0);
+      return sum + Math.max(0, tot - paid);
+    }, 0);
+
+    const allOrders = shiftOrders.map((o) => {
+      const primaryPayment = o.payments[0]?.paymentMethod || (o.paymentStatus === 'UNPAID' ? 'UNPAID' : 'CASH');
+      return {
+        invoiceNumber: o.invoiceNumber,
+        createdAt: o.createdAt,
+        grandTotal: Number(o.totalAmount || 0),
+        paymentMethod: primaryPayment,
+      };
+    });
+    const recentOrders = allOrders.slice(0, 20);
 
     // Ambil mutasi kas shift
     const cashMovements = await prisma.cashMovement.findMany({
@@ -388,7 +459,10 @@ export const getXReport = async (req: Request, res: Response) => {
       if (cm.type === 'CASH_OUT') {
         totalCashOut += Number(cm.amount);
       } else if (cm.type === 'CASH_IN') {
-        totalCashIn += Number(cm.amount);
+        // Kecualikan DEBT_REPAYMENT agar tidak double count dengan totalDebtCashIn
+        if (cm.category !== 'DEBT_REPAYMENT') {
+          totalCashIn += Number(cm.amount);
+        }
       }
     });
 
@@ -426,10 +500,6 @@ export const getXReport = async (req: Request, res: Response) => {
 
     const startingCash = Number(activeShift.startingCash);
     const expectedCashInDrawer = startingCash + totalCashSales + totalCashIn + totalDebtCashIn - totalCashOut;
-    const netRevenue = totalCashSales + totalQrisSales;
-
-    const allOrders = Array.from(orderMap.values());
-    const recentOrders = allOrders.slice(0, 20);
 
     return res.status(200).json({
       status: 'success',
@@ -458,15 +528,24 @@ export const getXReport = async (req: Request, res: Response) => {
         paymentSummary: {
           cashSales: totalCashSales,
           qrisSales: totalQrisSales,
+          transferSales: totalTransferSales,
+          transferSalesCount,
+          otherNonCashSales: totalOtherNonCashSales,
+          nonCashSales: totalNonCashSales,
           netRevenue,
         },
+        receivablesSummary: {
+          unpaidCount: unpaidLaundryOrders.length,
+          totalReceivables: totalUnpaidReceivables,
+        },
         transactionSummary: {
-          totalOrders: orderMap.size,
+          totalOrders: shiftOrders.length,
           totalGrossSales,
           totalDiscounts,
           totalTax,
           totalService,
         },
+        notes: activeShift.notes,
         recentOrders,
         allOrders,
       },
@@ -516,10 +595,16 @@ export const closeShift = async (req: Request, res: Response) => {
     }
 
     // Validasi Integritas Operasional: Kasir DILARANG tutup shift jika masih ada tagihan belum lunas (Open Tab / UNPAID)
+    // Pengecualian: Outlet berindustri LAUNDRY diizinkan tutup shift dengan order UNPAID / PARTIALLY_PAID
+    const outletIndustries = (activeShift.outlet.industries as any) || [];
+    const isLaundryOutlet = Array.isArray(outletIndustries)
+      ? outletIndustries.some((i) => typeof i === 'string' && (i.toLowerCase().includes('laundry') || i.toLowerCase().includes('cuci') || i.toLowerCase().includes('dry clean')))
+      : typeof outletIndustries === 'string' && (outletIndustries.toLowerCase().includes('laundry') || outletIndustries.toLowerCase().includes('cuci'));
+
     const unpaidOrders = await prisma.order.findMany({
       where: {
         shiftId: activeShift.id,
-        paymentStatus: 'UNPAID',
+        paymentStatus: { in: ['UNPAID', 'PARTIALLY_PAID'] },
         orderStatus: { notIn: ['CANCELLED', 'VOIDED'] },
       },
       select: {
@@ -527,46 +612,68 @@ export const closeShift = async (req: Request, res: Response) => {
         invoiceNumber: true,
         tableNumber: true,
         totalAmount: true,
+        paidAmount: true,
+        paymentStatus: true,
       },
     });
 
-    if (unpaidOrders.length > 0) {
-      const invoiceList = unpaidOrders
-        .map((o) => o.invoiceNumber || o.id.slice(0, 8))
-        .join(', ');
-      return res.status(400).json({
-        status: 'error',
-        code: 'UNPAID_ORDERS_REMAINING',
-        message: `Tutup shift ditolak: Masih terdapat ${unpaidOrders.length} tagihan belum dibayar (${invoiceList}). Harap selesaikan pembayaran atau batalkan pesanan terlebih dahulu sebelum menutup shift.`,
-        data: { unpaidOrders },
-      });
+    if (!isLaundryOutlet) {
+      const strictUnpaid = unpaidOrders.filter((o) => o.paymentStatus === 'UNPAID');
+      if (strictUnpaid.length > 0) {
+        const invoiceList = strictUnpaid
+          .map((o) => o.invoiceNumber || o.id.slice(0, 8))
+          .join(', ');
+        return res.status(400).json({
+          status: 'error',
+          code: 'UNPAID_ORDERS_REMAINING',
+          message: `Tutup shift ditolak: Masih terdapat ${strictUnpaid.length} tagihan belum dibayar (${invoiceList}). Harap selesaikan pembayaran atau batalkan pesanan terlebih dahulu sebelum menutup shift.`,
+          data: { unpaidOrders: strictUnpaid },
+        });
+      }
     }
 
     const { actualCash, notes } = parseResult.data;
 
-    // Hitung rekap seluruh order pada shift ini
+    // Hitung rekap seluruh pembayaran yang ditangkap (CAPTURED) pada shift ini (termasuk DP dan pelunasan lintas-shift)
     const paymentRows = await prisma.$queryRawUnsafe<any[]>(
       `SELECT pt.payment_method as "paymentMethod", pt.amount
        FROM "payment_transactions" pt
        JOIN "orders" o ON o.id = pt.order_id
-       WHERE o.shift_id = $1 AND pt.status = 'CAPTURED' AND o.payment_status = 'PAID' AND o.order_status NOT IN ('CANCELLED', 'VOIDED');`,
+       WHERE COALESCE(pt.shift_id, o.shift_id) = $1 
+         AND pt.status = 'CAPTURED' 
+         AND o.order_status NOT IN ('CANCELLED', 'VOIDED')
+         AND (pt.reference_number IS NULL OR pt.reference_number NOT LIKE 'DEBT-PAY-%')
+         AND (pt.metadata IS NULL OR (pt.metadata->>'debtPaymentId') IS NULL);`,
       activeShift.id
     );
 
     let totalCashSales = 0;
     let totalQrisSales = 0;
+    let totalTransferSales = 0;
+    let transferSalesCount = 0;
+    let totalOtherNonCashSales = 0;
 
     paymentRows.forEach((p) => {
-      if (p.paymentMethod === 'CASH') {
-        totalCashSales += Number(p.amount);
-      } else if (p.paymentMethod === 'QRIS') {
-        totalQrisSales += Number(p.amount);
+      const amt = Number(p.amount);
+      const pm = String(p.paymentMethod || '').toUpperCase();
+      if (pm === 'CASH') {
+        totalCashSales += amt;
+      } else if (pm === 'QRIS') {
+        totalQrisSales += amt;
+      } else if (pm === 'BANK_TRANSFER' || pm === 'TRANSFER') {
+        totalTransferSales += amt;
+        transferSalesCount += 1;
+      } else {
+        totalOtherNonCashSales += amt;
       }
     });
 
+    const totalNonCashSales = totalQrisSales + totalTransferSales + totalOtherNonCashSales;
+    const totalRevenue = totalCashSales + totalNonCashSales;
+
     const countRows = await prisma.$queryRawUnsafe<any[]>(
       `SELECT count(*)::int as count FROM "orders" 
-       WHERE shift_id = $1 AND payment_status = 'PAID' AND order_status NOT IN ('CANCELLED', 'VOIDED');`,
+       WHERE shift_id = $1 AND order_status NOT IN ('CANCELLED', 'VOIDED');`,
       activeShift.id
     );
     const totalOrders = countRows[0]?.count || 0;
@@ -576,15 +683,21 @@ export const closeShift = async (req: Request, res: Response) => {
       `SELECT COALESCE(o.channel, o.order_type, 'DINE_IN') as channel, COUNT(*)::int as count,
               COALESCE(SUM(o.grand_total), 0) as revenue
        FROM "orders" o
-       WHERE o.shift_id = $1 AND o.payment_status = 'PAID' AND o.order_status NOT IN ('CANCELLED', 'VOIDED')
+       WHERE o.shift_id = $1 AND o.order_status NOT IN ('CANCELLED', 'VOIDED')
        GROUP BY COALESCE(o.channel, o.order_type, 'DINE_IN')
        ORDER BY revenue DESC;`,
       activeShift.id
     );
 
     // ─── Rata-rata nilai transaksi (Average Order Value) ─────────────────────
-    const totalRevenue = totalCashSales + totalQrisSales;
     const avgOrderValue = totalOrders > 0 ? Math.round(totalRevenue / totalOrders) : 0;
+
+    // Hitung total piutang belum tertagih (untuk Laundry)
+    const totalUnpaidReceivables = unpaidOrders.reduce((sum, o) => {
+      const tot = Number(o.totalAmount || 0);
+      const paid = Number(o.paidAmount || 0);
+      return sum + Math.max(0, tot - paid);
+    }, 0);
 
     // Ambil mutasi kas pada shift ini
     const cashMovements = await prisma.cashMovement.findMany({
@@ -604,7 +717,10 @@ export const closeShift = async (req: Request, res: Response) => {
       if (cm.type === 'CASH_OUT') {
         totalCashOut += Number(cm.amount);
       } else if (cm.type === 'CASH_IN') {
-        totalCashIn += Number(cm.amount);
+        // Kecualikan DEBT_REPAYMENT agar tidak double count dengan totalDebtCashIn
+        if (cm.category !== 'DEBT_REPAYMENT') {
+          totalCashIn += Number(cm.amount);
+        }
       }
     });
 
@@ -644,7 +760,7 @@ export const closeShift = async (req: Request, res: Response) => {
     const shiftOrders = await prisma.order.findMany({
       where: {
         shiftId: activeShift.id,
-        paymentStatus: 'PAID',
+        paymentStatus: { in: ['PAID', 'PARTIALLY_PAID'] },
         orderStatus: { notIn: ['CANCELLED', 'VOIDED'] },
       },
       orderBy: { createdAt: 'desc' },
@@ -687,6 +803,26 @@ export const closeShift = async (req: Request, res: Response) => {
 
     const endTime = new Date();
 
+    // Gabungkan catatan pembukaan shift & penutupan shift agar tidak saling menimpa
+    const openingNotes =
+      activeShift.notes &&
+      activeShift.notes !== 'Buka shift kasir harian' &&
+      !activeShift.notes.startsWith('Tutup shift.')
+        ? activeShift.notes.trim()
+        : '';
+    const closingNotes = notes?.trim() || '';
+
+    let combinedNotes = '';
+    if (openingNotes && closingNotes) {
+      combinedNotes = `[Buka: ${openingNotes}] • [Tutup: ${closingNotes}]`;
+    } else if (closingNotes) {
+      combinedNotes = closingNotes;
+    } else if (openingNotes) {
+      combinedNotes = `[Buka: ${openingNotes}]`;
+    } else {
+      combinedNotes = `Tutup shift. Kas fisik: Rp ${actualCash.toLocaleString('id-ID')}. Kas keluar: Rp ${totalCashOut.toLocaleString('id-ID')}. Pelunasan kasbon: Rp ${totalDebtCashIn.toLocaleString('id-ID')}. Selisih: Rp ${difference.toLocaleString('id-ID')}`;
+    }
+
     const closedShift = await prisma.shift.update({
       where: { id: activeShift.id },
       data: {
@@ -695,7 +831,7 @@ export const closeShift = async (req: Request, res: Response) => {
         actualEnding: actualCash,
         cashDifference: difference,
         status: ShiftStatus.CLOSED,
-        notes: notes || `Tutup shift. Kas fisik: Rp ${actualCash.toLocaleString('id-ID')}. Kas keluar: Rp ${totalCashOut.toLocaleString('id-ID')}. Pelunasan kasbon: Rp ${totalDebtCashIn.toLocaleString('id-ID')}. Selisih: Rp ${difference.toLocaleString('id-ID')}`,
+        notes: combinedNotes,
       },
       include: {
         outlet: true,
@@ -730,8 +866,16 @@ export const closeShift = async (req: Request, res: Response) => {
         cashMovements,
         nonCashSummary: {
           totalQrisSales,
+          totalTransferSales,
+          transferSalesCount,
+          totalOtherNonCashSales,
+          totalNonCashSales,
           totalRevenue,
           avgOrderValue,
+        },
+        receivablesSummary: {
+          unpaidCount: unpaidOrders.length,
+          totalReceivables: totalUnpaidReceivables,
         },
         channelBreakdown: channelRows.map((r) => ({
           channel: r.channel,
@@ -848,14 +992,21 @@ export const getShiftById = async (req: Request, res: Response) => {
       `SELECT o.id, o.grand_total as "grandTotal", o.invoice_number as "invoiceNumber", o.created_at,
               o.order_status as "orderStatus",
               pt.payment_method as "paymentMethod", pt.amount
-       FROM "orders" o
-       LEFT JOIN "payment_transactions" pt ON pt.order_id = o.id AND pt.status = 'CAPTURED'
-       WHERE o.shift_id = $1 AND o.payment_status = 'PAID' AND o.order_status NOT IN ('CANCELLED', 'VOIDED');`,
+       FROM "payment_transactions" pt
+       JOIN "orders" o ON o.id = pt.order_id
+       WHERE COALESCE(pt.shift_id, o.shift_id) = $1 
+         AND pt.status = 'CAPTURED' 
+         AND o.order_status NOT IN ('CANCELLED', 'VOIDED')
+         AND (pt.reference_number IS NULL OR pt.reference_number NOT LIKE 'DEBT-PAY-%')
+         AND (pt.metadata IS NULL OR (pt.metadata->>'debtPaymentId') IS NULL);`,
       id
     );
 
     let cashSales = 0;
     let qrisSales = 0;
+    let transferSales = 0;
+    let transferSalesCount = 0;
+    let otherNonCashSales = 0;
     let nonCashSales = 0;
     const paymentBreakdown: Record<string, number> = {};
     const orderSet = new Set<string>();
@@ -872,6 +1023,11 @@ export const getShiftById = async (req: Request, res: Response) => {
         nonCashSales += amt;
         if (method === 'QRIS') {
           qrisSales += amt;
+        } else if (method === 'BANK_TRANSFER' || method === 'TRANSFER') {
+          transferSales += amt;
+          transferSalesCount += 1;
+        } else {
+          otherNonCashSales += amt;
         }
       }
     });
@@ -891,7 +1047,11 @@ export const getShiftById = async (req: Request, res: Response) => {
     let totalCashIn = 0;
     cashMovements.forEach((cm) => {
       if (cm.type === 'CASH_OUT') totalCashOut += Number(cm.amount);
-      else if (cm.type === 'CASH_IN') totalCashIn += Number(cm.amount);
+      else if (cm.type === 'CASH_IN') {
+        if (cm.category !== 'DEBT_REPAYMENT') {
+          totalCashIn += Number(cm.amount);
+        }
+      }
     });
 
     // Ambil transaksi pelunasan kasbon pelanggan tunai selama shift ini
@@ -930,7 +1090,7 @@ export const getShiftById = async (req: Request, res: Response) => {
     const shiftOrders = await prisma.order.findMany({
       where: {
         shiftId: shift.id,
-        paymentStatus: 'PAID',
+        paymentStatus: { in: ['PAID', 'PARTIALLY_PAID'] },
         orderStatus: { notIn: ['CANCELLED', 'VOIDED'] },
       },
       orderBy: { createdAt: 'desc' },
@@ -999,6 +1159,38 @@ export const getShiftById = async (req: Request, res: Response) => {
       };
     });
 
+    const totalRevenue = cashSales + nonCashSales;
+    const totalOrdersAllCountRows = await prisma.$queryRawUnsafe<any[]>(
+      `SELECT count(*)::int as count FROM "orders"
+       WHERE shift_id = $1 AND order_status NOT IN ('CANCELLED', 'VOIDED');`,
+      id
+    );
+    const totalTransactionsCount = totalOrdersAllCountRows[0]?.count || formattedOrders.length;
+    const avgOrderValue =
+      totalTransactionsCount > 0 ? Math.round(totalRevenue / totalTransactionsCount) : 0;
+
+    const channelMap = new Map<string, { channel: string; count: number; revenue: number }>();
+    for (const o of shiftOrders) {
+      const ch = o.channel || o.orderType || 'DINE_IN';
+      const cur = channelMap.get(ch) || { channel: ch, count: 0, revenue: 0 };
+      cur.count += 1;
+      cur.revenue += Number(o.totalAmount || 0);
+      channelMap.set(ch, cur);
+    }
+    const channelBreakdown = Array.from(channelMap.values()).sort((a, b) => b.revenue - a.revenue);
+
+    const unpaidOrdersForShift = await prisma.order.findMany({
+      where: {
+        shiftId: shift.id,
+        paymentStatus: { in: ['UNPAID', 'PARTIALLY_PAID'] },
+        orderStatus: { notIn: ['CANCELLED', 'VOIDED'] },
+      },
+      select: { totalAmount: true, paidAmount: true },
+    });
+    const totalUnpaidReceivables = unpaidOrdersForShift.reduce((sum, o) => {
+      return sum + Math.max(0, Number(o.totalAmount || 0) - Number(o.paidAmount || 0));
+    }, 0);
+
     return res.status(200).json({
       status: 'success',
       data: {
@@ -1017,13 +1209,26 @@ export const getShiftById = async (req: Request, res: Response) => {
         orders: formattedOrders,
         soldItemsSummary,
         cashMovements,
+        channelBreakdown,
+        receivablesSummary: {
+          unpaidCount: unpaidOrdersForShift.length,
+          totalReceivables: totalUnpaidReceivables,
+        },
         stats: {
-          totalOrders: formattedOrders.length,
+          totalOrders: totalTransactionsCount,
           cashSales,
           qrisSales,
+          transferSales,
+          transferSalesTotal: transferSales,
+          transferSalesCount,
+          otherNonCashSales,
           nonCashSales,
           paymentBreakdown,
-          totalRevenue: cashSales + nonCashSales,
+          totalRevenue,
+          avgOrderValue,
+          totalCashOut,
+          totalCashIn,
+          totalDebtCashIn,
         },
       },
     });
@@ -1210,6 +1415,246 @@ export const getCashMovements = async (req: Request, res: Response) => {
   } catch (error: any) {
     console.error('Error saat mengambil mutasi kas:', error);
     return res.status(500).json({ status: 'error', message: 'Gagal mengambil riwayat mutasi kas' });
+  }
+};
+
+/**
+ * Controller: Ajukan Setoran Kas Shift ke Pusat / Bank (P2)
+ * @route POST /api/shifts/deposits
+ */
+export const createShiftCashDeposit = async (req: Request, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId || req.tenantId;
+    const userId = req.user?.id;
+    if (!tenantId || !userId) {
+      return res.status(401).json({ status: 'error', message: 'Konteks autentikasi tidak valid' });
+    }
+
+    const { shiftId, amount, targetAccount, referenceNumber, proofPhotoUrl, notes } = req.body;
+
+    if (!shiftId || typeof shiftId !== 'string') {
+      return res.status(400).json({ status: 'error', message: 'Shift ID wajib diisi' });
+    }
+    const numAmount = Number(amount);
+    if (isNaN(numAmount) || numAmount <= 0) {
+      return res.status(400).json({ status: 'error', message: 'Nominal setoran kas harus lebih besar dari Rp 0' });
+    }
+    if (!targetAccount || typeof targetAccount !== 'string' || !targetAccount.trim()) {
+      return res.status(400).json({ status: 'error', message: 'Akun atau rekening tujuan setoran wajib diisi' });
+    }
+
+    const shift = await prisma.shift.findFirst({
+      where: { id: shiftId, tenantId },
+      include: { outlet: true },
+    });
+
+    if (!shift) {
+      return res.status(404).json({ status: 'error', message: 'Shift kasir tidak ditemukan pada toko Anda' });
+    }
+
+    const deposit = await prisma.shiftCashDeposit.create({
+      data: {
+        tenantId,
+        outletId: shift.outletId,
+        shiftId: shift.id,
+        cashierId: userId,
+        amount: numAmount,
+        targetAccount: targetAccount.trim(),
+        referenceNumber: referenceNumber?.trim() || null,
+        proofPhotoUrl: proofPhotoUrl?.trim() || null,
+        notes: notes?.trim() || null,
+        status: 'PENDING',
+      },
+      include: {
+        cashier: { select: { id: true, name: true, userCode: true } },
+        outlet: { select: { id: true, name: true } },
+        shift: { select: { id: true, startTime: true, endTime: true, status: true } },
+      },
+    });
+
+    return res.status(201).json({
+      status: 'success',
+      message: `Pengajuan setoran kas Rp ${numAmount.toLocaleString('id-ID')} ke ${targetAccount} berhasil dibuat`,
+      data: deposit,
+    });
+  } catch (error: any) {
+    console.error('Error in createShiftCashDeposit:', error);
+    return res.status(500).json({ status: 'error', message: 'Gagal mengajukan setoran kas shift' });
+  }
+};
+
+/**
+ * Controller: Ambil Riwayat Setoran Kas Shift & Rekapitulasi (P2)
+ * @route GET /api/shifts/deposits
+ */
+export const getShiftCashDeposits = async (req: Request, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId || req.tenantId;
+    if (!tenantId) {
+      return res.status(401).json({ status: 'error', message: 'Konteks autentikasi tidak valid' });
+    }
+
+    const { outletId, shiftId, status, startDate, endDate, page = 1, limit = 20 } = req.query;
+
+    const where: any = { tenantId };
+    if (outletId && typeof outletId === 'string') where.outletId = outletId;
+    if (shiftId && typeof shiftId === 'string') where.shiftId = shiftId;
+    if (status && typeof status === 'string' && status !== 'ALL') where.status = status;
+
+    if (startDate || endDate) {
+      where.createdAt = {};
+      if (startDate && typeof startDate === 'string') {
+        const s = new Date(startDate);
+        s.setHours(0, 0, 0, 0);
+        where.createdAt.gte = s;
+      }
+      if (endDate && typeof endDate === 'string') {
+        const e = new Date(endDate);
+        e.setHours(23, 59, 59, 999);
+        where.createdAt.lte = e;
+      }
+    }
+
+    const skip = (Number(page) - 1) * Number(limit);
+    const take = Number(limit);
+
+    const [deposits, totalCount] = await Promise.all([
+      prisma.shiftCashDeposit.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+        include: {
+          cashier: { select: { id: true, name: true, userCode: true } },
+          verifier: { select: { id: true, name: true } },
+          outlet: { select: { id: true, name: true } },
+          shift: { select: { id: true, startTime: true, endTime: true, status: true, actualEnding: true } },
+        },
+      }),
+      prisma.shiftCashDeposit.count({ where }),
+    ]);
+
+    const now = new Date();
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+
+    const [pendingAgg, verifiedMonthAgg] = await Promise.all([
+      prisma.shiftCashDeposit.aggregate({
+        where: {
+          tenantId,
+          ...(outletId ? { outletId: String(outletId) } : {}),
+          status: 'PENDING',
+        },
+        _sum: { amount: true },
+        _count: true,
+      }),
+      prisma.shiftCashDeposit.aggregate({
+        where: {
+          tenantId,
+          ...(outletId ? { outletId: String(outletId) } : {}),
+          status: 'VERIFIED',
+          verifiedAt: { gte: startOfMonth },
+        },
+        _sum: { amount: true },
+        _count: true,
+      }),
+    ]);
+
+    const summary = {
+      totalPendingAmount: Number(pendingAgg._sum.amount || 0),
+      pendingCount: pendingAgg._count || 0,
+      totalVerifiedMonthAmount: Number(verifiedMonthAgg._sum.amount || 0),
+      verifiedCount: verifiedMonthAgg._count || 0,
+    };
+
+    return res.status(200).json({
+      status: 'success',
+      data: deposits,
+      summary,
+      pagination: {
+        page: Number(page),
+        limit: Number(limit),
+        totalCount,
+        totalRecords: totalCount,
+        totalPages: Math.ceil(totalCount / Number(limit)),
+      },
+    });
+  } catch (error: any) {
+    console.error('Error in getShiftCashDeposits:', error);
+    return res.status(500).json({ status: 'error', message: 'Gagal mengambil daftar setoran kas' });
+  }
+};
+
+/**
+ * Controller: Verifikasi / Tolak Setoran Kas Shift oleh Owner / Admin / SPV (P2)
+ * @route PATCH /api/shifts/deposits/:id/verify
+ */
+export const verifyShiftCashDeposit = async (req: Request, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId || req.tenantId;
+    const userId = req.user?.id;
+    const userRole = (req.user?.role || '').toUpperCase();
+
+    if (!tenantId || !userId) {
+      return res.status(401).json({ status: 'error', message: 'Konteks autentikasi tidak valid' });
+    }
+
+    if (!['OWNER', 'ADMIN', 'SUPERVISOR', 'SUPERADMIN'].includes(userRole)) {
+      return res.status(403).json({
+        status: 'error',
+        message: 'Akses ditolak: Hanya Pemilik (Owner), Admin, atau Supervisor yang berhak memverifikasi setoran kas',
+      });
+    }
+
+    const { id } = req.params;
+    const { status, rejectionReason } = req.body;
+
+    if (!['VERIFIED', 'REJECTED'].includes(status)) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Status verifikasi tidak valid. Pilihan yang tersedia: VERIFIED atau REJECTED',
+      });
+    }
+
+    if (status === 'REJECTED' && (!rejectionReason || !rejectionReason.trim())) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Alasan penolakan setoran kas wajib diisi jika status REJECTED',
+      });
+    }
+
+    const deposit = await prisma.shiftCashDeposit.findFirst({
+      where: { id, tenantId },
+    });
+
+    if (!deposit) {
+      return res.status(404).json({ status: 'error', message: 'Data setoran kas tidak ditemukan' });
+    }
+
+    const updated = await prisma.shiftCashDeposit.update({
+      where: { id },
+      data: {
+        status,
+        verifiedById: userId,
+        verifiedAt: new Date(),
+        rejectionReason: status === 'REJECTED' ? rejectionReason.trim() : null,
+      },
+      include: {
+        cashier: { select: { id: true, name: true, userCode: true } },
+        verifier: { select: { id: true, name: true } },
+        outlet: { select: { id: true, name: true } },
+      },
+    });
+
+    return res.status(200).json({
+      status: 'success',
+      message: `Setoran kas sebesar Rp ${Number(updated.amount).toLocaleString('id-ID')} berhasil ${
+        status === 'VERIFIED' ? 'diverifikasi' : 'ditolak'
+      }`,
+      data: updated,
+    });
+  } catch (error: any) {
+    console.error('Error in verifyShiftCashDeposit:', error);
+    return res.status(500).json({ status: 'error', message: 'Gagal memverifikasi setoran kas' });
   }
 };
 

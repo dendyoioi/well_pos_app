@@ -21,15 +21,18 @@ import { useDialog } from '../context/DialogContext';
 import { WhatsAppInput } from '../components/ui';
 import { TablePagination } from '../components/TablePagination';
 import type { Outlet } from '../types/outlet';
+import type { BusinessItem } from '../types/business';
 
 interface WarehousesViewProps {
   activeOutletId?: string;
+  activeBusiness?: BusinessItem | null;
   onSelectActiveOutlet: (outletId: string) => void;
   onWarehousesUpdated?: () => void;
 }
 
 export const WarehousesView: React.FC<WarehousesViewProps> = ({
   activeOutletId,
+  activeBusiness,
   onSelectActiveOutlet,
   onWarehousesUpdated,
 }) => {
@@ -60,7 +63,7 @@ export const WarehousesView: React.FC<WarehousesViewProps> = ({
   const fetchOutlets = async () => {
     setLoading(true);
     try {
-      const res = await api.getOutlets();
+      const res = await api.getOutlets(activeBusiness?.id);
       if (res.status === 'success' && res.data) {
         setOutlets(res.data);
       }
@@ -73,7 +76,7 @@ export const WarehousesView: React.FC<WarehousesViewProps> = ({
 
   useEffect(() => {
     fetchOutlets();
-  }, []);
+  }, [activeBusiness?.id]);
 
   // Filter khusus gudang
   const warehouses = outlets.filter((o) => !!o.isWarehouse);
@@ -140,6 +143,7 @@ export const WarehousesView: React.FC<WarehousesViewProps> = ({
         phone: formData.phone.trim() || undefined,
         isWarehouse: true,
         warehouseId: null,
+        businessId: activeBusiness?.id || undefined,
       } as any);
 
       if (res.status === 'success') {
@@ -199,109 +203,80 @@ export const WarehousesView: React.FC<WarehousesViewProps> = ({
   const currentSelectedWarehouse = warehouses.find((w) => w.id === activeOutletId);
 
   return (
-    <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 pb-28 sm:pb-12 space-y-5 sm:space-y-6 animate-fade-in">
-      {/* =========================================================================
-          TOP HEADER: Judul & Aksi Tambah Gudang (Kanonikal Navy Blue Well POS)
-          ========================================================================= */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 sm:p-6 rounded-2xl sm:rounded-3xl border border-slate-200 shadow-xs">
-        <div className="space-y-1 min-w-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-900 shrink-0">
-              <Warehouse className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-                Kelola Gudang Logistik
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-500 font-medium line-clamp-1 sm:line-clamp-none">
-                Pusat penyimpanan bahan baku, penerimaan pengadaan (PO), dan pasokan otomatis ke seluruh toko / outlet
-              </p>
-            </div>
-          </div>
+    <div className="space-y-4 animate-fade-in">
+      {/* Header Ringkas */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
+            Kelola Gudang
+          </h1>
+          <p className="text-xs text-slate-500 font-medium mt-0.5">
+            Pusat penyimpanan, penerimaan PO, dan pasokan ke toko / outlet
+          </p>
         </div>
 
         <button
           onClick={handleOpenAdd}
-          className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl bg-blue-900 hover:bg-blue-950 active:scale-95 text-white font-bold text-xs sm:text-sm shadow-md shadow-blue-950/20 transition-all cursor-pointer shrink-0 w-full sm:w-auto"
+          className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl bg-blue-900 hover:bg-blue-800 active:scale-95 text-white font-bold text-xs shadow-sm transition-all cursor-pointer shrink-0 self-start sm:self-auto"
         >
-          <Plus className="w-4 h-4 shrink-0" />
-          <span>Tambah Gudang Baru</span>
+          <Plus className="w-3.5 h-3.5 shrink-0" />
+          <span>Tambah Gudang</span>
         </button>
       </div>
 
-      {/* =========================================================================
-          RINGKASAN METRIK GUDANG (3 KPI CARDS SIMETRIS & PROPORSIONAL)
-          ========================================================================= */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-4">
-        {/* Card 1: Total Gudang Aktif */}
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-3.5 sm:gap-4">
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-blue-50 border border-blue-100 text-blue-900 flex items-center justify-center shrink-0">
-            <Warehouse className="w-5 h-5 sm:w-6 sm:h-6" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Gudang Logistik Aktif</p>
-            <p className="mt-1 flex items-baseline gap-1.5">
-              <span className="font-mono text-2xl font-black text-slate-900 tracking-tight">{activeWarehousesCount}</span>
-              <span className="font-mono text-xs font-semibold text-slate-400">/ {warehouses.length} Total</span>
+      {/* KPI Strip Kompak */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="px-4 py-3 bg-white rounded-2xl border border-slate-200 flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-semibold text-slate-500">Gudang Aktif</p>
+            <p className="mt-0.5 flex items-baseline gap-1.5">
+              <span className="font-mono text-xl font-black text-slate-900 leading-tight">{activeWarehousesCount}</span>
+              <span className="font-mono text-xs font-semibold text-slate-400">/ {warehouses.length}</span>
             </p>
-            <p className="text-[11px] text-slate-500 font-medium mt-0.5 truncate">Fasilitas penyimpanan terdaftar</p>
+          </div>
+          <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-900 flex items-center justify-center shrink-0">
+            <Warehouse className="w-4 h-4" />
           </div>
         </div>
 
-        {/* Card 2: Toko yang Disuplai */}
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-3.5 sm:gap-4">
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-            <Store className="w-5 h-5 sm:w-6 sm:h-6" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Toko / Outlet Terhubung</p>
-            <p className="mt-1 flex items-baseline gap-1.5">
-              <span className="font-mono text-2xl font-black text-slate-900 tracking-tight">{totalStoresSupplied}</span>
-              <span className="font-mono text-xs font-semibold text-slate-400">/ {stores.length} Toko POS</span>
+        <div className="px-4 py-3 bg-white rounded-2xl border border-slate-200 flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-semibold text-slate-500">Outlet Terhubung</p>
+            <p className="mt-0.5 flex items-baseline gap-1.5">
+              <span className="font-mono text-xl font-black text-slate-900 leading-tight">{totalStoresSupplied}</span>
+              <span className="font-mono text-xs font-semibold text-slate-400">/ {stores.length}</span>
             </p>
-            <p className="text-[11px] text-slate-500 font-medium mt-0.5 truncate">Menerima pasokan &amp; auto-backflush</p>
+          </div>
+          <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+            <Store className="w-4 h-4" />
           </div>
         </div>
 
-        {/* Card 3: Sesi Mode Gudang Saat Ini */}
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-3.5 sm:gap-4">
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-amber-50 border border-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-            <Boxes className="w-5 h-5 sm:w-6 sm:h-6" />
-          </div>
+        <div className="px-4 py-3 bg-white rounded-2xl border border-slate-200 flex items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Status Mode Sesi</p>
+            <p className="text-[11px] font-semibold text-slate-500">Mode Sesi</p>
             {currentSelectedWarehouse ? (
-              <div className="mt-1 min-w-0">
-                <p className="font-mono text-base font-black text-slate-900 truncate tracking-tight">
-                  {currentSelectedWarehouse.name}
-                </p>
-                <p className="text-[11px] font-bold text-blue-900 flex items-center gap-1 mt-0.5 truncate">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-blue-900 shrink-0" />
-                  <span>Mode Gudang Sedang Aktif</span>
-                </p>
-              </div>
+              <p className="text-sm font-black text-blue-900 truncate mt-0.5 flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{currentSelectedWarehouse.name}</span>
+              </p>
             ) : (
-              <div className="mt-1 min-w-0">
-                <p className="text-sm sm:text-base font-bold text-slate-700 truncate">
-                  Mode Toko POS Kasir
-                </p>
-                <p className="text-[11px] font-medium text-slate-400 mt-0.5 truncate">
-                  Pilih gudang untuk masuk logistik
-                </p>
-              </div>
+              <p className="text-sm font-bold text-slate-700 truncate mt-0.5">
+                Mode Toko POS
+              </p>
             )}
+          </div>
+          <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+            <Boxes className="w-4 h-4" />
           </div>
         </div>
       </div>
 
-      {/* =========================================================================
-          TOOLBAR: PENCARIAN, FILTER STATUS & TOGGLE VIEW
-          ========================================================================= */}
-      <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 max-w-2xl">
-          {/* Input Search */}
-          <div className="relative flex-1 w-full sm:w-80">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+      {/* Toolbar Filter 1 Baris */}
+      <div className="bg-white p-3 sm:px-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1 max-w-xl">
+          <div className="relative flex-1">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               placeholder="Cari nama gudang, alamat, PIC..."
@@ -310,56 +285,54 @@ export const WarehousesView: React.FC<WarehousesViewProps> = ({
                 setSearchQuery(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full h-10 pl-10 pr-4 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900 transition-all placeholder:text-slate-400"
+              className="w-full h-9 pl-9 pr-3 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/15 focus:border-blue-900 transition-all placeholder:text-slate-400"
             />
           </div>
 
-          {/* Filter Status dengan Custom Chevron Proporsional */}
-          <div className="relative w-full sm:w-52">
+          <div className="relative sm:w-44">
             <select
               value={statusFilter}
               onChange={(e) => {
                 setStatusFilter(e.target.value as any);
                 setCurrentPage(1);
               }}
-              className="w-full h-10 pl-3.5 pr-9 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/10 focus:border-blue-900 transition-all text-slate-700 cursor-pointer appearance-none"
+              className="w-full h-9 pl-3 pr-9 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-900 text-slate-700 cursor-pointer appearance-none"
             >
-              <option value="ALL">Semua Status Gudang</option>
-              <option value="ACTIVE">Gudang Aktif Saja</option>
-              <option value="INACTIVE">Gudang Nonaktif Saja</option>
+              <option value="ALL">Semua Status</option>
+              <option value="ACTIVE">Aktif</option>
+              <option value="INACTIVE">Nonaktif</option>
             </select>
-            <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
         </div>
 
-        {/* Info Total & Toggle View */}
-        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100">
-          <div className="text-xs font-semibold text-slate-500">
-            Menampilkan <span className="font-mono font-bold text-slate-900">{filteredWarehouses.length}</span> Gudang
-          </div>
+        <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+          <span className="text-[11px] font-semibold text-slate-400">
+            {filteredWarehouses.length} gudang
+          </span>
 
-          <div className="flex items-center p-0.5 bg-slate-100 rounded-xl border border-slate-200">
+          <div className="flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80">
             <button
               onClick={() => setViewMode('grid')}
-              className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+              className={`p-1.5 rounded-md transition-all cursor-pointer ${
                 viewMode === 'grid'
-                  ? 'bg-white text-blue-900 shadow-2xs font-bold'
+                  ? 'bg-white text-blue-900 shadow-2xs'
                   : 'text-slate-500 hover:text-slate-800'
               }`}
               title="Tampilan Grid Kartu"
             >
-              <LayoutGrid className="w-4 h-4" />
+              <LayoutGrid className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => setViewMode('table')}
-              className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+              className={`p-1.5 rounded-md transition-all cursor-pointer ${
                 viewMode === 'table'
-                  ? 'bg-white text-blue-900 shadow-2xs font-bold'
+                  ? 'bg-white text-blue-900 shadow-2xs'
                   : 'text-slate-500 hover:text-slate-800'
               }`}
               title="Tampilan Tabel Ringkas"
             >
-              <List className="w-4 h-4" />
+              <List className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -483,19 +456,19 @@ export const WarehousesView: React.FC<WarehousesViewProps> = ({
 
                 {/* Bagian Bawah: Aksi Buka Mode Gudang */}
                 <div className="p-3 sm:p-3.5 bg-slate-50 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     {wh.isActive ? (
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-1 rounded-full">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-1 rounded-full whitespace-nowrap shrink-0">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                         Aktif
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 bg-slate-200 px-2.5 py-1 rounded-full">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 bg-slate-200 px-2.5 py-1 rounded-full whitespace-nowrap shrink-0">
                         Nonaktif
                       </span>
                     )}
                     {isCurrentlyActive && (
-                      <span className="text-[10px] font-extrabold text-blue-900 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+                      <span className="text-[10px] font-extrabold text-blue-900 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">
                         Sedang Dipilih
                       </span>
                     )}

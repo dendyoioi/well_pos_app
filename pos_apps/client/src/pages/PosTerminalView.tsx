@@ -18,6 +18,8 @@ import {
   OpenTabsModal,
   PosMobileView,
   BarcodeCameraScannerModal,
+  ComboSlotModal,
+  OfflineQueueModal,
 } from '../components/pos';
 import { VoucherSelectionModal } from '../components/pos/VoucherSelectionModal';
 import { SplitBillModal } from '../components/pos/SplitBillModal';
@@ -36,6 +38,7 @@ import type { KitchenTicketData } from '../components/KitchenTicketModal';
 import { StaffAttendanceModal } from '../components/pos/StaffAttendanceModal';
 import { usePlan } from '../hooks/usePlan';
 import { useDialog } from '../context/DialogContext';
+import { screenWakeLock } from '../services/screenWakeLock.service';
 import { api, customerApi, authStorage, attendanceApi } from '../services/api';
 import type { User } from '../types/auth';
 import { soundService } from '../utils/sound';
@@ -47,7 +50,13 @@ import {
   markOfflineOrderSuccess,
   markOfflineOrderFailed,
   clearSyncedOfflineOrders,
+  generateIdempotencyKey,
+  type OfflineOrderEntry,
 } from '../utils/offlineQueue';
+import { resolveBusinessVertical } from '../utils/businessType';
+import type { BusinessItem } from '../types/business';
+import { setOfflineCache, getOfflineCache, formatCacheTime } from '../utils/offlineDataCache';
+import { getEffectiveItemPricing, getCartItemSubtotal } from '../utils/pricing';
 
 interface PosTerminalViewProps {
   activeOutlet?: Outlet | null;
@@ -61,6 +70,7 @@ interface PosTerminalViewProps {
   onNavigateTab?: (tab: string) => void;
   onLogout?: () => void;
   allowedTabs?: string[];
+  activeBusiness?: BusinessItem | null;
 }
 
 export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
@@ -75,9 +85,13 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
   onNavigateTab,
   onLogout,
   allowedTabs,
+  activeBusiness,
 }) => {
   const { isFree } = usePlan();
   const dialog = useDialog();
+  const isRetailMode = resolveBusinessVertical(activeOutlet, currentUser, activeBusiness) === 'RETAIL';
+  const offlineOrderKind: 'POS' | 'RETAIL' = isRetailMode ? 'RETAIL' : 'POS';
+  const catalogCachePrefix = isRetailMode ? 'retail_catalog' : 'fnb_catalog';
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [upgradeMessage, setUpgradeMessage] = useState(
     'Fitur Split Bill & Tahan Antrean tersedia di Paket Pro. Upgrade sekarang untuk mengaktifkan!'
@@ -96,13 +110,21 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
               outletId: activeOutlet.id,
               clientTimezone: clientTz,
             })
-            .catch(() => {});
+            .catch(() => { });
         }
       } catch {
         // Abaikan jika lingkungan browser tidak mendukung resolvedOptions
       }
     }
   }, [activeOutlet?.id, activeOutlet?.timezone]);
+
+  // Jaga layar tablet/HP kasir tetap menyala (Screen Wake Lock) agar OS tidak mematikan koneksi Bluetooth
+  useEffect(() => {
+    screenWakeLock.requestWakeLock().catch(() => { });
+    return () => {
+      screenWakeLock.releaseWakeLock();
+    };
+  }, []);
 
   const triggerProUpgrade = (featureName: string) => {
     setUpgradeFeatureHighlight(featureName);
@@ -148,8 +170,17 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
   // View Mode: 'grid' vs 'compact'
   const [viewMode, setViewMode] = useState<'grid' | 'compact'>('grid');
 
-  // Order Channel
-  const [orderChannel, setOrderChannel] = useState<OrderChannel>('DINE_IN');
+  // Order Channel (Retail default ke 'RETAIL', F&B default ke 'DINE_IN')
+  const [orderChannel, setOrderChannel] = useState<OrderChannel>(() =>
+    resolveBusinessVertical(activeOutlet, currentUser, activeBusiness) === 'RETAIL' ? 'RETAIL' : 'DINE_IN'
+  );
+
+  useEffect(() => {
+    if (isRetailMode && orderChannel !== 'RETAIL' && orderChannel !== 'DELIVERY') {
+      setOrderChannel('RETAIL');
+      setTableNumber('');
+    }
+  }, [isRetailMode, orderChannel]);
 
   // Cart State
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -212,6 +243,10 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
   // Modifier Selection State
   const [modifierModalOpen, setModifierModalOpen] = useState(false);
   const [selectedProductForModifier, setSelectedProductForModifier] = useState<Product | null>(null);
+
+  // Combo Slot Selection State (EPIC-29 Option 2)
+  const [comboModalOpen, setComboModalOpen] = useState(false);
+  const [selectedProductForCombo, setSelectedProductForCombo] = useState<Product | null>(null);
 
   // On-Demand Packaging Fees
   const [onDemandQuantities, setOnDemandQuantities] = useState<Record<string, number>>({});
@@ -282,7 +317,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
 
     loadTablesAndOrders();
 
-    let interval: ReturnType<typeof setInterval> | null = setInterval(loadTablesAndOrders, 10000);
+    let interval: ReturnType<typeof setInterval> | null = setInterval(loadTablesAndOrders, 25000);
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
@@ -295,7 +330,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
         // Tab kembali aktif — fetch langsung + mulai ulang polling
         loadTablesAndOrders();
         if (!interval) {
-          interval = setInterval(loadTablesAndOrders, 10000);
+          interval = setInterval(loadTablesAndOrders, 25000);
         }
       }
     };
@@ -389,6 +424,31 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
     return map;
   }, [openTabs, unpaidQrOrders]);
 
+  const normalizeRestoredModifiers = (rawMods: any): { groupName: string; option: any }[] | undefined => {
+    if (!Array.isArray(rawMods) || rawMods.length === 0) return undefined;
+    return rawMods.map((m: any) => {
+      if (m && m.option) {
+        return {
+          groupName: m.groupName || m.group_name || 'Topping',
+          option: {
+            ...m.option,
+            priceDelta: Number(
+              m.option.priceDelta ?? m.option.priceAdjustment ?? m.option.price_adjustment ?? 0
+            ),
+          },
+        };
+      }
+      return {
+        groupName: m?.group_name || m?.groupName || 'Topping',
+        option: {
+          id: m?.id,
+          name: m?.name || 'Pilihan',
+          priceDelta: Number(m?.price_adjustment ?? m?.priceDelta ?? m?.priceAdjustment ?? 0),
+        },
+      };
+    });
+  };
+
   const handlePullQrOrder = (order: QrLiveOrder) => {
     const newCartItems: CartItem[] = [];
     (order.items || []).forEach((item) => {
@@ -398,6 +458,9 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           (item.productId && p.id === item.productId) ||
           (p.name && item.productName && p.name.toLowerCase() === item.productName.toLowerCase())
       );
+      const selectedModifiers = normalizeRestoredModifiers(
+        (item as any).modifiersSnapshot || (item as any).modifiers || (item as any).selectedModifiers
+      );
       if (matched) {
         newCartItems.push({
           cartItemId: `item_qr_${item.id || Date.now()}_${Math.random()}`,
@@ -405,6 +468,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           quantity: item.quantity || 1,
           discountAmount: 0,
           itemNote: item.notes || (item.variantName ? `Varian: ${item.variantName}` : undefined),
+          selectedModifiers,
           customPrice: Number(item.unitPrice) || matched.price || matched.basePrice,
         });
       } else {
@@ -427,6 +491,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           quantity: item.quantity || 1,
           discountAmount: 0,
           itemNote: item.notes || item.variantName,
+          selectedModifiers,
           customPrice: Number(item.unitPrice) || 0,
         });
       }
@@ -498,12 +563,17 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           (item.productId && p.id === item.productId) ||
           (p.name && pName && p.name.toLowerCase() === pName.toLowerCase())
       );
+      const selectedModifiers = normalizeRestoredModifiers(
+        (item as any).modifiersSnapshot || (item as any).modifiers || (item as any).selectedModifiers
+      );
       if (matched) {
         newCartItems.push({
           cartItemId: `item_append_${item.id || Date.now()}_${Math.random()}`,
           product: matched,
           quantity: item.quantity || 1,
           discountAmount: item.discountAmount || 0,
+          itemNote: item.notes || undefined,
+          selectedModifiers,
           customPrice: Number(item.unitPrice) || matched.price || matched.basePrice,
         });
       } else {
@@ -525,6 +595,8 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           },
           quantity: item.quantity || 1,
           discountAmount: item.discountAmount || 0,
+          itemNote: item.notes || undefined,
+          selectedModifiers,
           customPrice: Number(item.unitPrice) || 0,
         });
       }
@@ -592,6 +664,17 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
   const [outletFees, setOutletFees] = useState<OutletFee[]>([]);
   const [isRefreshingFees, setIsRefreshingFees] = useState<boolean>(false);
 
+  // Simpan callback onOutletFeesUpdated di dalam useRef agar referensi refreshOutletFees stabil
+  const onOutletFeesUpdatedRef = useRef(onOutletFeesUpdated);
+  useEffect(() => {
+    onOutletFeesUpdatedRef.current = onOutletFeesUpdated;
+  }, [onOutletFeesUpdated]);
+
+  const activeOutletFeesRef = useRef(activeOutlet?.feesConfig);
+  useEffect(() => {
+    activeOutletFeesRef.current = activeOutlet?.feesConfig;
+  }, [activeOutlet?.feesConfig]);
+
   const refreshOutletFees = useCallback(async (silent = true) => {
     if (!activeOutlet?.id) return;
     try {
@@ -602,7 +685,13 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
         if (found) {
           const normalized = normalizeOutletFees(found.feesConfig);
           setOutletFees(normalized);
-          onOutletFeesUpdated?.(normalized);
+
+          // Perbandingan JSON sebelum memanggil onOutletFeesUpdated agar tidak memicu re-render jika identik
+          const currentFeesJson = JSON.stringify(normalizeOutletFees(activeOutletFeesRef.current));
+          const newFeesJson = JSON.stringify(normalized);
+          if (currentFeesJson !== newFeesJson) {
+            onOutletFeesUpdatedRef.current?.(normalized);
+          }
         }
       }
     } catch (err) {
@@ -610,11 +699,16 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
     } finally {
       if (!silent) setIsRefreshingFees(false);
     }
-  }, [activeOutlet?.id, onOutletFeesUpdated]);
+  }, [activeOutlet?.id]);
+
+  const lastFetchedOutletIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     setOutletFees(normalizeOutletFees(activeOutlet?.feesConfig));
-    refreshOutletFees(true);
+    if (activeOutlet?.id && lastFetchedOutletIdRef.current !== activeOutlet.id) {
+      lastFetchedOutletIdRef.current = activeOutlet.id;
+      refreshOutletFees(true);
+    }
   }, [activeOutlet?.id, refreshOutletFees]);
 
   // Hold Orders State
@@ -646,10 +740,12 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
   const [isOnline, setIsOnline] = useState<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [pendingOfflineCount, setPendingOfflineCount] = useState<number>(0);
   const [isSyncingQueue, setIsSyncingQueue] = useState<boolean>(false);
+  const [lastCatalogSyncAt, setLastCatalogSyncAt] = useState<string | null>(null);
+  const [offlineQueueModalOpen, setOfflineQueueModalOpen] = useState<boolean>(false);
 
   const refreshOfflineQueueCount = useCallback(async () => {
     try {
-      const stats = await getOfflineQueueCount(activeOutlet?.id);
+      const stats = await getOfflineQueueCount(activeOutlet?.id, offlineOrderKind);
       setPendingOfflineCount(stats.pending);
     } catch {
       // Ignored
@@ -678,9 +774,25 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
 
   // Initial Data Fetch
   const loadProducts = async (targetOutletId?: string) => {
+    const outletIdToUse = targetOutletId || activeOutlet?.id;
+    const catalogKey = `${catalogCachePrefix}:${outletIdToUse || 'default'}`;
+
+    const restoreCatalogFromCache = async () => {
+      const cached = await getOfflineCache<{
+        products: Product[];
+        categories: Category[];
+        activeItemDiscounts: ActiveItemDiscount[];
+      }>(catalogKey);
+      if (cached?.data) {
+        if (Array.isArray(cached.data.products)) setProducts(cached.data.products);
+        if (Array.isArray(cached.data.categories)) setCategories(cached.data.categories);
+        if (Array.isArray(cached.data.activeItemDiscounts)) setActiveItemDiscounts(cached.data.activeItemDiscounts);
+        setLastCatalogSyncAt(cached.updatedAt);
+      }
+    };
+
     try {
       setLoading(true);
-      const outletIdToUse = targetOutletId || activeOutlet?.id;
       const [prodRes, catRes, itemPromoRes] = await Promise.all([
         api.getProducts({ outletId: outletIdToUse }),
         api.getCategories(outletIdToUse, 'true', true),
@@ -688,32 +800,57 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
       ]);
 
       if (prodRes.status === 'success' && prodRes.data) {
-        setProducts(prodRes.data);
-      }
-      if (catRes.status === 'success' && catRes.data) {
-        setCategories(catRes.data);
-      }
-      if (itemPromoRes.status === 'success' && itemPromoRes.data) {
-        setActiveItemDiscounts(itemPromoRes.data);
+        const nextProducts = prodRes.data;
+        const nextCategories = catRes.status === 'success' && catRes.data ? catRes.data : [];
+        const nextDiscounts = itemPromoRes.status === 'success' && itemPromoRes.data ? itemPromoRes.data : [];
+
+        setProducts(nextProducts);
+        if (catRes.status === 'success' && catRes.data) {
+          setCategories(nextCategories);
+        }
+        if (itemPromoRes.status === 'success' && itemPromoRes.data) {
+          setActiveItemDiscounts(nextDiscounts);
+        }
+
+        setOfflineCache(catalogKey, {
+          products: nextProducts,
+          categories: nextCategories,
+          activeItemDiscounts: nextDiscounts,
+        });
+        setLastCatalogSyncAt(new Date().toISOString());
+      } else if ((prodRes as any)?.offline === true || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        await restoreCatalogFromCache();
       }
     } catch (err) {
       console.error('Gagal memuat produk & kategori:', err);
+      await restoreCatalogFromCache();
     } finally {
       setLoading(false);
     }
   };
 
   const loadCurrentShift = async () => {
+    const shiftKey = `current_shift:${activeUser?.id || 'default'}:${activeOutlet?.id || 'default'}`;
+    const restoreShiftFromCache = async () => {
+      const cached = await getOfflineCache<Shift | null>(shiftKey);
+      if (cached && 'data' in cached && cached.data) {
+        setCurrentShift(cached.data);
+      }
+    };
+
     try {
       const res = await api.getCurrentShift();
       if (res.status === 'success') {
         setCurrentShift(res.data);
+        setOfflineCache(shiftKey, res.data);
+      } else if ((res as any)?.offline === true || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        await restoreShiftFromCache();
       } else {
         setCurrentShift(null);
       }
     } catch (err) {
       console.error('Gagal memuat status shift:', err);
-      setCurrentShift(null);
+      await restoreShiftFromCache();
     }
   };
 
@@ -734,13 +871,24 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
   };
 
   const loadCustomers = async () => {
+    const custKey = `customers:${activeUser?.tenantId || activeUser?.id || 'default'}`;
     try {
       const res = await customerApi.getCustomers({ limit: 100 });
       if (res.status === 'success' && res.data) {
         setCustomers(res.data);
+        setOfflineCache(custKey, res.data);
+      } else if ((res as any)?.offline === true || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        const cached = await getOfflineCache<Customer[]>(custKey);
+        if (cached?.data && Array.isArray(cached.data)) {
+          setCustomers(cached.data);
+        }
       }
     } catch (err) {
       console.error('Gagal memuat data pelanggan CRM:', err);
+      const cached = await getOfflineCache<Customer[]>(custKey);
+      if (cached?.data && Array.isArray(cached.data)) {
+        setCustomers(cached.data);
+      }
     }
   };
 
@@ -844,11 +992,14 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
   }, [cart, currentShift, products, paymentModalOpen, xReportModalOpen, closeShiftModalOpen]);
 
   // Handler Sinkronisasi Antrean Offline PWA
-  const handleSyncOfflineQueue = useCallback(async () => {
-    if (isSyncingQueue || !navigator.onLine) return;
-    setIsSyncingQueue(true);
-    try {
-      const pendingOrders = await getPendingOfflineOrders(activeOutlet?.id);
+  const syncOfflineQueueCore = useCallback(
+    async (includeExhausted: boolean) => {
+      if (isSyncingQueue || !navigator.onLine) return;
+      setIsSyncingQueue(true);
+      try {
+        const pendingOrders = await getPendingOfflineOrders(activeOutlet?.id, offlineOrderKind, {
+          includeExhausted,
+        });
       if (pendingOrders.length === 0) {
         await refreshOfflineQueueCount();
         setIsSyncingQueue(false);
@@ -861,7 +1012,8 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
       for (const offlineOrder of pendingOrders) {
         try {
           await markOfflineOrderSyncing(offlineOrder.offlineId);
-          const res = await api.checkoutOrder(offlineOrder.payload);
+          const idempotencyKey = offlineOrder.clientRequestId || offlineOrder.offlineId;
+          const res = await api.checkoutOrder(offlineOrder.payload, { idempotencyKey });
           if (res.status === 'success' && res.data) {
             await markOfflineOrderSuccess(offlineOrder.offlineId, res.data);
             successCount++;
@@ -889,12 +1041,59 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
       if (failCount > 0) {
         dialog.toast(`${failCount} transaksi offline belum berhasil disinkronkan. Akan dicoba kembali otomatis.`, 'error');
       }
-    } catch (err: any) {
-      console.error('Error saat menyinkronkan antrean offline:', err);
-    } finally {
-      setIsSyncingQueue(false);
+      } catch (err: any) {
+        console.error('Error saat menyinkronkan antrean offline:', err);
+      } finally {
+        setIsSyncingQueue(false);
+      }
+    },
+    [isSyncingQueue, activeOutlet?.id, dialog, loadProducts, loadCurrentShift, loadTablesAndOrders, refreshOfflineQueueCount]
+  );
+
+  const handleSyncOfflineQueue = useCallback(() => {
+    return syncOfflineQueueCore(true);
+  }, [syncOfflineQueueCore]);
+
+  const handleRetrySingleOfflineOrder = useCallback(
+    async (entry: OfflineOrderEntry) => {
+      try {
+        await markOfflineOrderSyncing(entry.offlineId);
+        const idempotencyKey = entry.clientRequestId || entry.offlineId;
+        const res = await api.checkoutOrder(entry.payload, { idempotencyKey });
+        if (res.status === 'success' && res.data) {
+          await markOfflineOrderSuccess(entry.offlineId, res.data);
+          await clearSyncedOfflineOrders();
+          await refreshOfflineQueueCount();
+          dialog.toast(
+            `Faktur #${entry.tempOrder?.invoiceNumber || entry.offlineId} berhasil disinkronkan.`,
+            'success'
+          );
+          if (activeOutlet?.id) {
+            loadProducts(activeOutlet.id);
+          }
+          loadCurrentShift();
+          loadTablesAndOrders();
+        } else {
+          await markOfflineOrderFailed(entry.offlineId, res.message || 'Gagal sinkron');
+          await refreshOfflineQueueCount();
+          dialog.toast(res.message || 'Transaksi belum berhasil disinkronkan.', 'error');
+        }
+      } catch (syncErr: any) {
+        await markOfflineOrderFailed(entry.offlineId, syncErr?.message || 'Network error');
+        await refreshOfflineQueueCount();
+        dialog.toast(syncErr?.message || 'Koneksi gagal saat menyinkronkan.', 'error');
+      }
+    },
+    [activeOutlet?.id, dialog, loadProducts, loadCurrentShift, loadTablesAndOrders, refreshOfflineQueueCount]
+  );
+
+  const handleReprintOfflineOrder = useCallback((entry: OfflineOrderEntry) => {
+    setOfflineQueueModalOpen(false);
+    if (entry.tempOrder) {
+      setLastOrder(entry.tempOrder);
+      setSuccessModalOpen(true);
     }
-  }, [isSyncingQueue, activeOutlet?.id, dialog, loadProducts, loadCurrentShift, loadTablesAndOrders, refreshOfflineQueueCount]);
+  }, []);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -910,11 +1109,12 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
     refreshOfflineQueueCount();
 
     const syncInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (navigator.onLine) {
-        getOfflineQueueCount(activeOutlet?.id).then((stats) => {
+        getOfflineQueueCount(activeOutlet?.id, offlineOrderKind).then((stats) => {
           setPendingOfflineCount(stats.pending);
-          if (stats.pending > 0 && !isSyncingQueue) {
-            handleSyncOfflineQueue();
+          if (stats.autoRetryable > 0 && !isSyncingQueue) {
+            syncOfflineQueueCore(false);
           }
         });
       }
@@ -925,17 +1125,92 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
       window.removeEventListener('offline', handleOffline);
       clearInterval(syncInterval);
     };
-  }, [activeOutlet?.id, handleSyncOfflineQueue, isSyncingQueue, refreshOfflineQueueCount]);
+  }, [activeOutlet?.id, syncOfflineQueueCore, isSyncingQueue, refreshOfflineQueueCount]);
+
+  // Indeks memori O(1) untuk lookup barcode / SKU instan (1.000-5.000+ SKU & multi-satuan, online & offline)
+  const barcodeLookupMap = useMemo(() => {
+    const map = new Map<string, { product: Product; variant?: NonNullable<Product['variants']>[number]; isExtraUnit: boolean }>();
+    for (const p of products) {
+      if (Array.isArray(p.variants) && p.variants.length > 0) {
+        p.variants.forEach((v, idx) => {
+          const isExtraUnit = p.variants!.length > 1 && idx > 0;
+          if (v.barcode) map.set(v.barcode.trim().toLowerCase(), { product: p, variant: v, isExtraUnit });
+          if (v.sku) map.set(v.sku.trim().toLowerCase(), { product: p, variant: v, isExtraUnit });
+        });
+      }
+      if (p.barcode && !map.has(p.barcode.trim().toLowerCase())) {
+        map.set(p.barcode.trim().toLowerCase(), { product: p, isExtraUnit: false });
+      }
+      if (p.sku && !map.has(p.sku.trim().toLowerCase())) {
+        map.set(p.sku.trim().toLowerCase(), { product: p, isExtraUnit: false });
+      }
+    }
+    return map;
+  }, [products]);
 
   const handleScanBarcode = (code: string): { success: boolean; productName?: string } => {
     const cleanCode = code.trim().toLowerCase();
+
+    // 1. Lookup O(1) instan pada indeks barcode & SKU (termasuk varian multi-satuan Karton / Pack)
+    const fastHit = barcodeLookupMap.get(cleanCode);
+    if (fastHit) {
+      const { product: p, variant: matchedVar, isExtraUnit } = fastHit;
+      if (isExtraUnit && matchedVar) {
+        if (!currentShift) {
+          setScanMessage('⚠️ Shift kasir belum dibuka! Buka shift kasir terlebih dahulu untuk mulai transaksi.');
+          setStartShiftModalOpen(true);
+          return { success: false };
+        }
+        const mult = Number(matchedVar.inventoryQuantityMultiplier || 1);
+        const cartKey = `${p.id}::${matchedVar.id}`;
+        setCart((prev) => {
+          const existing = prev.find((it) => it.cartItemId === cartKey);
+          if (existing) {
+            return prev.map((it) =>
+              it.cartItemId === cartKey ? { ...it, quantity: it.quantity + 1 } : it
+            );
+          }
+          return [
+            ...prev,
+            {
+              cartItemId: cartKey,
+              product: {
+                ...p,
+                name: `${p.name} (${matchedVar.name})`,
+                price: Number(matchedVar.price),
+                basePrice: Number(matchedVar.price),
+              },
+              selectedVariant: {
+                id: matchedVar.id,
+                name: matchedVar.name,
+                sku: matchedVar.sku,
+                barcode: matchedVar.barcode,
+                price: Number(matchedVar.price),
+                inventoryQuantityMultiplier: mult,
+              },
+              quantity: 1,
+              discountAmount: calculateItemPromoDiscount(p, matchedVar.id, Number(matchedVar.price)),
+            },
+          ];
+        });
+        playBeep(true);
+        setScanMessage(`✅ Scan: ${p.name} (${matchedVar.name} • ${mult} ${p.unit || 'Pcs'})`);
+        setTimeout(() => setScanMessage(null), 2500);
+        return { success: true, productName: `${p.name} (${matchedVar.name})` };
+      }
+      handleProductSelect(p);
+      playBeep(true);
+      setScanMessage(`✅ Scan: ${p.name}`);
+      setTimeout(() => setScanMessage(null), 2500);
+      return { success: true, productName: p.name };
+    }
+
+    // 2. Fallback pencarian modifier
     const found = products.find(
       (p) =>
-        (p.barcode && p.barcode.toLowerCase() === cleanCode) ||
-        (p.sku && p.sku.toLowerCase() === cleanCode) ||
-        (p.modifiers && p.modifiers.some((m) =>
+        p.modifiers && p.modifiers.some((m) =>
           m.options?.some((opt) => opt.name.toLowerCase() === cleanCode)
-        ))
+        )
     );
     if (found) {
       handleProductSelect(found);
@@ -959,13 +1234,17 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
       return;
     }
 
-    const isComposite = product.productType === 'COMPOSITE' || product.hasStock === false;
+    const isBundle = Boolean(product.isBundle || (product.bundleItems && product.bundleItems.length > 0));
+    const isCompositeRecipe = !isBundle && product.hasStock === false;
+    const hasBundleStockLimit = isBundle && product.bundleLimitStock !== null && product.bundleLimitStock !== undefined;
     const stock = product.stock ?? 0;
-    const isUnlimited = isComposite || stock >= 99999;
+    const isUnlimited = isCompositeRecipe || (isBundle && !hasBundleStockLimit) || stock >= 99999;
     if (!isUnlimited && stock <= 0) {
       dialog.alert({
-        title: 'Stok Produk Habis',
-        message: `Stok "${product.name}" saat ini habis (0)!`,
+        title: isBundle ? 'Stok Paket Habis' : 'Stok Produk Habis',
+        message: isBundle
+          ? `Paket "${product.name}" tidak dapat dipesan karena stok komponen "${product.bundleBottleneckItem || 'anak'}" telah habis!`
+          : `Stok "${product.name}" saat ini habis (0)!`,
         variant: 'warning',
       });
       return;
@@ -977,7 +1256,9 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
         if (!isUnlimited && existing.quantity >= stock) {
           dialog.alert({
             title: 'Batas Stok Tercapai',
-            message: `Jumlah pesanan untuk "${product.name}" melebihi stok yang tersedia (${stock} ${product.unit})!`,
+            message: isBundle
+              ? `Jumlah pesanan paket "${product.name}" telah mencapai batas maksimum (${stock} paket) karena komponen "${product.bundleBottleneckItem || 'anak'}" terbatas!`
+              : `Jumlah pesanan untuk "${product.name}" melebihi stok yang tersedia (${stock} ${product.unit})!`,
             variant: 'warning',
           });
           return prev;
@@ -1001,24 +1282,65 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
       return;
     }
 
-    const isComposite = product.productType === 'COMPOSITE' || product.hasStock === false;
+    const isBundle = Boolean(product.isBundle || (product.bundleItems && product.bundleItems.length > 0));
+    const isCompositeRecipe = !isBundle && product.hasStock === false;
+    const hasBundleStockLimit = isBundle && product.bundleLimitStock !== null && product.bundleLimitStock !== undefined;
     const stock = product.stock ?? 0;
-    const isUnlimited = isComposite || stock >= 99999;
+    const isUnlimited = isCompositeRecipe || (isBundle && !hasBundleStockLimit) || stock >= 99999;
     if (!isUnlimited && stock <= 0) {
       dialog.alert({
-        title: 'Stok Produk Habis',
-        message: `Stok "${product.name}" saat ini habis (0)!`,
+        title: isBundle ? 'Stok Paket Habis' : 'Stok Produk Habis',
+        message: isBundle
+          ? `Paket "${product.name}" tidak dapat dipesan karena stok komponen "${product.bundleBottleneckItem || 'anak'}" telah habis!`
+          : `Stok "${product.name}" saat ini habis (0)!`,
         variant: 'warning',
       });
       return;
     }
 
-    if (product.modifiers && product.modifiers.length > 0) {
+    if (product.bundleSlotsCount && product.bundleSlotsCount > 0 && product.bundleSlots && product.bundleSlots.length > 0) {
+      setSelectedProductForCombo(product);
+      setComboModalOpen(true);
+    } else if (product.modifiers && product.modifiers.length > 0) {
       setSelectedProductForModifier(product);
       setModifierModalOpen(true);
     } else {
       addToCart(product);
     }
+  };
+
+  const handleConfirmComboSlot = (payload: {
+    product: Product;
+    selectedItems: { slotName: string; item: any }[];
+    selectedBundleItemIds: string[];
+    finalPrice: number;
+    note?: string;
+  }) => {
+    const { product, selectedItems, selectedBundleItemIds, finalPrice, note } = payload;
+    const cartItemId = `${product.id}_combo_${Date.now()}`;
+    const promoDisc = calculateItemPromoDiscount(product, null, finalPrice);
+    setCart((prev) => [
+      ...prev,
+      {
+        cartItemId,
+        product,
+        quantity: 1,
+        discountAmount: promoDisc,
+        selectedModifiers: selectedItems.map((si) => ({
+          groupName: si.slotName,
+          option: {
+            id: si.item.id,
+            name: si.item.childProductName,
+            priceDelta: Number(si.item.priceAdjustment || 0),
+          },
+        })),
+        selectedBundleItemIds,
+        itemNote: note || '',
+        customPrice: finalPrice,
+      },
+    ]);
+    setComboModalOpen(false);
+    setSelectedProductForCombo(null);
   };
 
   const handleConfirmModifier = (payload: {
@@ -1056,12 +1378,17 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
       if (newQty <= 0) {
         updated.splice(index, 1);
       } else {
+        const isBundle = Boolean(item.product.isBundle || (item.product.bundleItems && item.product.bundleItems.length > 0));
+        const isCompositeRecipe = !isBundle && item.product.hasStock === false;
+        const hasBundleStockLimit = isBundle && item.product.bundleLimitStock !== null && item.product.bundleLimitStock !== undefined;
         const stock = item.product.stock ?? 0;
-        const isUnlimited = stock >= 99999;
+        const isUnlimited = isCompositeRecipe || (isBundle && !hasBundleStockLimit) || stock >= 99999;
         if (!isUnlimited && newQty > stock) {
           dialog.alert({
             title: 'Batas Stok Tercapai',
-            message: `Jumlah pesanan untuk "${item.product.name}" melebihi stok tersedia (${stock} ${item.product.unit})!`,
+            message: isBundle
+              ? `Jumlah pesanan paket "${item.product.name}" melebihi stok yang dapat dipenuhi (${stock} paket) karena komponen "${item.product.bundleBottleneckItem || 'anak'}" terbatas!`
+              : `Jumlah pesanan untuk "${item.product.name}" melebihi stok tersedia (${stock} ${item.product.unit})!`,
             variant: 'warning',
           });
           return prev;
@@ -1151,13 +1478,17 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
         channel: orderChannel,
         tableNumber: tableNumber ? tableNumber.trim() : undefined,
         items: cart.map((i) => ({
+          cartItemId: i.cartItemId,
           productId: i.product.id,
           name: i.product.name,
           quantity: i.quantity,
-          unitPrice: i.customPrice || i.product.price || i.product.basePrice || 0,
+          unitPrice: getEffectiveItemPricing(i).price,
+          customPrice: i.customPrice,
           discountAmount: i.discountAmount || 0,
           itemNote: i.itemNote,
+          selectedVariant: i.selectedVariant,
           selectedModifiers: i.selectedModifiers,
+          selectedBundleItemIds: (i as any).selectedBundleItemIds,
         })),
         onDemandQuantities: Object.keys(onDemandQuantities).length > 0 ? onDemandQuantities : undefined,
         appliedPromotion: appliedPromotion || undefined,
@@ -1208,31 +1539,81 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
     const restoredCart: CartItem[] = [];
     for (const item of rawItems) {
       const found = products.find((p) => p.id === item.productId);
+      const normalizedModifiers = normalizeRestoredModifiers((item as any).selectedModifiers);
+      const selectedVariant = (item as any).selectedVariant;
+      const selectedBundleItemIds = Array.isArray((item as any).selectedBundleItemIds)
+        ? (item as any).selectedBundleItemIds
+        : undefined;
+      const modifierExtra = (normalizedModifiers || []).reduce(
+        (acc, m) => acc + Number(m?.option?.priceDelta || 0),
+        0
+      );
+      const hasComplexSelection =
+        Boolean(normalizedModifiers && normalizedModifiers.length > 0) ||
+        Boolean(selectedBundleItemIds && selectedBundleItemIds.length > 0) ||
+        Boolean(selectedVariant);
+      const restoredCartItemId =
+        (item as any).cartItemId ||
+        (hasComplexSelection
+          ? `${item.productId}_hold_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+          : undefined);
+
       if (found) {
+        const baseProductPrice = Number(selectedVariant?.price ?? found.price ?? found.basePrice ?? 0);
+        let restoredCustomPrice: number | undefined;
+        if ((item as any).customPrice !== undefined && (item as any).customPrice !== null) {
+          restoredCustomPrice = Number((item as any).customPrice);
+        } else if (
+          (normalizedModifiers && normalizedModifiers.length > 0) ||
+          (selectedBundleItemIds && selectedBundleItemIds.length > 0)
+        ) {
+          restoredCustomPrice =
+            Number(item.unitPrice) > 0 ? Number(item.unitPrice) : baseProductPrice + modifierExtra;
+        } else if (
+          Number(item.unitPrice) > 0 &&
+          Number(item.unitPrice) !== baseProductPrice &&
+          !(found.priceTiers && found.priceTiers.length > 0)
+        ) {
+          restoredCustomPrice = Number(item.unitPrice);
+        }
+
         restoredCart.push({
+          cartItemId: restoredCartItemId,
           product: found,
           quantity: item.quantity,
           discountAmount: item.discountAmount || 0,
           itemNote: (item as any).itemNote || (item as any).note,
-          selectedModifiers: (item as any).selectedModifiers,
-        });
+          selectedVariant,
+          selectedModifiers: normalizedModifiers,
+          ...(selectedBundleItemIds ? { selectedBundleItemIds } : {}),
+          ...(restoredCustomPrice !== undefined ? { customPrice: restoredCustomPrice } : {}),
+        } as CartItem);
       } else {
         // Fallback: pulihkan item dari data snapshot agar item pelanggan tidak hilang jika sedang difilter
+        const fallbackPrice =
+          (item as any).customPrice !== undefined && (item as any).customPrice !== null
+            ? Number((item as any).customPrice)
+            : Number(item.unitPrice || 0);
         restoredCart.push({
+          cartItemId: restoredCartItemId,
           product: {
             id: item.productId,
             name: item.name || 'Produk',
-            price: item.unitPrice || 0,
-            basePrice: item.unitPrice || 0,
+            price: fallbackPrice,
+            basePrice: fallbackPrice,
             sku: '',
-            category: 'Menu',
+            unit: 'Pcs',
+            category: { id: 'default', name: 'Menu' },
             stock: 9999,
           } as any,
           quantity: item.quantity,
           discountAmount: item.discountAmount || 0,
           itemNote: (item as any).itemNote || (item as any).note,
-          selectedModifiers: (item as any).selectedModifiers,
-        });
+          selectedVariant,
+          selectedModifiers: normalizedModifiers,
+          ...(selectedBundleItemIds ? { selectedBundleItemIds } : {}),
+          customPrice: fallbackPrice,
+        } as CartItem);
       }
     }
 
@@ -1343,11 +1724,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
 
     try {
       setCheckoutLoading(true);
-      const subtotal = cart.reduce((acc, item) => {
-        const price = item.customPrice || item.product.price || item.product.basePrice || 0;
-        const itemNet = Math.max(0, price - (item.discountAmount || 0));
-        return acc + itemNet * item.quantity;
-      }, 0);
+      const subtotal = cart.reduce((acc, item) => acc + getCartItemSubtotal(item), 0);
 
       let promoDisc = 0;
       if (appliedPromotion) {
@@ -1401,9 +1778,12 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
       const payload: OpenTabPayload = {
         items: cart.map((i) => ({
           productId: i.product.id,
+          variantId: i.selectedVariant?.id || i.product.variants?.[0]?.id || undefined,
           quantity: i.quantity,
           discountAmount: i.discountAmount,
           notes: i.itemNote,
+          modifierItemIds: i.selectedModifiers?.map((m) => m.option?.id).filter(Boolean),
+          selectedBundleItemIds: (i as any).selectedBundleItemIds || undefined,
         })),
         channel: targetChannel,
         tableNumber: tableNumber ? tableNumber.trim() : undefined,
@@ -1471,13 +1851,34 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           (item.productId && p.id === item.productId) ||
           (p.name && item.productName && p.name.toLowerCase() === item.productName.toLowerCase())
       );
+      const selectedModifiers = normalizeRestoredModifiers(
+        (item as any).modifiersSnapshot || (item as any).modifiers || (item as any).selectedModifiers
+      );
       if (matched) {
+        const matchedVariant = item.variantId
+          ? matched.variants?.find((v) => v.id === item.variantId)
+          : undefined;
         newCartItems.push({
           cartItemId: `item_tab_${item.id || Date.now()}_${Math.random()}`,
           product: matched,
           quantity: item.quantity || 1,
           discountAmount: item.discountAmount || 0,
-          itemNote: item.notes || (item.variantName ? `Varian: ${item.variantName}` : undefined),
+          itemNote:
+            item.notes ||
+            (item.variantName && item.variantName !== 'Standar' && item.variantName !== 'Default'
+              ? `Varian: ${item.variantName}`
+              : undefined),
+          selectedVariant: matchedVariant
+            ? {
+                id: matchedVariant.id,
+                name: matchedVariant.name,
+                sku: matchedVariant.sku,
+                barcode: matchedVariant.barcode,
+                price: matchedVariant.price,
+                inventoryQuantityMultiplier: matchedVariant.inventoryQuantityMultiplier,
+              }
+            : undefined,
+          selectedModifiers,
           customPrice: Number(item.unitPrice) || matched.price || matched.basePrice,
         });
       } else {
@@ -1500,6 +1901,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           quantity: item.quantity || 1,
           discountAmount: item.discountAmount || 0,
           itemNote: item.notes || item.variantName || undefined,
+          selectedModifiers,
           customPrice: Number(item.unitPrice) || 0,
         });
       }
@@ -1570,11 +1972,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
   const handleExecuteCheckout = async (payment: PaymentPayload, payments?: PaymentPayload[]) => {
     setCheckoutLoading(true);
     try {
-      const subtotal = cart.reduce((acc, item) => {
-        const price = item.customPrice || item.product.price || item.product.basePrice || 0;
-        const itemNet = Math.max(0, price - (item.discountAmount || 0));
-        return acc + itemNet * item.quantity;
-      }, 0);
+      const subtotal = cart.reduce((acc, item) => acc + getCartItemSubtotal(item), 0);
 
       let promoDisc = 0;
       if (appliedPromotion) {
@@ -1631,14 +2029,16 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
       const checkoutPayload = {
         items: cart.map((i) => ({
           productId: i.product.id,
-          variantId: i.product.variants?.[0]?.id || undefined,
+          variantId: i.selectedVariant?.id || i.product.variants?.[0]?.id || undefined,
           quantity: i.quantity,
           discountAmount: i.discountAmount,
           notes: i.itemNote || undefined,
           modifierItemIds: i.selectedModifiers?.map((m) => m.option?.id).filter(Boolean),
+          selectedBundleItemIds: (i as any).selectedBundleItemIds || undefined,
         })),
-        channel: targetChannel,
-        tableNumber: tableNumber ? tableNumber.trim() : undefined,
+        channel: isRetailMode ? (orderChannel === 'DELIVERY' ? 'DELIVERY' : 'RETAIL') : targetChannel,
+        orderType: isRetailMode ? ('RETAIL' as const) : undefined,
+        tableNumber: isRetailMode ? undefined : (tableNumber ? tableNumber.trim() : undefined),
         onlineOrderId: onlineOrderId ? onlineOrderId.trim() : undefined,
         notes: susulanNote,
         customerId: selectedCustomer?.id || undefined,
@@ -1656,20 +2056,11 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
       };
 
       const allPayments: PaymentPayload[] = payments && payments.length > 0 ? payments : (payment ? [payment] : []);
-      const requiresInternet = allPayments.some((p) => p.method === 'QRIS');
 
-      if (!navigator.onLine && requiresInternet) {
-        dialog.alert({
-          title: 'Koneksi Offline',
-          message: 'Pembayaran QRIS memerlukan koneksi internet aktif untuk verifikasi gateway. Silakan gunakan metode pembayaran Tunai (Cash) saat offline.',
-          variant: 'warning',
-        });
-        setCheckoutLoading(false);
-        return;
-      }
+      const clientUuid = generateIdempotencyKey();
 
       const completeOfflineOrder = async () => {
-        const offlineRefId = `OFFLINE-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+        const offlineRefId = `OFFLINE-${Date.now()}-${clientUuid.substring(0, 8)}`;
         const now = new Date();
         const yyyy = now.getFullYear();
         const mm = String(now.getMonth() + 1).padStart(2, '0');
@@ -1698,11 +2089,11 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           outletId: activeOutlet?.id || '',
           outlet: activeOutlet
             ? {
-                name: activeOutlet.name,
-                address: activeOutlet.address || null,
-                phone: activeOutlet.phone || null,
-                receiptConfig: (activeOutlet as any).receiptConfig,
-              }
+              name: activeOutlet.name,
+              address: activeOutlet.address || null,
+              phone: activeOutlet.phone || null,
+              receiptConfig: (activeOutlet as any).receiptConfig,
+            }
             : undefined,
           cashier: {
             name: activeUser?.name || 'Kasir',
@@ -1713,7 +2104,8 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
             role: (currentUserRole || 'CASHIER') as any,
           },
           orderItems: cart.map((i, idx) => {
-            const unitPrice = i.customPrice || i.product.price || i.product.basePrice || 0;
+            const pricing = getEffectiveItemPricing(i);
+            const unitPrice = pricing.price;
             return {
               id: `item-${offlineRefId}-${idx}`,
               productId: i.product.id,
@@ -1749,6 +2141,8 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
 
         await saveOfflineOrder({
           offlineId: offlineRefId,
+          orderKind: offlineOrderKind,
+          clientRequestId: clientUuid,
           createdAt: now.toISOString(),
           outletId: activeOutlet?.id,
           shiftId: currentShift?.id,
@@ -1756,10 +2150,45 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           payload: {
             ...checkoutPayload,
             offlineReferenceId: offlineRefId,
+            clientRequestId: clientUuid,
           },
           tempOrder: tempOrderData,
           status: 'PENDING',
           retryCount: 0,
+        });
+
+        // Pilar 3C: Optimistic local stock decrement agar grid katalog & cache mencerminkan sisa stok offline
+        const qtySoldByProductId = new Map<string, number>();
+        cart.forEach((c) => {
+          qtySoldByProductId.set(
+            c.product.id,
+            (qtySoldByProductId.get(c.product.id) || 0) + Number(c.quantity || 0)
+          );
+        });
+        const updatedProducts = products.map((p) => {
+          const qtySold = qtySoldByProductId.get(p.id);
+          if (!qtySold) return p;
+          const isBundle = Boolean(p.isBundle || (p.bundleItems && p.bundleItems.length > 0));
+          const hasBundleStockLimit =
+            isBundle && p.bundleLimitStock !== null && p.bundleLimitStock !== undefined;
+          const isCompositeRecipe = !isBundle && p.hasStock === false;
+          const currentStock = p.stock ?? 0;
+          const isUnlimited =
+            isCompositeRecipe || (isBundle && !hasBundleStockLimit) || currentStock >= 99999;
+          if (isUnlimited) return p;
+          return {
+            ...p,
+            stock: Math.max(0, currentStock - qtySold),
+            ...(hasBundleStockLimit
+              ? { bundleLimitStock: Math.max(0, Number(p.bundleLimitStock) - qtySold) }
+              : {}),
+          };
+        });
+        setProducts(updatedProducts);
+        setOfflineCache(`${catalogCachePrefix}:${activeOutlet?.id || 'default'}`, {
+          products: updatedProducts,
+          categories,
+          activeItemDiscounts,
         });
 
         setLastOrder(tempOrderData);
@@ -1780,7 +2209,10 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
       }
 
       try {
-        const res = await api.checkoutOrder(checkoutPayload);
+        const res = await api.checkoutOrder(
+          { ...checkoutPayload, clientRequestId: clientUuid },
+          { idempotencyKey: clientUuid }
+        );
 
         if (res.status === 'success' && res.data) {
           soundService.playCashierSuccess();
@@ -1801,6 +2233,8 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
               'info'
             );
           }
+        } else if ((res as any)?.offline === true) {
+          await completeOfflineOrder();
         } else {
           const resObj = res as any;
           dialog.alert({
@@ -1816,7 +2250,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           String(networkErr?.message || '').toLowerCase().includes('fetch') ||
           String(networkErr?.message || '').toLowerCase().includes('network');
 
-        if (isNetworkFailure && !requiresInternet) {
+        if (isNetworkFailure) {
           await completeOfflineOrder();
         } else {
           dialog.alert({
@@ -1843,11 +2277,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
   });
 
   // Calculate Grand Total for Payment Modal
-  const cartSubtotal = cart.reduce((acc, item) => {
-    const price = item.customPrice || item.product.price || item.product.basePrice || 0;
-    const itemNet = Math.max(0, price - (item.discountAmount || 0));
-    return acc + itemNet * item.quantity;
-  }, 0);
+  const cartSubtotal = cart.reduce((acc, item) => acc + getCartItemSubtotal(item), 0);
   const cartDiscount = Math.round((cartSubtotal * globalDiscount) / 100);
 
   let promoDiscount = 0;
@@ -1906,7 +2336,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
   );
 
   return (
-    <div className={`flex flex-col ${isHandheld ? 'h-[100dvh] md:h-[calc(100vh-6.5rem)]' : 'h-[calc(100vh-6.5rem)]'} overflow-hidden bg-slate-100 font-sans`}>
+    <div className={`flex flex-col ${isHandheld ? 'h-[100dvh] md:h-[calc(100dvh-8.25rem)]' : 'h-[calc(100dvh-8.25rem)]'} overflow-hidden bg-slate-100 font-sans`}>
       {isHandheld ? (
         <PosMobileView
           activeOutlet={activeOutlet}
@@ -1988,6 +2418,23 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           pendingOfflineCount={pendingOfflineCount}
           isSyncingQueue={isSyncingQueue}
           onSyncOfflineQueue={handleSyncOfflineQueue}
+          onOpenOfflineQueue={() => setOfflineQueueModalOpen(true)}
+          lastCatalogSyncAt={lastCatalogSyncAt}
+          activeOpenTab={activeOpenTab}
+          onClearOpenTab={() => {
+            setActivePulledOrder(null);
+            setActiveOpenTab(null);
+            setCart([]);
+            setCustomerName('');
+            setCustomerPhone('');
+            setTableNumber('');
+            setScanMessage(null);
+          }}
+          activePulledOrder={activePulledOrder}
+          onCancelPulledOrder={handleCancelPulledOrder}
+          onSplitBill={handleSplitBill}
+          onPrintKitchenTicket={handleOpenKitchenTicket}
+          onOpenAttendance={() => setStaffAttendanceModalOpen(true)}
         />
       ) : (
         <>
@@ -2015,39 +2462,52 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
             channelsConfig={activeOutlet?.channelsConfig || undefined}
             onToggleHandheldMode={() => setHandheldModeOverride(true)}
             onOpenAttendance={() => setStaffAttendanceModalOpen(true)}
+            currentUser={currentUser}
+            onLogout={onLogout}
+            isRetailMode={isRetailMode}
           />
 
           {/* Banner Status Offline / Antrean Offline PWA (Desktop/Tablet) */}
           {(!isOnline || pendingOfflineCount > 0) && (
             <div
-              className={`px-4 py-2.5 border-b flex items-center justify-between gap-3 text-xs shrink-0 transition-colors ${
-                !isOnline
-                  ? 'bg-rose-50 border-rose-200 text-rose-950'
-                  : 'bg-amber-50 border-amber-200 text-amber-950'
-              }`}
+              className={`px-3 sm:px-4 py-2.5 border-b flex items-center justify-between flex-wrap lg:flex-nowrap gap-2 sm:gap-3 text-xs shrink-0 transition-colors min-w-0 ${!isOnline
+                ? 'bg-rose-50 border-rose-200 text-rose-950'
+                : 'bg-amber-50 border-amber-200 text-amber-950'
+                }`}
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-start sm:items-center gap-2 min-w-0 flex-1">
                 {!isOnline ? (
-                  <WifiOff className="w-4 h-4 text-rose-600 shrink-0 animate-pulse" />
+                  <WifiOff className="w-4 h-4 text-rose-600 shrink-0 animate-pulse mt-0.5 sm:mt-0" />
                 ) : (
-                  <CloudUpload className="w-4 h-4 text-amber-600 shrink-0" />
+                  <CloudUpload className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
                 )}
-                <div className="truncate">
+                <div className="min-w-0 break-words leading-snug">
                   <span className="font-extrabold">
                     {!isOnline ? 'Koneksi Terputus (Mode Kasir Offline Aktif)' : 'Penyelarasan Data Lokal PWA'}
                   </span>
                   <span className="ml-2 font-medium">
                     {!isOnline
-                      ? 'Kasir tetap dapat memproses pembayaran Tunai dan mencetak struk fisik lokal.'
+                      ? 'Kasir tetap dapat memproses pembayaran Tunai maupun QRIS Statis dan mencetak struk fisik lokal.'
                       : `${pendingOfflineCount} transaksi offline tersimpan di perangkat ini.`}
                   </span>
+                  {!isOnline && lastCatalogSyncAt && (
+                    <span className="ml-2 font-semibold text-rose-800 whitespace-nowrap">
+                      • Data katalog: {formatCacheTime(lastCatalogSyncAt)}
+                    </span>
+                  )}
                 </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center flex-wrap gap-2 shrink-0">
                 {pendingOfflineCount > 0 && (
-                  <span className="px-2.5 py-0.5 rounded-full font-bold text-[11px] bg-amber-200 text-amber-900">
-                    {pendingOfflineCount} antrean offline
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setOfflineQueueModalOpen(true)}
+                    className="px-2.5 py-1 rounded-full font-bold text-[11px] bg-amber-200 hover:bg-amber-300 text-amber-950 transition-colors cursor-pointer inline-flex items-center gap-1"
+                    title="Klik untuk melihat & mengelola antrean transaksi offline"
+                  >
+                    <span>{pendingOfflineCount} antrean offline</span>
+                    <span className="underline font-extrabold">Lihat Antrean</span>
+                  </button>
                 )}
                 {isOnline && pendingOfflineCount > 0 && (
                   <button
@@ -2066,10 +2526,10 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
 
           {/* Banner Mode Pesanan Susulan */}
           {appendOrderData && (
-            <div className="bg-amber-50 border-b border-amber-200 px-4 py-2.5 flex items-center justify-between gap-2 text-amber-900 text-xs shrink-0">
-              <div className="flex items-center gap-2">
+            <div className="bg-amber-50 border-b border-amber-200 px-3 sm:px-4 py-2.5 flex items-center justify-between flex-wrap sm:flex-nowrap gap-2 text-amber-900 text-xs shrink-0 min-w-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
                 <UtensilsCrossed className="w-4 h-4 text-amber-700 shrink-0" />
-                <div>
+                <div className="min-w-0 break-words leading-snug">
                   <span className="font-extrabold">Mode Menu Tambahan / Susulan:</span> Menambahkan menu ke Faktur{' '}
                   <span className="font-mono font-black text-amber-950">#{appendOrderData.invoiceNumber}</span>
                   {appendOrderData.tableNumber && (
@@ -2083,7 +2543,7 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
                   onClearAppendOrder?.();
                   resetTransactionState();
                 }}
-                className="px-2.5 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
+                className="px-2.5 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-[11px] font-bold transition-colors cursor-pointer shrink-0"
               >
                 Batalkan Susulan
               </button>
@@ -2091,9 +2551,9 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
           )}
 
           {/* 2. Main Workspace: Split Catalog Grid & Order Cart */}
-          <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
+          <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
             {/* Left Column: Category Pills, Search & Product Catalog */}
-            <div className="flex-1 flex flex-col p-3 sm:p-4 overflow-hidden gap-3">
+            <div className="flex-1 min-w-0 min-h-0 flex flex-col p-3 sm:p-4 overflow-hidden gap-3">
               <CategoryFilterPills
                 categories={categories}
                 selectedCategory={selectedCategory}
@@ -2101,6 +2561,14 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
                 searchQuery={searchBarcode}
                 onSearchChange={(q) => setSearchBarcode(q)}
                 onSearchSubmit={() => {
+                  const trimmed = searchBarcode.trim();
+                  if (trimmed && barcodeLookupMap.has(trimmed.toLowerCase())) {
+                    const res = handleScanBarcode(trimmed);
+                    if (res.success) {
+                      setSearchBarcode('');
+                      return;
+                    }
+                  }
                   if (filteredProducts.length === 1) {
                     handleProductSelect(filteredProducts[0]);
                     setSearchBarcode('');
@@ -2234,6 +2702,23 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
         />
       )}
 
+      {/* Manajemen Antrean Transaksi Offline PWA */}
+      <OfflineQueueModal
+        isOpen={offlineQueueModalOpen}
+        onClose={() => setOfflineQueueModalOpen(false)}
+        outletId={activeOutlet?.id}
+        orderKind={offlineOrderKind}
+        isOnline={isOnline}
+        isSyncing={isSyncingQueue}
+        canDeleteEntry={['OWNER', 'ADMIN', 'SUPERVISOR'].includes(currentUserRole || activeUser?.role || '')}
+        onRetrySingle={handleRetrySingleOfflineOrder}
+        onRetryAll={handleSyncOfflineQueue}
+        onReprintReceipt={handleReprintOfflineOrder}
+        onQueueChanged={() => {
+          refreshOfflineQueueCount();
+        }}
+      />
+
       {/* Shift Management Modals */}
       <StartShiftModal
         isOpen={startShiftModalOpen}
@@ -2253,6 +2738,10 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
             onShiftClosed={() => {
               setCurrentShift(null);
               setCloseShiftModalOpen(false);
+              // Kunci terminal / logout otomatis setelah tutup shift agar kasir berikutnya wajib login dengan ID & PIN akunnya sendiri
+              if (onLogout && (currentUserRole === 'CASHIER' || activeUser?.role === 'CASHIER')) {
+                onLogout();
+              }
             }}
           />
           <XReportModal
@@ -2279,6 +2768,17 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
         }}
         product={selectedProductForModifier}
         onConfirm={handleConfirmModifier}
+      />
+
+      {/* Combo Slot Selection Modal (EPIC-29 Option 2) */}
+      <ComboSlotModal
+        isOpen={comboModalOpen}
+        onClose={() => {
+          setComboModalOpen(false);
+          setSelectedProductForCombo(null);
+        }}
+        product={selectedProductForCombo}
+        onConfirm={handleConfirmComboSlot}
       />
 
       {/* Supervisor Fees & Packaging Modals */}
@@ -2321,18 +2821,18 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
 
       {/* Modal Daftar Pesanan Meja QR (Kitchen & Pull to Cashier) */}
       {qrOrdersModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
-          <div className="w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh]">
-            <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-blue-900 text-white flex items-center justify-center shadow-xs">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
+          <div className="w-full max-w-2xl bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh]">
+            <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-blue-900 text-white flex items-center justify-center shadow-xs shrink-0">
                   <QrCode className="w-5 h-5" />
                 </div>
-                <div>
-                  <h3 className="font-extrabold text-blue-950 text-base">
+                <div className="min-w-0">
+                  <h3 className="font-extrabold text-blue-950 text-sm sm:text-base truncate">
                     Pesanan Masuk dari Meja QR
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-500 truncate">
                     Tarik pesanan meja pelanggan untuk proses pembayaran di kasir
                   </p>
                 </div>
@@ -2340,13 +2840,13 @@ export const PosTerminalView: React.FC<PosTerminalViewProps> = ({
               <button
                 type="button"
                 onClick={() => setQrOrdersModalOpen(false)}
-                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto flex-1 space-y-3">
+            <div className="p-4 sm:p-6 overflow-y-auto overscroll-contain flex-1 space-y-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
               {unpaidQrOrders.length === 0 ? (
                 <div className="text-center py-10 border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50 space-y-2">
                   <QrCode className="w-8 h-8 text-slate-300 mx-auto" />

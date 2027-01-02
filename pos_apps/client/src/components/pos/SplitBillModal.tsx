@@ -167,23 +167,23 @@ export const SplitBillModal: React.FC<SplitBillModalProps> = ({
                   {Array.from({ length: peopleCount }).map((_, i) => (
                     <div
                       key={i}
-                      className="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between"
+                      className="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between gap-2.5"
                     >
-                      <div className="flex items-center gap-2">
-                        <div className="w-6 h-6 rounded-full bg-blue-100 text-blue-900 font-bold text-xs flex items-center justify-center">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-6 h-6 rounded-full bg-blue-100 text-blue-900 font-bold text-xs flex items-center justify-center shrink-0">
                           {i + 1}
                         </div>
-                        <span className="text-xs font-bold text-slate-800">
+                        <span className="text-xs font-bold text-slate-800 truncate">
                           Tamu #{i + 1}
                         </span>
                       </div>
                       <button
                         type="button"
                         onClick={() => handlePayEqual(i + 1)}
-                        className="px-3 py-1.5 bg-blue-900 hover:bg-blue-800 text-white rounded-lg text-xs font-bold transition-all shadow-2xs flex items-center gap-1 active:scale-95"
+                        className="px-3 py-1.5 bg-blue-900 hover:bg-blue-800 text-white rounded-lg text-xs font-bold transition-all shadow-2xs flex items-center gap-1 active:scale-95 whitespace-nowrap shrink-0"
                       >
                         <span>Bayar (Rp {perPersonAmount.toLocaleString('id-ID')})</span>
-                        <ArrowRight className="w-3 h-3" />
+                        <ArrowRight className="w-3 h-3 shrink-0" />
                       </button>
                     </div>
                   ))}
@@ -206,13 +206,13 @@ export const SplitBillModal: React.FC<SplitBillModalProps> = ({
                     <div
                       key={idx}
                       onClick={() => toggleItemSelection(idx)}
-                      className={`p-2.5 rounded-lg flex items-center justify-between cursor-pointer transition-colors ${
+                      className={`p-2.5 rounded-lg flex items-center justify-between gap-2.5 cursor-pointer transition-colors ${
                         isSelected ? 'bg-blue-50/80' : 'hover:bg-slate-50'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
                         <div
-                          className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${
+                          className={`w-5 h-5 shrink-0 rounded-md border flex items-center justify-center transition-all ${
                             isSelected
                               ? 'bg-blue-900 border-blue-900 text-white'
                               : 'border-slate-300 bg-white'
@@ -220,16 +220,16 @@ export const SplitBillModal: React.FC<SplitBillModalProps> = ({
                         >
                           {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
                         </div>
-                        <div>
-                          <p className="text-xs font-bold text-slate-900">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 leading-snug break-words">
                             {item.quantity}x {item.product.name}
                           </p>
                           {item.itemNote && (
-                            <p className="text-[10px] text-slate-400">{item.itemNote}</p>
+                            <p className="text-[10px] text-slate-400 break-words">{item.itemNote}</p>
                           )}
                         </div>
                       </div>
-                      <span className="text-xs font-black text-slate-900">
+                      <span className="text-xs font-black text-slate-900 whitespace-nowrap shrink-0">
                         Rp {itemSubtotal.toLocaleString('id-ID')}
                       </span>
                     </div>
@@ -267,12 +267,12 @@ export const SplitBillModal: React.FC<SplitBillModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-3.5 sm:p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          <span className="text-[11px] text-slate-400">Pembayaran split bill tercatat pada struk</span>
+        <div className="p-3.5 sm:p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2.5 text-xs shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <span className="text-[11px] text-slate-400 min-w-0">Pembayaran split bill tercatat pada struk</span>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold rounded-xl transition-colors shadow-2xs cursor-pointer"
+            className="px-4 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold rounded-xl transition-colors shadow-2xs cursor-pointer whitespace-nowrap shrink-0"
           >
             Tutup
           </button>

@@ -1,10 +1,19 @@
 import type { Product } from './product';
+import type { ReceiptConfig } from './outlet';
 
 export interface CartItem {
-  cartItemId?: string; // unique key for items with different modifiers
+  cartItemId?: string; // unique key for items with different modifiers or multi-unit variants
   product: Product;
   quantity: number;
   discountAmount: number;
+  selectedVariant?: {
+    id: string;
+    name: string;
+    sku?: string;
+    barcode?: string | null;
+    price: number;
+    inventoryQuantityMultiplier?: number;
+  };
   selectedModifiers?: { groupName: string; option: any }[];
   itemNote?: string;
   customPrice?: number;
@@ -12,7 +21,7 @@ export interface CartItem {
 
 export type PaymentMethodType = 'CASH' | 'QRIS' | 'DEBIT' | 'CREDIT' | 'TRANSFER' | 'SPLIT' | 'DEBT';
 
-export type OrderChannel = 'DINE_IN' | 'TAKEAWAY' | 'QR_MENU' | 'GOFOOD' | 'GRABFOOD' | 'SHOPEEFOOD' | 'DELIVERY';
+export type OrderChannel = 'DINE_IN' | 'TAKEAWAY' | 'QR_MENU' | 'GOFOOD' | 'GRABFOOD' | 'SHOPEEFOOD' | 'DELIVERY' | 'DIRECT_STORE' | 'RETAIL';
 
 export const ORDER_CHANNEL_LABELS: Record<OrderChannel, { label: string; badge: string; color: string; bg: string }> = {
   DINE_IN: { label: 'Dine In', badge: 'Makan di Tempat', color: '#16a34a', bg: '#dcfce7' },
@@ -22,6 +31,8 @@ export const ORDER_CHANNEL_LABELS: Record<OrderChannel, { label: string; badge: 
   GRABFOOD: { label: 'GrabFood', badge: 'GrabFood Online', color: '#15803d', bg: '#bbf7d0' },
   SHOPEEFOOD: { label: 'ShopeeFood', badge: 'ShopeeFood Online', color: '#ea580c', bg: '#ffedd5' },
   DELIVERY: { label: 'Kurir / Delivery', badge: 'Antar Toko', color: '#2563eb', bg: '#dbeafe' },
+  DIRECT_STORE: { label: 'Drop-off Toko', badge: 'Drop-off Toko', color: '#0284c7', bg: '#e0f2fe' },
+  RETAIL: { label: 'Penjualan Toko', badge: 'Kasir Retail', color: '#1e3a8a', bg: '#dbeafe' },
 };
 
 export interface PaymentPayload {
@@ -43,6 +54,7 @@ export interface CheckoutPayload {
     notes?: string;
   }[];
   channel?: OrderChannel | string;
+  orderType?: 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY' | 'RETAIL';
   tableNumber?: string;
   onlineOrderId?: string;
   notes?: string;
@@ -64,6 +76,7 @@ export interface CheckoutPayload {
   dueDate?: string;
   debtNotes?: string;
   offlineReferenceId?: string;
+  clientRequestId?: string;
 }
 
 export interface OrderItem {
@@ -156,19 +169,7 @@ export interface Order {
     name: string;
     address: string | null;
     phone: string | null;
-    receiptConfig?: {
-      paperSize: '58mm' | '80mm';
-      footerText?: string;
-      showQueueNumber?: boolean;
-      showWatermark?: boolean;
-      whatsappConfig?: {
-        enabled?: boolean;
-        apiKey?: string;
-        senderNumber?: string;
-        usePlatformGateway?: boolean;
-        usePlatformFallback?: boolean;
-      };
-    } | null;
+    receiptConfig?: ReceiptConfig | null;
   };
   cashier?: {
     id?: string;
@@ -178,12 +179,18 @@ export interface Order {
 }
 
 export interface HoldOrderItem {
+  cartItemId?: string;
   productId: string;
   name: string;
   quantity: number;
   unitPrice: number;
+  customPrice?: number;
   discountAmount?: number;
+  itemNote?: string;
   note?: string;
+  selectedVariant?: CartItem['selectedVariant'];
+  selectedModifiers?: CartItem['selectedModifiers'];
+  selectedBundleItemIds?: string[];
 }
 
 export interface HoldOrder {
@@ -216,6 +223,8 @@ export interface OpenTabOrderItem {
   discountAmount?: number;
   subtotal: number;
   notes?: string | null;
+  modifiers?: any[];
+  modifiersSnapshot?: any[];
 }
 
 export interface OpenTabOrder {
@@ -251,6 +260,7 @@ export interface OpenTabPayload {
     notes?: string;
   }[];
   channel?: OrderChannel | string;
+  orderType?: 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY' | 'RETAIL';
   tableNumber?: string;
   customerName?: string;
   customerPhone?: string;

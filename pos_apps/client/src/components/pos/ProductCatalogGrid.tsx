@@ -59,9 +59,12 @@ export const ProductCatalogGrid: React.FC<ProductCatalogGridProps> = ({
               : 0;
             const discountedPrice = Math.max(0, price - promoDisc);
             const hasModifiers = (product.modifiers?.length || 0) > 0;
-            const isComposite = product.productType === 'COMPOSITE' || product.hasStock === false;
+            const isBundle = Boolean(product.isBundle || (product.bundleItems && product.bundleItems.length > 0));
+            const hasPriceTiers = Boolean(product.priceTiers && product.priceTiers.length > 0);
+            const isCompositeRecipe = !isBundle && product.hasStock === false;
+            const hasBundleStockLimit = isBundle && product.bundleLimitStock !== null && product.bundleLimitStock !== undefined;
             const stock = product.stock ?? 0;
-            const isUnlimited = isComposite || stock >= 99999;
+            const isUnlimited = isCompositeRecipe || (isBundle && !hasBundleStockLimit) || stock >= 99999;
             const isOutOfStock = !isUnlimited && stock <= 0;
             const inCartQty = cartProductQuantities?.get(product.id) || 0;
 
@@ -115,6 +118,18 @@ export const ProductCatalogGrid: React.FC<ProductCatalogGridProps> = ({
                           Promo {itemPromo.discountType === 'PERCENTAGE' ? `-${itemPromo.discountValue}%` : `-Rp ${itemPromo.discountValue.toLocaleString('id-ID')}`}
                         </span>
                       )}
+                      {isBundle && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 shadow-2xs">
+                          {product.bundleSlotsCount && product.bundleSlotsCount > 0
+                            ? `✨ Kombo (${product.bundleSlotsCount} Pilihan)`
+                            : `📦 Paket ${product.bundleItems && product.bundleItems.length > 0 ? `(${product.bundleItems.length})` : ''}`}
+                        </span>
+                      )}
+                      {hasPriceTiers && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 shadow-2xs">
+                          🏷️ Grosir
+                        </span>
+                      )}
                       {hasModifiers && (
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 border border-violet-200 shadow-2xs">
                           <Layers className="w-2.5 h-2.5" />
@@ -152,7 +167,30 @@ export const ProductCatalogGrid: React.FC<ProductCatalogGridProps> = ({
                       </p>
                     )}
                     <p className={`text-[10px] font-medium ${isOutOfStock ? 'text-rose-600 font-bold' : 'text-slate-500'}`}>
-                      {isUnlimited ? (isComposite ? 'Tersedia (Olahan F&B)' : 'Tersedia') : isOutOfStock ? 'Stok Habis (0)' : `Stok: ${stock}`}
+                      {isBundle ? (
+                        hasBundleStockLimit ? (
+                          isOutOfStock ? (
+                            `Habis (${product.bundleBottleneckItem || 'Komponen'})`
+                          ) : (
+                            <span>
+                              Stok: <strong className="text-purple-700 font-bold">{stock} Paket</strong>
+                              {product.bundleBottleneckItem && (
+                                <span className="text-[9px] text-slate-400 block sm:inline sm:ml-1">
+                                  (Batas: {product.bundleBottleneckItem})
+                                </span>
+                              )}
+                            </span>
+                          )
+                        ) : (
+                          'Tersedia (Olahan Dapur)'
+                        )
+                      ) : isUnlimited ? (
+                        isCompositeRecipe ? 'Tersedia (Olahan F&B)' : 'Tersedia'
+                      ) : isOutOfStock ? (
+                        'Stok Habis (0)'
+                      ) : (
+                        `Stok: ${stock}`
+                      )}
                     </p>
                   </div>
                   <button
@@ -175,10 +213,10 @@ export const ProductCatalogGrid: React.FC<ProductCatalogGridProps> = ({
     );
   }
 
-  // Grid View (Default) - Proportional Grid Layout
+  // Grid View (Default) - Proportional 1:1 Square Grid Layout (Auto-Fill anti-gepeng)
   return (
     <div className="flex-1 overflow-y-auto pr-1">
-      <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5 sm:gap-3.5">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,145px),1fr))] gap-2.5 sm:gap-3.5">
         {products.map((product) => {
           const price = product.price || product.basePrice || 0;
           const itemPromo = activeItemDiscounts?.find((d) => d.productId === product.id && !d.variantId);
@@ -189,9 +227,12 @@ export const ProductCatalogGrid: React.FC<ProductCatalogGridProps> = ({
             : 0;
           const discountedPrice = Math.max(0, price - promoDisc);
           const hasModifiers = (product.modifiers?.length || 0) > 0;
-          const isComposite = product.productType === 'COMPOSITE' || product.hasStock === false;
+          const isBundle = Boolean(product.isBundle || (product.bundleItems && product.bundleItems.length > 0));
+          const hasPriceTiers = Boolean(product.priceTiers && product.priceTiers.length > 0);
+          const isCompositeRecipe = !isBundle && product.hasStock === false;
+          const hasBundleStockLimit = isBundle && product.bundleLimitStock !== null && product.bundleLimitStock !== undefined;
           const stock = product.stock ?? 0;
-          const isUnlimited = isComposite || stock >= 99999;
+          const isUnlimited = isCompositeRecipe || (isBundle && !hasBundleStockLimit) || stock >= 99999;
           const isOutOfStock = !isUnlimited && stock <= 0;
           const inCartQty = cartProductQuantities?.get(product.id) || 0;
 
@@ -212,7 +253,7 @@ export const ProductCatalogGrid: React.FC<ProductCatalogGridProps> = ({
               }`}
             >
               {/* Product Visual / Image */}
-              <div className="w-full h-28 sm:h-32 rounded-xl bg-slate-100 flex items-center justify-center overflow-hidden relative border border-slate-200/70 shrink-0">
+              <div className="w-full aspect-square rounded-xl bg-slate-100 flex items-center justify-center overflow-hidden relative border border-slate-200/70 shrink-0">
                 {product.imageUrl ? (
                   <img
                     src={product.imageUrl}
@@ -280,6 +321,22 @@ export const ProductCatalogGrid: React.FC<ProductCatalogGridProps> = ({
                 <h4 className="text-[11px] sm:text-xs font-bold text-slate-900 line-clamp-2 leading-snug group-hover:text-blue-900 transition-colors" style={{ minHeight: '2rem' }}>
                   {product.name}
                 </h4>
+                {(isBundle || hasPriceTiers) && (
+                  <div className="flex items-center gap-1 flex-wrap mt-0.5">
+                    {isBundle && (
+                      <span className="inline-flex items-center text-[9px] font-black px-1.5 py-0.2 rounded bg-purple-50 text-purple-700 border border-purple-200">
+                        {product.bundleSlotsCount && product.bundleSlotsCount > 0
+                          ? `✨ Kombo (${product.bundleSlotsCount} Pilihan)`
+                          : `📦 Paket ${product.bundleItems && product.bundleItems.length > 0 ? `(${product.bundleItems.length})` : ''}`}
+                      </span>
+                    )}
+                    {hasPriceTiers && (
+                      <span className="inline-flex items-center text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                        🏷️ Grosir
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Harga & Tombol Tambah */}
@@ -309,7 +366,26 @@ export const ProductCatalogGrid: React.FC<ProductCatalogGridProps> = ({
                       </span>
                     </p>
                   )}
-                  {isUnlimited ? (
+                  {isBundle ? (
+                    hasBundleStockLimit ? (
+                      isOutOfStock ? (
+                        <span className="inline-flex items-center gap-1 text-[9px] text-rose-600 font-bold mt-1 truncate">
+                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+                          Habis ({product.bundleBottleneckItem || 'Komponen'})
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[9px] text-purple-700 font-semibold mt-1 truncate" title={product.bundleBottleneckItem ? `Dibatasi oleh stok ${product.bundleBottleneckItem}` : undefined}>
+                          <span className="w-1.5 h-1.5 rounded-full bg-purple-500 shrink-0" />
+                          Stok: {stock} Paket
+                        </span>
+                      )
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[9px] text-emerald-700 font-semibold mt-1 truncate">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                        Paket Siap Saji
+                      </span>
+                    )
+                  ) : isUnlimited ? (
                     <span className="inline-flex items-center gap-1 text-[9px] text-emerald-700 font-semibold mt-1 truncate">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                       Siap Saji

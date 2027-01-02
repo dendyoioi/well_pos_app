@@ -298,31 +298,31 @@ export const OnDemandFeesPickerModal: React.FC<OnDemandFeesPickerModalProps> = (
         </div>
 
         {/* Footer Actions */}
-        <div className="p-4 sm:p-5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          <div className="flex items-center gap-3">
+        <div className="p-4 sm:p-5 border-t border-slate-200 bg-slate-50 flex items-center justify-between flex-wrap gap-2.5 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
             <button
               type="button"
               disabled={totalItemCount === 0}
               onClick={handleReset}
-              className="text-xs font-bold text-slate-500 hover:text-rose-600 disabled:opacity-30 flex items-center gap-1 transition-colors"
+              className="text-xs font-bold text-slate-500 hover:text-rose-600 disabled:opacity-30 flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
               <span>Reset (0)</span>
             </button>
 
             {totalItemCount > 0 && (
-              <div className="text-xs text-slate-700">
+              <div className="text-xs text-slate-700 min-w-0 whitespace-nowrap">
                 <span className="font-bold text-blue-950">{totalItemCount} item</span> (Rp{' '}
                 {totalAmount.toLocaleString('id-ID')})
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0 ml-auto">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors"
+              className="px-3.5 sm:px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
             >
               Batal
             </button>
@@ -330,9 +330,9 @@ export const OnDemandFeesPickerModal: React.FC<OnDemandFeesPickerModalProps> = (
             <button
               type="button"
               onClick={handleSave}
-              className="px-5 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs sm:text-sm font-extrabold flex items-center gap-1.5 shadow-md shadow-blue-900/20 active:scale-98 transition-all"
+              className="px-4 sm:px-5 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs sm:text-sm font-extrabold flex items-center gap-1.5 shadow-md shadow-blue-900/20 active:scale-98 transition-all whitespace-nowrap shrink-0"
             >
-              <Check className="w-4 h-4" />
+              <Check className="w-4 h-4 shrink-0" />
               <span>Terapkan ke Keranjang</span>
             </button>
           </div>

@@ -64,8 +64,9 @@ Meskipun User **lupa** mengetik tag `[DOC]`, jika User memberikan instruksi yang
 
 AI Agent **DILARANG KERAS** melakukan hal-hal berikut di repositori ini:
 
-1. ❌ **DILARANG Mengubah Styling ke TailwindCSS**:
-   - Frontend Well POS murni menggunakan **Vanilla CSS** (`index.css`) dengan curated clean classes. Jangan menginstal, menyarankan, atau menginjeksi utility-classes TailwindCSS tanpa izin tertulis eksplisit.
+1. 🎨 **STANDAR STYLING: TAILWIND CSS v3 + CURATED CLEAN CLASSES (`index.css`)**:
+   - Frontend Well POS menggunakan kombinasi **Tailwind CSS v3** untuk utility layout/spacing/responsif dan curated custom classes di **`index.css`** (clean white-blue palette, soft subtle shadows).
+   - DILARANG menginstal library styling CSS-in-JS eksternal baru (seperti Styled Components, Emotion, Bootstrap, atau Chakra UI) yang membebani bundle size dan merusak konsistensi desain.
 2. ❌ **DILARANG Membuat Modal Bertumpuk (Zero Stacked Modals Policy)**:
    - Jangan pernah menampilkan pop-up modal di atas modal lain. Alur kerja multi-step atau wizard kompleks wajib menggunakan antarmuka layar penuh (seperti `FullScreenStoreWizard.tsx`) atau layout tab terpisah.
 3. ❌ **DILARANG Memasukkan Hardcoded Tenant Fallback**:
@@ -90,6 +91,7 @@ AI Agent **DILARANG KERAS** melakukan hal-hal berikut di repositori ini:
    - **Render 750h Limit & Cold Start**: Render Free Tier memiliki batas 750 jam/bulan per akun dan dapat mengalami cold start (~50 detik) jika pinger cron GitHub Actions tertunda. Dilarang menambah web service gratis lain di akun Render yang sama agar kuota tidak habis di pertengahan bulan.
    - **Pemisahan Environment & CI/CD Kanonikal (DEV vs PROD)**:
      - **DEV Environment (`beta.wellpos.id`)**: Terikat secara ketat ke branch **`dev`** di GitHub. Frontend di Vercel (`well-pos-app`, domain primer: `beta.wellpos.id`, alias: `well-pos-app.vercel.app`), Backend di Render (`wellpos-api-dev.onrender.com`), dan Database di Supabase SG (`izzcirbofftkprrtpqae`). Setiap `git push origin dev` otomatis merilis ke environment dev ini.
+       * *Kebijakan Kuota CDN Vercel & Direct API*: Vercel Hobby dibatasi 1.000.000 CDN requests/bulan. Seluruh panggilan API wajib diarahkan langsung ke backend Render (`https://wellpos-api-dev.onrender.com`) via CORS melalui resolver `apiBase.ts`, BUKAN melalui reverse proxy `vercel.json` (`/api/(.*)`). Seluruh background polling wajib diproteksi Page Visibility API (`if (document.hidden) return;`).
      - **PRODUCTION Environment (`wellpos.id`)**: Terikat secara ketat ke branch **`main`** di GitHub. Berjalan di atas infrastruktur mandiri Google Cloud Platform (GCP) Compute Engine `e2-micro` + Cloudflare Tunnel + PostgreSQL lokal VM GCP (Rp 0 Always Free). Rilis ke `main` dikelola melalui Pull Request terkontrol.
 10. 📱 **WAJIB Menggunakan Pola Kanonikal Modal Form Responsif & PWA (Anti-Unscrollable & Sticky Footer)**:
     - Seluruh modal input/form wajib menggunakan bottom-sheet mobile: `items-end sm:items-center p-0 sm:p-4`, `rounded-t-3xl sm:rounded-3xl`, dan `max-h-[92dvh] sm:max-h-[90vh]`.
@@ -114,12 +116,26 @@ AI Agent **DILARANG KERAS** melakukan hal-hal berikut di repositori ini:
     - Kartu metrik transaksi **Tunai (Cash)** dan **QRIS Non-Tunai** wajib sinkron 1:1 dengan jumlah baris yang berstatus pembayaran tersebut pada tabel transaksi.
     - **Mandatory Automation Check**: Setiap sesi regression testing (`npm run test:smoke` Step 3.5) wajib memverifikasi konsistensi metrik dan anti-falsifikasi metode pembayaran ini.
 15. 🔒 **INTEGRITAS TUTUP SHIFT (LOCK ON UNPAID ORDERS) & VISIBILITAS KASIR TRANSAKSI**:
-    - **Larangan Tutup Shift dengan Tagihan Menggantung**: Kasir **DILARANG KERAS** menutup shift jika masih terdapat tagihan berstatus `paymentStatus === 'UNPAID'` (Open Tab / Tagihan Meja Aktif). Sistem backend wajib menolak request `POST /api/shifts/close` dengan HTTP 400 `UNPAID_ORDERS_REMAINING`, dan antarmuka kasir wajib menampilkan daftar nomor invoice yang belum lunas.
+    - **Larangan Tutup Shift dengan Tagihan Menggantung (F&B / Retail)**: Kasir F&B/Retail **DILARANG KERAS** menutup shift jika masih terdapat tagihan berstatus `paymentStatus === 'UNPAID'` (Open Tab / Tagihan Meja Aktif). Sistem backend wajib menolak request `POST /api/shifts/close` dengan HTTP 400 `UNPAID_ORDERS_REMAINING`, dan antarmuka kasir wajib menampilkan daftar nomor invoice yang belum lunas.
+    - **Pengecualian Vertikal Laundry**: Untuk outlet binatu/laundry (`industries` memuat `LAUNDRY`), kasir diperbolehkan menutup shift harian meskipun terdapat cucian berstatus `UNPAID` atau `PARTIALLY_PAID` (Down Payment / DP) yang masih diproses/di rak. Sistem backend mengizinkan tutup shift dan otomatis mencantumkan ringkasan piutang aktif tersebut pada slip Z-Report.
     - **Visibilitas Akuntabilitas Kasir**: Riwayat transaksi kasir wajib memuat kolom **Kasir** (`order.cashier.name`) secara eksplisit di desktop dan mobile agar mempermudah proses audit dan investigasi selisih kas.
     - **Mandatory Automation Check**: Terverifikasi secara permanen pada `npm run test:smoke` (Step 3.6).
 16. 🔄 **KEBIJAKAN ZERO REDUNDANT REFRESH BUTTON (ANTI-TOMBOL REFRESH MANDIRI)**:
     - **DILARANG KERAS** menambahkan tombol reload / muat ulang mandiri (`<RefreshCw />`, tombol "Muat Ulang", dsb) di header view, toolbar, samping search bar, atau card data.
     - **Alasan & Kebijakan Operasional**: Well POS adalah aplikasi modern yang secara otomatis memuat ulang data saat navigasi/tab berpindah, setelah aksi simpan/ubah/hapus berhasil, serta mendukung gestur native `<PullToRefresh />` pada perangkat mobile. Keberadaan tombol refresh terpisah merusak keseimbangan tata letak tombol aksi utama, mengurangi ruang layar mobile yang berharga, dan membingungkan kasir/owner.
+17. 🧼 **UI HYGIENE: ZERO DOUBLE-ICON, KONSISTENSI BRAND COLOR & CUSTOM SELECT CHEVRON**:
+    - **ZERO DOUBLE ICON + SIMBOL TEKS**: Jika tombol sudah memiliki ikon Lucide (mis. `<Plus />`, `<Trash2 />`, `<Check />`, `<Search />`), **DILARANG KERAS** menulis ulang simbol/karakter teks serupa di dalam label `<span>` (contoh terlarang: `<Plus /><span>+ Drop-off</span>` atau `<Plus /><span>+ Terima Cucian</span>`). Wajib tulis teks bersih: `<Plus /><span>Drop-off</span>` atau `<Plus /><span>Terima Cucian</span>`.
+    - **KONSISTENSI PALET WARNA BRAND (DEEP NAVY `blue-900`)**: **DILARANG** menggunakan warna biru cerah acak (`bg-blue-500`, `bg-blue-600`, `bg-sky-500`) untuk tombol aksi primer. Gunakan Deep Navy resmi Well POS (`bg-blue-900 hover:bg-blue-800 text-white`), atau jika berada di atas kartu gelap (`bg-blue-950`/`slate-900`), gunakan tombol kontras bersih `bg-white text-blue-950 hover:bg-blue-50` (atau `bg-emerald-600` khusus aksi konfirmasi sukses/bayar).
+    - **WAJIB CUSTOM SELECT CHEVRON (ANTI-CHEVRON MEPET)**: **DILARANG** merender elemen `<select>` dengan panah native browser yang menempel ke border kanan. Setiap `<select>` wajib dibungkus `<div className="relative">`, memakai kelas `appearance-none pr-10` (padding kanan lega), dan merender ikon `<ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />`.
+18. 🆔 **STANDAR KANONIKAL ID STAFF 5-DIGIT NUMERIK & KELOLA STAF (ZERO ALPHANUMERIC LEGACY DRIFT)**:
+    - **Format Wajib 5-Digit Numerik (`^\d{5}$`)**: Seluruh kode staf (`User.userCode`) yang dibuat melalui onboarding, registrasi, Manajemen Staf (`UsersView`), Dual-Write, maupun seeder WAJIB tepat **5 digit angka** karena Numpad Terminal Kasir & Pairing Perangkat (`LoginPage` / `PinNumpad`) bersifat murni numerik 0–9.
+    - **Rentang Peran Kanonikal (`pos_apps/server/src/utils/staffCode.util.ts`)**:
+      - `OWNER` / `ADMIN` : `00001` – `09999`
+      - `CASHIER`         : `10001` – `49999`
+      - Peran lainnya (`SUPERVISOR`, `KITCHEN`, `WAITER`, `WAREHOUSE`, custom) : `50001` – `99999`
+    - **Single Source of Truth**: DILARANG menduplikasi logika generator `userCode` atau menulis string alfanumerik (`SPV-xxx`, `KSR-xxx`, `OWN001`, `OWN-SIM-01`) di controller onboarding, seeder, maupun service baru di seluruh vertikal (F&B, Retail, Laundry, atau layanan baru apa pun). Selalu gunakan `generateNextStaffCode` / `pickNextStaffCodeFromSet` / `STAFF_CODE_REGEX` dari `staffCode.util.ts`.
+    - **Keamanan Edit Akun Lama (Graceful Legacy Handling)**: Form edit di `UsersView` dan endpoint `PUT /api/users/:id` dilarang memblokir penyimpanan profil (nama, email, peran, PIN, status) milik akun lama berformat alfanumerik apabila `userCode` tidak diubah; validasi `/^\d{5}$/` tetap ketat saat `CREATE` atau ketika `userCode` diubah, dan UI wajib menyediakan tombol migrasi cepat **"Buat 5-Digit"**.
+    - **Autentikasi Endpoint `GET /api/auth/paired-cashiers`**: Tetap wajib terautentikasi (Bearer JWT Backoffice atau `X-Pairing-Token` bertanda tangan JWT dari `pair-device`), tidak pernah terbuka tanpa token, dan header wajib dikirim oleh klien (`api.ts`).
 
 ---
 

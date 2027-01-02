@@ -103,21 +103,47 @@ class PwaService {
   }
 
   /**
-   * Registrasi Service Worker di background
+   * Registrasi Service Worker di background (hanya di production; nonaktif & auto-clean di Vite dev)
    */
   public registerServiceWorker() {
-    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker
-          .register('/sw.js')
-          .then((registration) => {
-            console.log('[PWA] Service Worker terdaftar dengan scope:', registration.scope);
-          })
-          .catch((err) => {
-            console.warn('[PWA] Service Worker gagal terdaftar:', err);
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+
+    if (import.meta.env.DEV) {
+      // Hapus Service Worker & cache SW lama di localhost dev agar Vite pre-bundle (?v=...) tidak pernah bentrok
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((registrations) => {
+          registrations.forEach((reg) => {
+            reg.unregister().catch(() => {});
           });
-      });
+        })
+        .catch(() => {});
+
+      if ('caches' in window) {
+        caches
+          .keys()
+          .then((keys) => {
+            keys
+              .filter((k) => k.startsWith('wellpos-cache'))
+              .forEach((k) => {
+                caches.delete(k).catch(() => {});
+              });
+          })
+          .catch(() => {});
+      }
+      return;
     }
+
+    window.addEventListener('load', () => {
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then((registration) => {
+          console.log('[PWA] Service Worker terdaftar dengan scope:', registration.scope);
+        })
+        .catch((err) => {
+          console.warn('[PWA] Service Worker gagal terdaftar:', err);
+        });
+    });
   }
 }
 

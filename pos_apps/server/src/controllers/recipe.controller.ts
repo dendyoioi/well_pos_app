@@ -323,15 +323,16 @@ export const getInventoryItemsForRecipe = async (req: Request, res: Response) =>
     }
 
     const filter = (req.query.filter as string) || 'raw_only';
+    const usageTypeFilter = (req.query.usageType as string) || undefined;
     const whereClause: any = { tenantId, isActive: true };
 
-    if (filter === 'raw_only') {
-      // Isolasi ketat: HANYA bahan baku mentah dapur & kemasan (tidak terikat ke varian produk menu olahan/ritel)
-      whereClause.variants = {
-        none: {},
-      };
+    if (usageTypeFilter && ['RAW_MATERIAL', 'FINISHED_GOOD', 'BOTH', 'SUPPLY'].includes(usageTypeFilter)) {
+      whereClause.usageType = usageTypeFilter;
+    } else if (filter === 'raw_only') {
+      // Hanya item yang ditandai sebagai Bahan Baku atau Keduanya (Hybrid)
+      whereClause.usageType = { in: ['RAW_MATERIAL', 'BOTH'] };
     } else if (filter === 'exclude_composite') {
-      // Menolak produk olahan F&B dapur (COMPOSITE), tetapi mengizinkan barang ritel jika diperlukan
+      // Menolak produk olahan F&B dapur (COMPOSITE), mengizinkan bahan baku, barang dagang, hybrid & perlengkapan
       whereClause.variants = {
         none: {
           product: {
@@ -348,8 +349,24 @@ export const getInventoryItemsForRecipe = async (req: Request, res: Response) =>
         itemCode: true,
         name: true,
         canonicalUom: true,
+        purchaseUom: true,
+        purchaseConversionFactor: true,
         averageCost: true,
         reorderPoint: true,
+        usageType: true,
+        variants: {
+          select: {
+            id: true,
+            product: {
+              select: {
+                id: true,
+                name: true,
+                type: true,
+              },
+            },
+          },
+          take: 1,
+        },
       },
       orderBy: { name: 'asc' },
     });
@@ -459,6 +476,26 @@ export const getInventoryItemsForRecipe = async (req: Request, res: Response) =>
           const relevantItemIds = new Set<string>();
           outletRecipeItems.forEach((ri) => relevantItemIds.add(ri.inventoryItemId));
 
+          // Tambahkan item yang terhubung ke produk aktif di outlet ini
+          const outletProductVariants = await prisma.productVariant.findMany({
+            where: {
+              tenantId,
+              inventoryItemId: { not: null },
+              product: {
+                outletProducts: {
+                  some: {
+                    outletId,
+                    isAvailable: true,
+                  },
+                },
+              },
+            },
+            select: { inventoryItemId: true },
+          });
+          outletProductVariants.forEach((pv) => {
+            if (pv.inventoryItemId) relevantItemIds.add(pv.inventoryItemId);
+          });
+
           // Tambahkan bahan baku yang memiliki saldo stok fisik di toko
           balancesMap.forEach((qty, itemId) => {
             if (qty > 0) relevantItemIds.add(itemId);
@@ -477,8 +514,15 @@ export const getInventoryItemsForRecipe = async (req: Request, res: Response) =>
         itemCode: it.itemCode,
         name: it.name,
         canonicalUom: it.canonicalUom,
+        purchaseUom: it.purchaseUom,
+        purchaseConversionFactor: Number(it.purchaseConversionFactor || 1),
         averageCost: Number(it.averageCost || 0),
         reorderPoint: Number((it as any).reorderPoint || 0),
+        usageType: (it as any).usageType || 'RAW_MATERIAL',
+        isLinkedToProduct: (it as any).variants?.length > 0,
+        linkedProductId: (it as any).variants?.[0]?.product?.id ?? null,
+        linkedProductName: (it as any).variants?.[0]?.product?.name ?? null,
+        linkedProductType: (it as any).variants?.[0]?.product?.type ?? null,
         stock: balancesMap.get(it.id) ?? 0,
         warehouseStock: warehouseBalancesMap.get(it.id) ?? 0,
         warehouseId: outletInfo?.warehouseId ?? null,
@@ -497,14 +541,30 @@ export const getInventoryItemsForRecipe = async (req: Request, res: Response) =>
   }
 };
 
+const INVENTORY_USAGE_TYPES = ['RAW_MATERIAL', 'FINISHED_GOOD', 'BOTH', 'SUPPLY'] as const;
+
 const createInventoryItemSchema = z.object({
-  name: z.string().min(2, 'Nama bahan baku minimal 2 karakter'),
+  name: z.string().min(2, 'Nama item persediaan minimal 2 karakter'),
   itemCode: z.string().optional(),
   canonicalUom: z.string().min(1, 'Satuan ukur wajib diisi'),
+  purchaseUom: z.string().optional().nullable(),
+  purchaseConversionFactor: z.number().min(0.0001, 'Faktor konversi minimal 0.0001').default(1),
   averageCost: z.number().min(0).default(0),
   reorderPoint: z.number().min(0).default(0),
+  usageType: z.enum(INVENTORY_USAGE_TYPES).default('RAW_MATERIAL'),
   initialStock: z.number().min(0).default(0),
   outletId: z.string().uuid().optional(),
+});
+
+const updateInventoryItemSchema = z.object({
+  name: z.string().min(2, 'Nama item persediaan minimal 2 karakter').optional(),
+  itemCode: z.string().optional(),
+  canonicalUom: z.string().min(1).optional(),
+  purchaseUom: z.string().optional().nullable(),
+  purchaseConversionFactor: z.number().min(0.0001).optional(),
+  averageCost: z.number().min(0).optional(),
+  reorderPoint: z.number().min(0).optional(),
+  usageType: z.enum(INVENTORY_USAGE_TYPES).optional(),
 });
 
 /**
@@ -529,12 +589,20 @@ export const createInventoryItem = async (req: Request, res: Response) => {
       });
     }
 
-    const { name, canonicalUom, averageCost, reorderPoint, initialStock, outletId } = parseResult.data;
+    const { name, canonicalUom, purchaseUom, purchaseConversionFactor, averageCost, reorderPoint, usageType, initialStock, outletId } = parseResult.data;
 
     let itemCode = parseResult.data.itemCode?.trim();
     if (!itemCode) {
       const count = await prisma.inventoryItem.count({ where: { tenantId } });
-      itemCode = `RAW-${String(count + 1).padStart(3, '0')}`;
+      const prefix =
+        usageType === 'FINISHED_GOOD'
+          ? 'FG'
+          : usageType === 'BOTH'
+          ? 'HYB'
+          : usageType === 'SUPPLY'
+          ? 'SUP'
+          : 'RAW';
+      itemCode = `${prefix}-${String(count + 1).padStart(3, '0')}`;
     }
 
     const newItem = await prisma.inventoryItem.create({
@@ -542,9 +610,12 @@ export const createInventoryItem = async (req: Request, res: Response) => {
         tenantId,
         itemCode,
         name,
-        canonicalUom: canonicalUom.toUpperCase(),
+        canonicalUom: canonicalUom.toUpperCase().trim(),
+        purchaseUom: purchaseUom ? purchaseUom.toUpperCase().trim() : null,
+        purchaseConversionFactor: purchaseConversionFactor || 1,
         averageCost,
         reorderPoint,
+        usageType,
         isActive: true,
       },
     });
@@ -602,14 +673,87 @@ export const createInventoryItem = async (req: Request, res: Response) => {
         itemCode: newItem.itemCode,
         name: newItem.name,
         canonicalUom: newItem.canonicalUom,
+        purchaseUom: newItem.purchaseUom,
+        purchaseConversionFactor: Number(newItem.purchaseConversionFactor),
         averageCost: Number(newItem.averageCost),
         reorderPoint: Number(newItem.reorderPoint),
+        usageType: newItem.usageType,
         stock: initialStock,
       },
-      message: 'Bahan baku berhasil didaftarkan',
+      message: 'Item persediaan berhasil didaftarkan',
     });
   } catch (error: any) {
     console.error('Error saat membuat master bahan baku:', error);
     return res.status(500).json({ status: 'error', message: error.message || 'Gagal mendaftarkan bahan baku' });
+  }
+};
+
+/**
+ * Memperbarui master bahan baku
+ * @route PUT /api/recipes/inventory-items/:id
+ */
+export const updateInventoryItem = async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user;
+    const tenantId = user?.tenantId;
+    const { id } = req.params;
+
+    if (!tenantId) {
+      return res.status(400).json({ status: 'error', message: 'Konteks tenant tidak ditemukan' });
+    }
+
+    const parseResult = updateInventoryItemSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Validasi input gagal',
+        errors: parseResult.error.flatten().fieldErrors,
+      });
+    }
+
+    const existing = await prisma.inventoryItem.findFirst({
+      where: { id, tenantId },
+    });
+    if (!existing) {
+      return res.status(404).json({ status: 'error', message: 'Bahan baku tidak ditemukan' });
+    }
+
+    const updateData: any = {};
+    if (parseResult.data.name !== undefined) updateData.name = parseResult.data.name.trim();
+    if (parseResult.data.itemCode !== undefined) updateData.itemCode = parseResult.data.itemCode.trim();
+    if (parseResult.data.canonicalUom !== undefined) updateData.canonicalUom = parseResult.data.canonicalUom.toUpperCase().trim();
+    if (parseResult.data.purchaseUom !== undefined) {
+      updateData.purchaseUom = parseResult.data.purchaseUom ? parseResult.data.purchaseUom.toUpperCase().trim() : null;
+    }
+    if (parseResult.data.purchaseConversionFactor !== undefined) {
+      updateData.purchaseConversionFactor = parseResult.data.purchaseConversionFactor;
+    }
+    if (parseResult.data.averageCost !== undefined) updateData.averageCost = parseResult.data.averageCost;
+    if (parseResult.data.reorderPoint !== undefined) updateData.reorderPoint = parseResult.data.reorderPoint;
+    if (parseResult.data.usageType !== undefined) updateData.usageType = parseResult.data.usageType;
+
+    const updated = await prisma.inventoryItem.update({
+      where: { id },
+      data: updateData,
+    });
+
+    return res.status(200).json({
+      status: 'success',
+      data: {
+        id: updated.id,
+        itemCode: updated.itemCode,
+        name: updated.name,
+        canonicalUom: updated.canonicalUom,
+        purchaseUom: updated.purchaseUom,
+        purchaseConversionFactor: Number(updated.purchaseConversionFactor),
+        averageCost: Number(updated.averageCost),
+        reorderPoint: Number(updated.reorderPoint),
+        usageType: updated.usageType,
+      },
+      message: 'Item persediaan berhasil diperbarui',
+    });
+  } catch (error: any) {
+    console.error('Error saat memperbarui bahan baku:', error);
+    return res.status(500).json({ status: 'error', message: error.message || 'Gagal memperbarui bahan baku' });
   }
 };

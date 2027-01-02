@@ -25,14 +25,19 @@ import {
   Receipt,
   Clock,
   ChevronDown,
+  Sliders,
 } from 'lucide-react';
-import { customerApi } from '../services/api';
+import { customerApi, api, authStorage } from '../services/api';
 import type { Customer, CustomerFormData, CustomerSummaryStats, CustomerPointLedger } from '../types/customer';
 import type { Outlet } from '../types/outlet';
-import { WhatsAppInput, EmptyState, TableSkeleton } from '../components/ui';
+import { checkIsLaundry } from '../utils/businessType';
+import { WhatsAppInput, CurrencyInput, EmptyState, TableSkeleton } from '../components/ui';
 import { TablePagination } from '../components/TablePagination';
 import { useDialog } from '../context/DialogContext';
 import { CustomerDebtsTab } from '../components/CustomerDebtsTab';
+import { LaundryCustomerWinbackTab } from '../components/laundry/LaundryCustomerWinbackTab';
+import { CustomerPreferenceBadges } from '../components/laundry/CustomerPreferenceBadges';
+import { CustomerPreferenceModal } from '../components/laundry/CustomerPreferenceModal';
 
 interface CustomersViewProps {
   activeOutlet?: Outlet | null;
@@ -40,20 +45,28 @@ interface CustomersViewProps {
 
 export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) => {
   const dialog = useDialog();
-  const [activeSubTab, setActiveSubTab] = useState<'directory' | 'debts'>(() => {
+  const isLaundryMode = React.useMemo(() => {
+    return checkIsLaundry(activeOutlet, authStorage.getUser());
+  }, [activeOutlet]);
+
+  const [activeSubTab, setActiveSubTab] = useState<'directory' | 'debts' | 'winback'>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       if (params.get('subtab') === 'debts') return 'debts';
+      if (params.get('subtab') === 'winback') {
+        const isL = checkIsLaundry(activeOutlet, authStorage.getUser());
+        if (isL) return 'winback';
+      }
     }
     return 'directory';
   });
 
-  const handleSubTabChange = (tab: 'directory' | 'debts') => {
+  const handleSubTabChange = (tab: 'directory' | 'debts' | 'winback') => {
     setActiveSubTab(tab);
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
-      if (tab === 'debts') {
-        url.searchParams.set('subtab', 'debts');
+      if (tab === 'debts' || (tab === 'winback' && isLaundryMode)) {
+        url.searchParams.set('subtab', tab);
       } else {
         url.searchParams.delete('subtab');
       }
@@ -63,10 +76,16 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
   };
 
   useEffect(() => {
+    if (!isLaundryMode && activeSubTab === 'winback') {
+      handleSubTabChange('directory');
+    }
+  }, [isLaundryMode, activeSubTab]);
+
+  useEffect(() => {
     const checkSubTab = (e?: any) => {
       const sub = e?.detail || (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('subtab') : 'directory');
-      if (sub === 'debts') {
-        setActiveSubTab('debts');
+      if (sub === 'debts' || (sub === 'winback' && isLaundryMode)) {
+        setActiveSubTab(sub as any);
       } else {
         setActiveSubTab('directory');
       }
@@ -74,11 +93,13 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
     checkSubTab();
     window.addEventListener('popstate', checkSubTab);
     window.addEventListener('wellpos:subtab_change', checkSubTab);
+    window.addEventListener('customers-subtab', checkSubTab);
     return () => {
       window.removeEventListener('popstate', checkSubTab);
       window.removeEventListener('wellpos:subtab_change', checkSubTab);
+      window.removeEventListener('customers-subtab', checkSubTab);
     };
-  }, []);
+  }, [isLaundryMode]);
 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [summary, setSummary] = useState<CustomerSummaryStats | null>(null);
@@ -86,6 +107,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
   const [search, setSearch] = useState<string>('');
   const [sortBy, setSortBy] = useState<string>('createdAt');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [preferenceTarget, setPreferenceTarget] = useState<{ id: string; name: string; phone?: string | null } | null>(null);
 
   // Pagination State
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -98,13 +120,89 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
   const [isDetailModalOpen, setIsDetailModalOpen] = useState<boolean>(false);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [loadingDetail, setLoadingDetail] = useState<boolean>(false);
-  const [activeDetailTab, setActiveDetailTab] = useState<'orders' | 'points'>('orders');
+  const [activeDetailTab, setActiveDetailTab] = useState<'orders' | 'points' | 'laundry_wallet'>('orders');
   const [pointLedgers, setPointLedgers] = useState<CustomerPointLedger[]>([]);
   const [loadingPoints, setLoadingPoints] = useState<boolean>(false);
   const [isAdjustingPoints, setIsAdjustingPoints] = useState<boolean>(false);
   const [adjustDelta, setAdjustDelta] = useState<number>(0);
   const [adjustNotes, setAdjustNotes] = useState<string>('');
   const [savingAdjust, setSavingAdjust] = useState<boolean>(false);
+
+  // Modal Top-up Saldo/Kuota Laundry Pelanggan (Bagian B.6)
+  const [showLaundryTopupModal, setShowLaundryTopupModal] = useState(false);
+  const [topupType, setTopupType] = useState<'BALANCE' | 'QUOTA_KG'>('BALANCE');
+  const [topupAmount, setTopupAmount] = useState('100000');
+  const [topupBonusAmount, setTopupBonusAmount] = useState('0');
+  const [topupKg, setTopupKg] = useState('10');
+  const [topupQuotaBonusKg, setTopupQuotaBonusKg] = useState('0');
+  const [topupPricePaid, setTopupPricePaid] = useState('70000');
+  const [topupPaymentMethod, setTopupPaymentMethod] = useState<'CASH' | 'QRIS' | 'TRANSFER'>('CASH');
+  const [topupValidityDays, setTopupValidityDays] = useState<'30' | '60' | '90' | 'UNLIMITED'>('30');
+  const [submittingTopup, setSubmittingTopup] = useState(false);
+  const [depositConfig, setDepositConfig] = useState<{ packages: any[]; expiryPolicy: 'ACCUMULATE' | 'EXPIRE' }>({
+    packages: [],
+    expiryPolicy: 'ACCUMULATE',
+  });
+
+  // Aktivasi deposit saat pendaftaran pelanggan baru di Backoffice
+  const [activateDepositOnCreate, setActivateDepositOnCreate] = useState(false);
+  const [createDepositType, setCreateDepositType] = useState<'BALANCE' | 'QUOTA_KG'>('BALANCE');
+  const [createDepositAmount, setCreateDepositAmount] = useState<number>(100000);
+  const [createDepositBonusAmount, setCreateDepositBonusAmount] = useState<number>(0);
+  const [createDepositPricePaid, setCreateDepositPricePaid] = useState<number>(100000);
+  const [createDepositKg, setCreateDepositKg] = useState<number>(10);
+  const [createDepositQuotaBonusKg, setCreateDepositQuotaBonusKg] = useState<number>(0);
+  const [createDepositPaymentMethod, setCreateDepositPaymentMethod] = useState<'CASH' | 'QRIS' | 'TRANSFER'>('CASH');
+  const [createDepositValidityDays, setCreateDepositValidityDays] = useState<'30' | '60' | '90' | 'UNLIMITED'>('30');
+
+  const handleOpenTopupModal = async () => {
+    setShowLaundryTopupModal(true);
+    try {
+      const res = await api.getLaundryDepositConfig(activeOutlet?.id);
+      if (res.status === 'success' && res.data?.config) {
+        setDepositConfig(res.data.config);
+      }
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleProcessTopupCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCustomer) return;
+    try {
+      setSubmittingTopup(true);
+      const res = await api.topupCustomerLaundryWallet(selectedCustomer.id, {
+        type: topupType,
+        amount: topupType === 'BALANCE' ? Number(topupAmount) : undefined,
+        bonusAmount: topupType === 'BALANCE' && Number(topupBonusAmount) > 0 ? Number(topupBonusAmount) : undefined,
+        kg: topupType === 'QUOTA_KG' ? Number(topupKg) : undefined,
+        quotaBonusKg: topupType === 'QUOTA_KG' && Number(topupQuotaBonusKg) > 0 ? Number(topupQuotaBonusKg) : undefined,
+        pricePaid: topupType === 'QUOTA_KG' ? Number(topupPricePaid) : Number(topupPricePaid || topupAmount),
+        paymentMethod: topupPaymentMethod,
+        outletId: activeOutlet?.id,
+        validityDays: topupValidityDays !== 'UNLIMITED' ? Number(topupValidityDays) : undefined,
+        expiryPolicy: depositConfig.expiryPolicy,
+        notes: `Top-up Backoffice ${activeOutlet?.name || 'Toko'}`,
+      });
+
+      if (res.status === 'success') {
+        dialog.toast(res.message || 'Top-up saldo laundry berhasil dicatat!', 'success');
+        setShowLaundryTopupModal(false);
+        const resDetail = await customerApi.getCustomerById(selectedCustomer.id);
+        if (resDetail.status === 'success' && resDetail.data) {
+          setSelectedCustomer(resDetail.data);
+        }
+        fetchCustomers();
+      } else {
+        dialog.alert({ title: 'Gagal Top-up', message: res.message || 'Gagal memproses top-up', variant: 'danger' });
+      }
+    } catch (err: any) {
+      dialog.alert({ title: 'Kesalahan Sistem', message: err.message || 'Terjadi gangguan saat memproses top-up', variant: 'danger' });
+    } finally {
+      setSubmittingTopup(false);
+    }
+  };
 
   // Form State
   const [formData, setFormData] = useState<CustomerFormData>({
@@ -199,6 +297,14 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
       code: '',
     });
     setFormError(null);
+    setActivateDepositOnCreate(false);
+    if (isLaundryMode && activeOutlet?.id) {
+      api.getLaundryDepositConfig(activeOutlet.id).then((res) => {
+        if (res.status === 'success' && res.data?.config) {
+          setDepositConfig(res.data.config);
+        }
+      }).catch(() => {});
+    }
     setIsFormModalOpen(true);
   };
 
@@ -333,8 +439,30 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
       } else {
         const res = await customerApi.createCustomer(formData);
         if (res.status === 'success') {
+          const newCustomer = res.data;
+          let depositToast = '';
+          if (isLaundryMode && activateDepositOnCreate && newCustomer?.id && activeOutlet?.id) {
+            try {
+              await api.topupCustomerLaundryWallet(newCustomer.id, {
+                type: createDepositType,
+                amount: createDepositType === 'BALANCE' ? Number(createDepositAmount) : undefined,
+                bonusAmount: createDepositType === 'BALANCE' && Number(createDepositBonusAmount) > 0 ? Number(createDepositBonusAmount) : undefined,
+                kg: createDepositType === 'QUOTA_KG' ? Number(createDepositKg) : undefined,
+                quotaBonusKg: createDepositType === 'QUOTA_KG' && Number(createDepositQuotaBonusKg) > 0 ? Number(createDepositQuotaBonusKg) : undefined,
+                pricePaid: Number(createDepositPricePaid),
+                paymentMethod: createDepositPaymentMethod,
+                outletId: activeOutlet.id,
+                validityDays: createDepositValidityDays !== 'UNLIMITED' ? Number(createDepositValidityDays) : undefined,
+                expiryPolicy: depositConfig.expiryPolicy,
+                notes: `Aktivasi Paket saat Pendaftaran Pelanggan Backoffice (${activeOutlet.name})`,
+              });
+              depositToast = ` & paket ${createDepositType === 'BALANCE' ? 'saldo deposit' : 'kuota'} berhasil diaktifkan!`;
+            } catch (err: any) {
+              console.error('Failed to activate deposit on create:', err);
+            }
+          }
           setIsFormModalOpen(false);
-          dialog.toast('Pelanggan baru berhasil ditambahkan!', 'success');
+          dialog.toast(`Pelanggan baru berhasil ditambahkan${depositToast}!`, 'success');
           fetchCustomers();
         } else {
           setFormError(res.message || 'Gagal menambah pelanggan');
@@ -389,41 +517,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300 pb-28 sm:pb-16 font-sans">
-      {/* Subtab Navigation: Direktori Pelanggan vs Buku Kasbon & Piutang */}
-      <div className="p-1 bg-slate-100 rounded-2xl flex items-center gap-1.5 w-fit border border-slate-200/60">
-        <button
-          type="button"
-          onClick={() => handleSubTabChange('directory')}
-          className={`flex items-center gap-2 h-9 px-4 rounded-xl font-bold text-xs transition-all cursor-pointer ${
-            activeSubTab === 'directory'
-              ? 'bg-blue-900 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          <span>Direktori &amp; Loyalitas Pelanggan</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => handleSubTabChange('debts')}
-          className={`flex items-center gap-2 h-9 px-4 rounded-xl font-bold text-xs transition-all cursor-pointer ${
-            activeSubTab === 'debts'
-              ? 'bg-blue-900 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-          }`}
-        >
-          <Clock className="w-4 h-4" />
-          <span>Buku Kasbon &amp; Piutang</span>
-        </button>
-      </div>
-
-      {activeSubTab === 'debts' ? (
-        <CustomerDebtsTab activeOutlet={activeOutlet} />
-      ) : (
-        <>
-          {/* 1. Header Section */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-xs">
-        <div className="min-w-0">
+      {/* 1. Header / Hero Section (Selalu paling atas sesuai standar layout) */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-xs">
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-900 flex items-center justify-center font-bold shrink-0">
               <Users className="w-5 h-5 shrink-0" />
@@ -439,14 +535,66 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
           </div>
         </div>
 
-        <button
-          onClick={handleOpenAdd}
-          className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl bg-blue-900 hover:bg-blue-950 text-white font-bold text-xs sm:text-sm shadow-xs hover:shadow transition-all active:scale-95 shrink-0 cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Tambah Pelanggan Baru</span>
-        </button>
+        {activeSubTab === 'directory' && (
+          <button
+            type="button"
+            onClick={handleOpenAdd}
+            className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl bg-blue-900 hover:bg-blue-950 text-white font-bold text-xs sm:text-sm shadow-xs hover:shadow transition-all active:scale-95 w-full lg:w-auto shrink-0 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Tambah Pelanggan Baru</span>
+          </button>
+        )}
       </div>
+
+      {/* Subtab Navigation: Direktori Pelanggan vs Buku Kasbon & Piutang */}
+      <div className="p-1 bg-slate-100 rounded-2xl flex items-center gap-1.5 max-w-full w-fit border border-slate-200/60 overflow-x-auto scrollbar-none flex-nowrap">
+        <button
+          type="button"
+          onClick={() => handleSubTabChange('directory')}
+          className={`flex items-center gap-2 h-9 px-4 rounded-xl font-bold text-xs transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+            activeSubTab === 'directory'
+              ? 'bg-blue-900 text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+          }`}
+        >
+          <Users className="w-4 h-4 shrink-0" />
+          <span>Direktori &amp; Loyalitas Pelanggan</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => handleSubTabChange('debts')}
+          className={`flex items-center gap-2 h-9 px-4 rounded-xl font-bold text-xs transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+            activeSubTab === 'debts'
+              ? 'bg-blue-900 text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+          }`}
+        >
+          <Clock className="w-4 h-4 shrink-0" />
+          <span>Buku Kasbon &amp; Piutang</span>
+        </button>
+        {isLaundryMode && (
+          <button
+            type="button"
+            onClick={() => handleSubTabChange('winback')}
+            className={`flex items-center gap-2 h-9 px-4 rounded-xl font-bold text-xs transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              activeSubTab === 'winback'
+                ? 'bg-blue-900 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+            }`}
+          >
+            <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
+            <span>Pelanggan Pasif (Win-Back)</span>
+          </button>
+        )}
+      </div>
+
+      {activeSubTab === 'winback' && isLaundryMode ? (
+        <LaundryCustomerWinbackTab activeOutlet={activeOutlet} />
+      ) : activeSubTab === 'debts' ? (
+        <CustomerDebtsTab activeOutlet={activeOutlet} />
+      ) : (
+        <>
 
       {/* 2. Key Analytics Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -514,7 +662,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
       </div>
 
       {/* 3. Toolbar & Filters */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
+      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
           <input
@@ -534,9 +682,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 w-full lg:w-auto">
           <span className="text-xs font-bold text-slate-400 shrink-0">Urutkan:</span>
-          <div className="relative">
+          <div className="relative flex-1 lg:flex-initial">
             <select
               value={`${sortBy}-${sortOrder}`}
               onChange={(e) => {
@@ -544,14 +692,14 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
                 setSortBy(field);
                 setSortOrder(ord as 'asc' | 'desc');
               }}
-              className="h-10 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl pl-3 pr-8 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-900 cursor-pointer appearance-none"
+              className="w-full h-10 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl pl-3 pr-9 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-900 cursor-pointer appearance-none"
             >
               <option value="createdAt-desc">Paling Baru Terdaftar</option>
               <option value="totalSpent-desc">Belanja Tertinggi (Top Spender)</option>
               <option value="visitCount-desc">Kunjungan Terbanyak</option>
               <option value="name-asc">Nama Pelanggan (A - Z)</option>
             </select>
-            <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
         </div>
       </div>
@@ -630,22 +778,32 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
                       {/* Kontak & WhatsApp */}
                       <td className="py-3.5 px-4">
                         {c.phone ? (
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-xs text-slate-700 font-semibold">{c.phone}</span>
-                            {waLink && (
-                              <a
-                                href={waLink}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title="Kirim Pesan WhatsApp"
-                                className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 hover:bg-emerald-600 hover:text-white transition-all shadow-xs"
-                              >
-                                <MessageCircle className="w-3.5 h-3.5" />
-                              </a>
+                          <div className="flex flex-col gap-1">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-xs text-slate-700 font-semibold">{c.phone}</span>
+                              {waLink && (
+                                <a
+                                  href={waLink}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Kirim Pesan WhatsApp"
+                                  className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 hover:bg-emerald-600 hover:text-white transition-all shadow-xs"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                </a>
+                              )}
+                            </div>
+                            {isLaundryMode && (c as any).laundryPreferences && (
+                              <CustomerPreferenceBadges preferences={(c as any).laundryPreferences} />
                             )}
                           </div>
                         ) : (
-                          <span className="text-slate-300 text-xs italic">Tanpa No. HP</span>
+                          <div className="flex flex-col gap-1">
+                            <span className="text-slate-300 text-xs italic">Tanpa No. HP</span>
+                            {isLaundryMode && (c as any).laundryPreferences && (
+                              <CustomerPreferenceBadges preferences={(c as any).laundryPreferences} />
+                            )}
+                          </div>
                         )}
                       </td>
 
@@ -709,6 +867,15 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
                           >
                             <Eye className="w-4 h-4" />
                           </button>
+                          {isLaundryMode && (
+                            <button
+                              onClick={() => setPreferenceTarget({ id: c.id, name: c.name, phone: c.phone })}
+                              title="Atur Preferensi Laundry & Nomor Alternatif"
+                              className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-blue-900 hover:bg-blue-50 rounded-xl transition-colors cursor-pointer"
+                            >
+                              <Sliders className="w-4 h-4" />
+                            </button>
+                          )}
                           <button
                             onClick={() => handleOpenEdit(c)}
                             title="Edit Data Pelanggan"
@@ -827,6 +994,16 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
                       <Eye className="w-3.5 h-3.5" />
                       <span>Detail</span>
                     </button>
+                    {isLaundryMode && (
+                      <button
+                        onClick={() => setPreferenceTarget({ id: c.id, name: c.name, phone: c.phone })}
+                        className="h-9 px-3 text-xs font-bold text-blue-900 bg-blue-50 border border-blue-200 rounded-xl hover:bg-blue-100 transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                        title="Atur Preferensi Laundry"
+                      >
+                        <Sliders className="w-3.5 h-3.5" />
+                        <span>Preferensi</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => handleOpenEdit(c)}
                       className="h-9 px-3 text-xs font-bold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-amber-50 hover:text-amber-700 transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
@@ -968,24 +1145,198 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
                     className="w-full h-10 px-3.5 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-900 focus:bg-white"
                   />
                 </div>
+
+                {!editingCustomer && isLaundryMode && (
+                  <div className="pt-2 border-t border-slate-200">
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={activateDepositOnCreate}
+                        onChange={(e) => setActivateDepositOnCreate(e.target.checked)}
+                        className="w-4 h-4 rounded text-blue-900 focus:ring-blue-900 border-slate-300"
+                      />
+                      <span className="font-extrabold text-blue-950 text-xs flex items-center gap-1.5">
+                        <Wallet className="w-4 h-4 text-emerald-600" />
+                        <span>Sekaligus Aktivasi Paket Deposit Saldo / Kuota Kiloan</span>
+                      </span>
+                    </label>
+
+                    {activateDepositOnCreate && (
+                      <div className="mt-3 p-3.5 bg-blue-50/70 border border-blue-200 rounded-2xl space-y-3">
+                        {/* Tipe Top-up: Saldo atau Kuota */}
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCreateDepositType('BALANCE');
+                              setCreateDepositPricePaid(100000);
+                              setCreateDepositAmount(100000);
+                              setCreateDepositBonusAmount(0);
+                            }}
+                            className={`py-2 px-3 rounded-xl border text-left font-bold text-xs transition-all cursor-pointer ${
+                              createDepositType === 'BALANCE'
+                                ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1">
+                              <Wallet className="w-3.5 h-3.5" />
+                              <span>Deposit Saldo</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCreateDepositType('QUOTA_KG');
+                              setCreateDepositPricePaid(70000);
+                              setCreateDepositKg(10);
+                              setCreateDepositQuotaBonusKg(0);
+                            }}
+                            className={`py-2 px-3 rounded-xl border text-left font-bold text-xs transition-all cursor-pointer ${
+                              createDepositType === 'QUOTA_KG'
+                                ? 'bg-purple-900 text-white border-purple-900 shadow-xs'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1">
+                              <Sparkles className="w-3.5 h-3.5" />
+                              <span>Paket Kuota (Kg)</span>
+                            </div>
+                          </button>
+                        </div>
+
+                        {createDepositType === 'BALANCE' ? (
+                          <div className="space-y-2">
+                            {depositConfig.packages.filter((p) => p.type === 'BALANCE').length > 0 && (
+                              <div className="grid grid-cols-2 gap-1.5">
+                                {depositConfig.packages
+                                  .filter((p) => p.type === 'BALANCE')
+                                  .map((pkg) => (
+                                    <button
+                                      key={pkg.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setCreateDepositAmount(Number(pkg.balanceAmount || pkg.price));
+                                        setCreateDepositBonusAmount(Number(pkg.bonusAmount || 0));
+                                        setCreateDepositPricePaid(Number(pkg.price));
+                                        if (pkg.validityDays) setCreateDepositValidityDays(String(pkg.validityDays) as any);
+                                      }}
+                                      className={`p-2 rounded-xl border text-left text-xs transition-all cursor-pointer ${
+                                        createDepositPricePaid === Number(pkg.price) && createDepositAmount === Number(pkg.balanceAmount || pkg.price)
+                                          ? 'bg-blue-900 text-white border-blue-900 font-bold'
+                                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                      }`}
+                                    >
+                                      <div className="font-extrabold text-[11px] truncate">{pkg.name}</div>
+                                      <div className="text-[10px]">Rp {Number(pkg.price).toLocaleString('id-ID')}</div>
+                                    </button>
+                                  ))}
+                              </div>
+                            )}
+                            <CurrencyInput
+                              label="Nominal Saldo Diterima (Rp) *"
+                              value={createDepositAmount}
+                              onChange={(val) => {
+                                setCreateDepositAmount(val);
+                                setCreateDepositPricePaid(val);
+                              }}
+                              min={0}
+                              placeholder="100.000"
+                            />
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {depositConfig.packages.filter((p) => p.type === 'QUOTA_KG').length > 0 && (
+                              <div className="grid grid-cols-2 gap-1.5">
+                                {depositConfig.packages
+                                  .filter((p) => p.type === 'QUOTA_KG')
+                                  .map((pkg) => (
+                                    <button
+                                      key={pkg.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setCreateDepositKg(Number(pkg.quotaKg));
+                                        setCreateDepositQuotaBonusKg(Number(pkg.quotaBonusKg || 0));
+                                        setCreateDepositPricePaid(Number(pkg.price));
+                                        if (pkg.validityDays) setCreateDepositValidityDays(String(pkg.validityDays) as any);
+                                      }}
+                                      className={`p-2 rounded-xl border text-left text-xs transition-all cursor-pointer ${
+                                        createDepositPricePaid === Number(pkg.price) && createDepositKg === Number(pkg.quotaKg)
+                                          ? 'bg-purple-900 text-white border-purple-900 font-bold'
+                                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                      }`}
+                                    >
+                                      <div className="font-extrabold text-[11px] truncate">{pkg.name}</div>
+                                      <div className="text-[10px]">{pkg.quotaKg} Kg (Rp {Number(pkg.price).toLocaleString('id-ID')})</div>
+                                    </button>
+                                  ))}
+                              </div>
+                            )}
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="block text-[11px] font-bold text-slate-700 mb-1">Kuota (Kg) *</label>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  step={0.5}
+                                  value={createDepositKg}
+                                  onChange={(e) => setCreateDepositKg(Number(e.target.value) || 0)}
+                                  className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 font-bold bg-white"
+                                />
+                              </div>
+                              <CurrencyInput
+                                label="Harga Beli (Rp) *"
+                                value={createDepositPricePaid}
+                                onChange={(val) => setCreateDepositPricePaid(val)}
+                                min={0}
+                                placeholder="70.000"
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Pilihan Metode Bayar Top-up */}
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">Metode Bayar Top-up *</label>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {(['CASH', 'QRIS', 'TRANSFER'] as const).map((m) => (
+                              <button
+                                key={m}
+                                type="button"
+                                onClick={() => setCreateDepositPaymentMethod(m)}
+                                className={`py-1.5 text-center text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                                  createDepositPaymentMethod === m
+                                    ? 'bg-blue-900 text-white border-blue-900'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                }`}
+                              >
+                                {m === 'CASH' ? 'Tunai' : m === 'TRANSFER' ? 'Transfer' : m}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Sticky Action Footer */}
-              <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-end gap-2.5">
+              <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={() => setIsFormModalOpen(false)}
-                  className="h-10 px-5 text-xs font-bold text-slate-600 hover:bg-slate-200/60 rounded-xl transition-all cursor-pointer"
+                  className="h-10 px-4 text-xs font-bold text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 rounded-xl transition-all cursor-pointer whitespace-nowrap flex items-center justify-center"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="inline-flex items-center gap-2 h-10 px-6 bg-blue-900 hover:bg-blue-950 text-white text-xs font-bold rounded-xl transition-all shadow-xs disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 h-10 px-5 bg-blue-900 hover:bg-blue-950 text-white text-xs font-bold rounded-xl transition-all shadow-xs disabled:opacity-50 cursor-pointer whitespace-nowrap"
                 >
-                  {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{editingCustomer ? 'Simpan Perubahan' : 'Tambahkan Pelanggan'}</span>
+                  {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}
+                  <span>{editingCustomer ? 'Simpan Perubahan' : 'Tambahkan'}</span>
                 </button>
               </div>
             </form>
@@ -1209,31 +1560,50 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
                 )}
               </div>
 
-              {/* Tab Switcher: Riwayat Belanja vs Riwayat Mutasi Poin */}
-              <div className="p-1 bg-slate-100 rounded-2xl flex items-center gap-1.5 w-fit border border-slate-200/60">
+              {/* Tab Switcher: Riwayat Belanja vs Riwayat Mutasi Poin vs Saldo & Kuota Laundry */}
+              <div className="p-1 bg-slate-100 rounded-2xl flex items-center gap-1.5 w-fit border border-slate-200/60 overflow-x-auto scrollbar-none flex-nowrap max-w-full">
                 <button
                   type="button"
                   onClick={() => setActiveDetailTab('orders')}
-                  className={`flex items-center gap-1.5 h-9 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  className={`flex items-center gap-1.5 h-9 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                     activeDetailTab === 'orders'
                       ? 'bg-blue-900 text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
                   }`}
                 >
-                  <ShoppingBag className="w-3.5 h-3.5" />
+                  <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
                   <span>Riwayat Transaksi ({selectedCustomer.orders?.length || 0})</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveDetailTab('points')}
-                  className={`flex items-center gap-1.5 h-9 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  className={`flex items-center gap-1.5 h-9 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                     activeDetailTab === 'points'
                       ? 'bg-blue-900 text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
                   }`}
                 >
-                  <History className="w-3.5 h-3.5" />
+                  <History className="w-3.5 h-3.5 shrink-0" />
                   <span>Buku Besar Mutasi Poin ({pointLedgers.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveDetailTab('laundry_wallet')}
+                  className={`flex items-center gap-1.5 h-9 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    activeDetailTab === 'laundry_wallet'
+                      ? 'bg-blue-900 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                  }`}
+                >
+                  <Wallet className={`w-3.5 h-3.5 shrink-0 ${activeDetailTab === 'laundry_wallet' ? 'text-blue-200' : 'text-blue-700'}`} />
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>Saldo &amp; Kuota Laundry</span>
+                    {selectedCustomer.laundryWallet && (
+                      <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-400 text-slate-950 font-black whitespace-nowrap shrink-0">
+                        Rp {Math.floor(Number(selectedCustomer.laundryWallet.balanceAmount || 0)).toLocaleString('id-ID')}
+                      </span>
+                    )}
+                  </span>
                 </button>
               </div>
 
@@ -1253,8 +1623,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
                       description="Belum ada transaksi penjualan yang tercatat atas nama pelanggan ini."
                     />
                   ) : (
-                    <div className="rounded-xl border border-slate-200 overflow-hidden">
-                      <table className="w-full text-left text-xs border-collapse">
+                    <div className="rounded-xl border border-slate-200 overflow-x-auto">
+                      <table className="w-full text-left text-xs border-collapse min-w-[420px]">
                         <thead>
                           <tr className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200">
                             <th className="py-2.5 px-3">No. Invoice</th>
@@ -1308,8 +1678,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
                       description="Belum ada riwayat perolehan atau penukaran poin loyalty yang tercatat."
                     />
                   ) : (
-                    <div className="rounded-xl border border-slate-200 overflow-hidden">
-                      <table className="w-full text-left text-xs border-collapse">
+                    <div className="rounded-xl border border-slate-200 overflow-x-auto">
+                      <table className="w-full text-left text-xs border-collapse min-w-[420px]">
                         <thead>
                           <tr className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200">
                             <th className="py-2.5 px-3">Waktu</th>
@@ -1368,19 +1738,484 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ activeOutlet }) =>
                   )}
                 </div>
               )}
+
+              {/* Tab Content 3: Saldo & Kuota Laundry Pelanggan */}
+              {activeDetailTab === 'laundry_wallet' && (
+                <div className="space-y-4 animate-in fade-in duration-200">
+                  <div className="flex items-center justify-between gap-2 flex-wrap pb-1">
+                    <span className="text-xs font-bold text-slate-700">Ringkasan Dompet Laundry</span>
+                    <button
+                      type="button"
+                      onClick={handleOpenTopupModal}
+                      className="h-9 px-3 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5 shrink-0" />
+                      <span>Top-up Saldo / Kuota</span>
+                    </button>
+                  </div>
+
+                  {/* Kartu Ringkasan Saldo & Kuota */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="p-4 rounded-2xl bg-gradient-to-br from-blue-900 to-indigo-950 text-white shadow-xs">
+                      <div className="flex items-center justify-between text-xs text-blue-200 mb-1">
+                        <span className="flex items-center gap-1.5 font-bold">
+                          <Wallet className="w-4 h-4 text-amber-300" />
+                          <span>Saldo Deposit Laundry</span>
+                        </span>
+                        {selectedCustomer.laundryWallet?.balanceExpiresAt ? (
+                          <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-bold">
+                            s/d {new Date(selectedCustomer.laundryWallet.balanceExpiresAt).toLocaleDateString('id-ID')}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-bold">Aktif</span>
+                        )}
+                      </div>
+                      <div className="text-2xl font-black font-mono mt-1">
+                        Rp {Number(selectedCustomer.laundryWallet?.balanceAmount || 0).toLocaleString('id-ID')}
+                      </div>
+                      <p className="text-[10.5px] text-blue-200 mt-1">
+                        Dapat digunakan untuk pembayaran pesanan laundry di kasir
+                      </p>
+                    </div>
+
+                    <div className="p-4 rounded-2xl bg-gradient-to-br from-purple-900 to-indigo-950 text-white shadow-xs">
+                      <div className="flex items-center justify-between text-xs text-purple-200 mb-1">
+                        <span className="flex items-center gap-1.5 font-bold">
+                          <Sparkles className="w-4 h-4 text-amber-300" />
+                          <span>Kuota Kiloan Laundry</span>
+                        </span>
+                        {selectedCustomer.laundryWallet?.quotaExpiresAt ? (
+                          <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-bold">
+                            s/d {new Date(selectedCustomer.laundryWallet.quotaExpiresAt).toLocaleDateString('id-ID')}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-bold">Tanpa Batas</span>
+                        )}
+                      </div>
+                      <div className="text-2xl font-black font-mono mt-1">
+                        {Number(selectedCustomer.laundryWallet?.quotaKg || 0)} Kg
+                      </div>
+                      <p className="text-[10.5px] text-purple-200 mt-1">
+                        Dipotong otomatis sesuai berat timbangan cucian kiloan
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Riwayat Mutasi Dompet */}
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-black text-slate-800 flex items-center justify-between">
+                      <span>Buku Besar Mutasi Dompet Laundry</span>
+                      <span className="text-[10px] font-normal text-slate-500">
+                        Total {selectedCustomer.laundryWallet?.ledgers?.length || 0} catatan
+                      </span>
+                    </h4>
+
+                    {!selectedCustomer.laundryWallet?.ledgers || selectedCustomer.laundryWallet.ledgers.length === 0 ? (
+                      <EmptyState
+                        compact
+                        icon={<Wallet className="w-5 h-5 text-blue-900" />}
+                        title="Belum Ada Riwayat Mutasi"
+                        description="Pelanggan ini belum pernah melakukan top-up deposit atau pemakaian kuota laundry."
+                      />
+                    ) : (
+                      <div className="border border-slate-200 rounded-2xl overflow-x-auto bg-white shadow-2xs">
+                        <table className="w-full text-left text-xs border-collapse min-w-[480px]">
+                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold text-[11px]">
+                            <tr>
+                              <th className="py-2.5 px-3">Waktu</th>
+                              <th className="py-2.5 px-3">Aksi</th>
+                              <th className="py-2.5 px-3 text-right">Mutasi Saldo</th>
+                              <th className="py-2.5 px-3 text-right">Mutasi Kuota</th>
+                              <th className="py-2.5 px-3">Keterangan</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {selectedCustomer.laundryWallet.ledgers.map((l: any) => {
+                              const isAmountPos = (Number(l.deltaAmount) || 0) > 0;
+                              const isAmountNeg = (Number(l.deltaAmount) || 0) < 0;
+                              const isKgPos = (Number(l.deltaKg) || 0) > 0;
+                              const isKgNeg = (Number(l.deltaKg) || 0) < 0;
+                              return (
+                                <tr key={l.id} className="hover:bg-slate-50/50">
+                                  <td className="py-2.5 px-3 font-mono text-slate-500 whitespace-nowrap">
+                                    {new Date(l.createdAt).toLocaleString('id-ID', {
+                                      day: 'numeric',
+                                      month: 'short',
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })}
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                        l.ledgerType === 'TOPUP_BALANCE'
+                                          ? 'bg-emerald-50 text-emerald-700'
+                                          : l.ledgerType === 'TOPUP_QUOTA_KG'
+                                          ? 'bg-purple-50 text-purple-700'
+                                          : l.ledgerType === 'USE_BALANCE'
+                                          ? 'bg-blue-50 text-blue-700'
+                                          : l.ledgerType === 'USE_QUOTA_KG'
+                                          ? 'bg-indigo-50 text-indigo-700'
+                                          : 'bg-slate-100 text-slate-700'
+                                      }`}
+                                    >
+                                      {l.ledgerType === 'TOPUP_BALANCE'
+                                        ? 'Top-up Saldo'
+                                        : l.ledgerType === 'TOPUP_QUOTA_KG'
+                                        ? 'Top-up Kuota'
+                                        : l.ledgerType === 'USE_BALANCE'
+                                        ? 'Pakai Saldo'
+                                        : l.ledgerType === 'USE_QUOTA_KG'
+                                        ? 'Pakai Kuota'
+                                        : l.ledgerType}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-mono font-bold">
+                                    {isAmountPos ? (
+                                      <span className="text-emerald-600">+Rp {Number(l.deltaAmount).toLocaleString('id-ID')}</span>
+                                    ) : isAmountNeg ? (
+                                      <span className="text-rose-600">-Rp {Math.abs(Number(l.deltaAmount)).toLocaleString('id-ID')}</span>
+                                    ) : (
+                                      <span className="text-slate-400">-</span>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-mono font-bold">
+                                    {isKgPos ? (
+                                      <span className="text-purple-600">+{Number(l.deltaKg)} Kg</span>
+                                    ) : isKgNeg ? (
+                                      <span className="text-rose-600">{Number(l.deltaKg)} Kg</span>
+                                    ) : (
+                                      <span className="text-slate-400">-</span>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-slate-600">
+                                    {l.order?.invoiceNumber ? (
+                                      <span className="font-mono font-bold text-blue-900 block">
+                                        {l.order.invoiceNumber}
+                                      </span>
+                                    ) : null}
+                                    <span>{l.notes || '-'}</span>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Sticky Action Footer */}
             <div className="p-4 sm:px-6 border-t border-slate-200 bg-slate-50 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] flex justify-end">
               <button
                 onClick={() => setIsDetailModalOpen(false)}
-                className="h-10 px-6 bg-slate-900 hover:bg-slate-950 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+                className="w-full sm:w-auto h-10 px-6 bg-slate-900 hover:bg-slate-950 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer whitespace-nowrap"
               >
                 Tutup
               </button>
             </div>
           </div>
         </div>
+      )}
+      {/* Modal Top-up Saldo & Kuota Laundry Pelanggan (Bagian B.6) */}
+      {showLaundryTopupModal && selectedCustomer && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fadeIn">
+          <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col max-h-[92dvh] sm:max-h-[90vh] overflow-hidden">
+            {/* Modal Header */}
+            <div className="p-4 sm:px-6 border-b border-slate-200 flex items-center justify-between bg-gradient-to-r from-blue-900 via-indigo-900 to-blue-950 text-white shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center">
+                  <Wallet className="w-5 h-5 text-amber-300" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">
+                    Top-up Saldo &amp; Kuota Laundry
+                  </h3>
+                  <p className="text-[11px] text-blue-200">
+                    Pelanggan: <span className="font-bold text-white">{selectedCustomer.name}</span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLaundryTopupModal(false)}
+                className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <form onSubmit={handleProcessTopupCustomer} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+              <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4 text-xs">
+                {/* Status Saldo & Kuota Saat Ini */}
+                <div className="grid grid-cols-2 gap-2 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                  <div>
+                    <span className="text-[10px] text-slate-500 font-bold block">Saldo Deposit Saat Ini</span>
+                    <span className="text-sm font-black text-slate-900">
+                      Rp {Number(selectedCustomer.laundryWallet?.balanceAmount || 0).toLocaleString('id-ID')}
+                    </span>
+                    {selectedCustomer.laundryWallet?.balanceExpiresAt && (
+                      <span className="text-[9.5px] text-slate-400 block">
+                        Kedaluwarsa: {new Date(selectedCustomer.laundryWallet.balanceExpiresAt).toLocaleDateString('id-ID')}
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-500 font-bold block">Kuota Kiloan Saat Ini</span>
+                    <span className="text-sm font-black text-purple-900">
+                      {Number(selectedCustomer.laundryWallet?.quotaKg || 0)} Kg
+                    </span>
+                    {selectedCustomer.laundryWallet?.quotaExpiresAt && (
+                      <span className="text-[9.5px] text-slate-400 block">
+                        Kedaluwarsa: {new Date(selectedCustomer.laundryWallet.quotaExpiresAt).toLocaleDateString('id-ID')}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Pilih Tipe Top-up */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Jenis Pengisian
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTopupType('BALANCE')}
+                      className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                        topupType === 'BALANCE'
+                          ? 'border-blue-900 bg-blue-50/80 ring-2 ring-blue-900/20'
+                          : 'border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 font-black text-blue-950 text-xs mb-0.5">
+                        <Wallet className="w-4 h-4 text-blue-700" />
+                        <span>Deposit Saldo</span>
+                      </div>
+                      <p className="text-[10px] text-slate-500">
+                        Saldo rupiah fleksibel untuk seluruh layanan
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setTopupType('QUOTA_KG')}
+                      className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                        topupType === 'QUOTA_KG'
+                          ? 'border-purple-900 bg-purple-50/80 ring-2 ring-purple-900/20'
+                          : 'border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 font-black text-purple-950 text-xs mb-0.5">
+                        <Sparkles className="w-4 h-4 text-purple-700" />
+                        <span>Paket Kuota (Kg)</span>
+                      </div>
+                      <p className="text-[10px] text-slate-500">
+                        Paket kuota kiloan hemat dengan masa aktif
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Input Sesuai Jenis */}
+                {topupType === 'BALANCE' ? (
+                  <div className="space-y-2.5">
+                    {depositConfig.packages.filter((p) => p.type === 'BALANCE').length > 0 && (
+                      <div className="space-y-1.5">
+                        <span className="text-[10.5px] font-bold text-slate-600 block">
+                          Pilihan Paket Saldo Deposit:
+                        </span>
+                        <div className="grid grid-cols-2 gap-2">
+                          {depositConfig.packages
+                            .filter((p) => p.type === 'BALANCE')
+                            .map((pkg) => (
+                              <button
+                                key={pkg.id}
+                                type="button"
+                                onClick={() => {
+                                  setTopupAmount(String(pkg.balanceAmount || pkg.price));
+                                  setTopupPricePaid(String(pkg.price));
+                                  setTopupBonusAmount(String(pkg.bonusAmount || 0));
+                                  if (pkg.validityDays) setTopupValidityDays(String(pkg.validityDays) as any);
+                                }}
+                                className={`p-2.5 rounded-xl border text-left text-xs transition-all cursor-pointer ${
+                                  topupAmount === String(pkg.balanceAmount || pkg.price)
+                                    ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
+                                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                }`}
+                              >
+                                <div className="font-extrabold text-xs">{pkg.name}</div>
+                                <div className="text-[11px] font-bold">
+                                  Rp {Number(pkg.price).toLocaleString('id-ID')}
+                                </div>
+                                {Number(pkg.bonusAmount || 0) > 0 && (
+                                  <div className={`text-[9.5px] font-bold ${topupAmount === String(pkg.balanceAmount || pkg.price) ? 'text-amber-300' : 'text-emerald-600'}`}>
+                                    +Bonus Saldo Rp {Number(pkg.bonusAmount).toLocaleString('id-ID')}
+                                  </div>
+                                )}
+                              </button>
+                            ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <CurrencyInput
+                      label="Nominal Top-up Saldo (Rp) *"
+                      value={topupAmount}
+                      onChange={(numericVal) => {
+                        setTopupAmount(String(numericVal));
+                        setTopupPricePaid(String(numericVal));
+                      }}
+                      min={0}
+                      placeholder="100.000"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Pilihan Paket Kuota Kiloan
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(depositConfig.packages.filter((p) => p.type === 'QUOTA_KG').length > 0
+                          ? depositConfig.packages.filter((p) => p.type === 'QUOTA_KG')
+                          : [
+                              { id: '1', quotaKg: 5, price: 35000, name: '5 Kg' },
+                              { id: '2', quotaKg: 10, price: 70000, name: '10 Kg' },
+                              { id: '3', quotaKg: 20, price: 130000, name: '20 Kg' },
+                              { id: '4', quotaKg: 50, price: 300000, name: '50 Kg' },
+                            ]
+                        ).map((pkg) => (
+                          <button
+                            key={pkg.id || pkg.quotaKg}
+                            type="button"
+                            onClick={() => {
+                              setTopupKg(String(pkg.quotaKg));
+                              setTopupQuotaBonusKg(String(pkg.quotaBonusKg || 0));
+                              setTopupPricePaid(String(pkg.price));
+                              if (pkg.validityDays) setTopupValidityDays(String(pkg.validityDays) as any);
+                            }}
+                            className={`p-2.5 rounded-xl border text-left text-xs font-bold transition-all cursor-pointer ${
+                              topupKg === String(pkg.quotaKg) && topupPricePaid === String(pkg.price)
+                                ? 'bg-purple-900 text-white border-purple-900'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            <div className="font-black text-sm flex items-center justify-between">
+                              <span>{pkg.quotaKg} Kg</span>
+                              {pkg.validityDays && (
+                                <span className="text-[9.5px] opacity-75 font-normal">
+                                  {pkg.validityDays} Hari
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10.5px] opacity-90">Rp {Number(pkg.price).toLocaleString('id-ID')}</div>
+                            {Number(pkg.quotaBonusKg || 0) > 0 && (
+                              <div className={`text-[9.5px] font-bold ${topupKg === String(pkg.quotaKg) && topupPricePaid === String(pkg.price) ? 'text-amber-300' : 'text-emerald-600'}`}>
+                                +Bonus {pkg.quotaBonusKg} Kg
+                              </div>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Jumlah Kuota (Kg)
+                        </label>
+                        <input
+                          type="number"
+                          required
+                          min={1}
+                          step={0.5}
+                          value={topupKg}
+                          onChange={(e) => setTopupKg(e.target.value)}
+                          className="w-full px-3 py-1.5 rounded-xl border border-slate-300 font-bold focus:outline-none focus:ring-2 focus:ring-purple-900 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Harga Paket Dibayar (Rp)
+                        </label>
+                        <CurrencyInput
+                          required
+                          min={1000}
+                          value={topupPricePaid}
+                          onChange={(numVal) => setTopupPricePaid(String(numVal))}
+                          placeholder="70.000"
+                          className="w-full"
+                          inputClassName="py-1.5 pl-12 pr-2.5 text-xs font-bold border-slate-300 rounded-xl"
+                          prefixClassName="left-2 py-0.5 px-1.5 text-[10px]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Metode Pembayaran */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Metode Pembayaran
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['CASH', 'QRIS', 'TRANSFER'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setTopupPaymentMethod(m)}
+                        className={`py-2 px-2 rounded-xl border text-center text-xs font-extrabold transition-all cursor-pointer ${
+                          topupPaymentMethod === m
+                            ? 'bg-blue-900 text-white border-blue-900'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {m === 'CASH' ? 'Tunai' : m === 'QRIS' ? 'QRIS' : 'Transfer'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Sticky Action Footer */}
+              <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowLaundryTopupModal(false)}
+                  className="h-10 px-4 text-xs font-bold text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 rounded-xl cursor-pointer whitespace-nowrap flex items-center justify-center"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingTopup}
+                  className="h-10 px-5 text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white rounded-xl shadow-xs disabled:opacity-50 cursor-pointer whitespace-nowrap flex items-center justify-center"
+                >
+                  {submittingTopup ? 'Memproses...' : 'Proses Top-up'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Preferensi & Nomor Alternatif Pelanggan Laundry (Core Phase 1) */}
+      {preferenceTarget && (
+        <CustomerPreferenceModal
+          isOpen={true}
+          onClose={() => setPreferenceTarget(null)}
+          customerId={preferenceTarget.id}
+          customerName={preferenceTarget.name}
+          customerPhone={preferenceTarget.phone}
+          onSaved={() => {
+            fetchCustomers();
+          }}
+        />
       )}
         </>
       )}

@@ -37,7 +37,7 @@ import {
   UserPlus,
   FileText,
   Trash2,
-  DollarSign,
+  Banknote,
   Printer,
   QrCode,
   Plus,
@@ -112,6 +112,19 @@ export const SuperadminDashboardPage: React.FC<SuperadminDashboardPageProps> = (
   // Auth state
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => !!platformStorage.getToken());
   const [currentUser, setCurrentUser] = useState<any>(() => platformStorage.getUser());
+
+  // Dengarkan sinyal sesi kedaluwarsa platform global
+  useEffect(() => {
+    const handlePlatformSessionExpired = (e: Event) => {
+      const customEvent = e as CustomEvent<{ type?: 'merchant' | 'platform' }>;
+      if (customEvent.detail?.type === 'platform') {
+        setIsLoggedIn(false);
+        setCurrentUser(null);
+      }
+    };
+    window.addEventListener('auth:session_expired', handlePlatformSessionExpired);
+    return () => window.removeEventListener('auth:session_expired', handlePlatformSessionExpired);
+  }, []);
 
   // Login form state (dikosongkan agar wajib diinput manual demi keamanan)
   const [loginEmail, setLoginEmail] = useState('');
@@ -501,6 +514,18 @@ export const SuperadminDashboardPage: React.FC<SuperadminDashboardPageProps> = (
         api.getMaintenanceConfig().catch(() => null),
       ]);
 
+      // Deteksi jika token otentikasi Superadmin expired / invalid
+      if (
+        (dashRes.status === 'error' && (dashRes.message?.toLowerCase().includes('token') || dashRes.message?.toLowerCase().includes('kedaluwarsa') || dashRes.message?.toLowerCase().includes('unauthorized'))) ||
+        (tenantsRes.status === 'error' && (tenantsRes.message?.toLowerCase().includes('token') || tenantsRes.message?.toLowerCase().includes('kedaluwarsa') || tenantsRes.message?.toLowerCase().includes('unauthorized')))
+      ) {
+        platformStorage.clearSession();
+        setIsLoggedIn(false);
+        setCurrentUser(null);
+        setLoginError('Sesi Superadmin telah kedaluwarsa. Silakan masuk kembali.');
+        return;
+      }
+
       if (dashRes.status === 'success') {
         setDashboardData(dashRes.data);
       }
@@ -580,14 +605,20 @@ export const SuperadminDashboardPage: React.FC<SuperadminDashboardPageProps> = (
 
   useEffect(() => {
     if (isLoggedIn) {
+      let lastFetchAt = Date.now();
+      const FOCUS_COOLDOWN_MS = 30000;
       loadPlatformData();
 
       // Auto-refresh hening di latar belakang setiap 60 detik tanpa flicker/kedip UI
       const interval = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        lastFetchAt = Date.now();
         loadPlatformData(true);
       }, 60000);
 
       const handleFocus = () => {
+        if (Date.now() - lastFetchAt < FOCUS_COOLDOWN_MS) return;
+        lastFetchAt = Date.now();
         loadPlatformData(true);
       };
       window.addEventListener('focus', handleFocus);
@@ -2909,7 +2940,7 @@ export const SuperadminDashboardPage: React.FC<SuperadminDashboardPageProps> = (
                                     title="Tambah Kuota Token Transaksi (Top-Up)"
                                   >
                                     <Coins className="w-3.5 h-3.5 text-amber-400" />
-                                    <span className="hidden xl:inline">+ Isi Kuota</span>
+                                    <span className="hidden xl:inline">Isi Kuota</span>
                                   </button>
                                   <div className="absolute bottom-full mb-1.5 right-0 hidden group-hover:flex items-center px-2 py-1 rounded bg-slate-950 text-[10px] font-bold text-white whitespace-nowrap shadow-2xl border border-slate-700 pointer-events-none z-30">
                                     Tambah / Top-Up Kuota Token
@@ -3481,7 +3512,7 @@ export const SuperadminDashboardPage: React.FC<SuperadminDashboardPageProps> = (
                   className="px-4 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black rounded-xl text-xs shadow-lg shadow-amber-500/20 transition-all flex items-center gap-2 cursor-pointer active:scale-95"
                 >
                   <Coins className="w-4 h-4 text-slate-950" />
-                  <span>+ Top-Up Kuota Merchant</span>
+                  <span>Top-Up Kuota Merchant</span>
                 </button>
               </div>
             </div>
@@ -3758,7 +3789,7 @@ export const SuperadminDashboardPage: React.FC<SuperadminDashboardPageProps> = (
                 <div className="bg-slate-900/80 border border-slate-800 p-4 rounded-2xl relative overflow-hidden">
                   <div className="flex items-center justify-between text-slate-400 mb-1">
                     <span className="text-[11px] font-bold uppercase tracking-wider">Total Kas Masuk (Lunas)</span>
-                    <DollarSign className="w-4 h-4 text-emerald-400" />
+                    <Banknote className="w-4 h-4 text-emerald-400" />
                   </div>
                   <div className="text-2xl font-black text-emerald-400">{formatRupiah(totalRevenue)}</div>
                   <span className="text-[10px] text-slate-500 mt-1 block">Dari {paidInvoices.length} transaksi faktur berhasil</span>
@@ -4015,7 +4046,7 @@ export const SuperadminDashboardPage: React.FC<SuperadminDashboardPageProps> = (
                 className="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black shadow-lg shadow-indigo-600/30 transition-all cursor-pointer"
               >
                 <UserPlus className="w-4 h-4" />
-                <span>+ Tambah Staf Baru</span>
+                <span>Tambah Staf Baru</span>
               </button>
             </div>
 
@@ -4172,7 +4203,7 @@ export const SuperadminDashboardPage: React.FC<SuperadminDashboardPageProps> = (
                   className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black shadow-lg shadow-emerald-600/30 transition-all cursor-pointer"
                 >
                   <Tag className="w-4 h-4" />
-                  <span>+ Buat Promo Baru</span>
+                  <span>Buat Promo Baru</span>
                 </button>
               </div>
 

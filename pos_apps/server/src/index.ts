@@ -1,6 +1,11 @@
-import express, { Request, Response, NextFunction } from 'express';
-import cors from 'cors';
 import dotenv from 'dotenv';
+dotenv.config();
+
+import express, { Request, Response, NextFunction } from 'express';
+import path from 'path';
+import fs from 'fs';
+import compression from 'compression';
+import cors from 'cors';
 import { healthRouter } from './routes/health';
 import { authRouter } from './routes/auth.routes';
 import { categoryRouter } from './routes/category.routes';
@@ -11,6 +16,7 @@ import { shiftRouter } from './routes/shift.routes';
 import { reportRouter } from './routes/report.routes';
 import userRouter from './routes/user.routes';
 import { saasRouter } from './routes/saas.routes';
+import businessRouter from './routes/business.routes';
 import { platformRouter } from './routes/platform.routes';
 import { customerRouter } from './routes/customer.routes';
 import outletRouter from './routes/outlet.routes';
@@ -22,22 +28,49 @@ import { stockTransferRouter } from './routes/stock_transfer.routes';
 import { promotionRouter } from './routes/promotion.routes';
 import qrMenuRouter from './routes/qr_menu.routes';
 import { attendanceRouter } from './routes/attendance.routes';
+import { laundryAnalyticsRouter } from './routes/laundry_analytics.routes';
+import laundryCorePhase1Router from './routes/laundry_core_phase1.routes';
+import laundryCorePhase2Router from './routes/laundry_core_phase2.routes';
+import laundryCorePhase3Router from './routes/laundry_core_phase3.routes';
+import publicLaundryPortalRouter from './routes/public_laundry_portal.routes';
+import enterpriseCore4Router from './routes/enterprise_core4.routes';
+import { laundryRouter } from './routes/laundry.routes';
+import {
+  getPublicLaundryTracking,
+  submitPublicLaundryFeedback,
+  trackGoogleReviewClick,
+} from './controllers/laundry.controller';
+import { mediaRouter } from './routes/media.routes';
 import { prisma } from './config/prisma';
 
 import { securityHeaders, authRateLimiter } from './middlewares/security.middleware';
 import { maintenanceMiddleware } from './middlewares/maintenance.middleware';
 
-// Muat environment variables dari .env
-dotenv.config();
-
 const app = express();
+
+// Trust proxy layer (Render reverse proxy) untuk akurasi pembacaan req.ip
+app.set('trust proxy', 1);
+
 const PORT = process.env.PORT || 5001;
 
 // Middleware global
 app.use(securityHeaders);
-// Fix T3: CORS dengan whitelist origin fleksibel (mendukung '*', localhost, dan *.vercel.app)
-const rawOrigins = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
-const allowedOrigins = rawOrigins.split(',').map(s => s.trim()).filter(Boolean);
+// Kompresi HTTP (Gzip/Deflate) untuk menghemat outbound bandwidth hingga 70-85%
+app.use(compression({
+  threshold: 1024, // Hanya kompres payload >= 1 KB
+  level: 6,        // Rasio kompresi optimal tanpa membebani CPU
+}));
+
+// CORS dengan validasi ketat (exact match domain resmi, regex preview Vercel proyek, dan dev lokal)
+const rawOrigins = process.env.CLIENT_ORIGIN || '';
+const clientEnvOrigins = rawOrigins.split(',').map(s => s.trim()).filter(Boolean);
+const staticAllowedOrigins = [
+  'https://wellpos.id',
+  'https://beta.wellpos.id',
+  'https://well-pos-app.vercel.app',
+];
+const vercelPreviewRegex = /^https:\/\/well-pos-app(?:-[a-z0-9-]+)?\.vercel\.app$/;
+const localDevRegex = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/;
 
 app.use(cors({
   origin: (origin, callback) => {
@@ -45,26 +78,35 @@ app.use(cors({
     if (!origin) {
       return callback(null, true);
     }
-    // 2. Jika wildcard '*' disetel atau origin ada di whitelist persis
-    if (allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
-      return callback(null, true);
-    }
-    // 3. Izinkan domain deployment Vercel (preview & production) serta local development
+    // 2. Exact match: CLIENT_ORIGIN env, domain resmi, dan domain Vercel production
     if (
-      origin.endsWith('.vercel.app') ||
-      origin.endsWith('wellpos.id') ||
-      origin.includes('localhost') ||
-      origin.includes('127.0.0.1')
+      clientEnvOrigins.includes(origin) ||
+      staticAllowedOrigins.includes(origin)
     ) {
       return callback(null, true);
     }
-    // 4. Tolak jika origin tidak dikenali
+    // 3. Dev lokal (http://localhost:* atau http://127.0.0.1:*)
+    if (localDevRegex.test(origin)) {
+      return callback(null, true);
+    }
+    // 4. Regex khusus branch preview Vercel resmi proyek Well POS
+    if (vercelPreviewRegex.test(origin)) {
+      return callback(null, true);
+    }
+    // 5. Tolak jika origin tidak diizinkan
     return callback(new Error(`CORS: Origin '${origin}' tidak diizinkan`));
   },
   credentials: true,
 }));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// Static uploads directory (untuk bukti foto kondisi laundry, profil produk, dsb)
+const uploadsDir = path.join(__dirname, '../uploads');
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
+app.use('/uploads', express.static(uploadsDir));
 
 // Mode Pemeliharaan Global Interceptor (Bypass /api/health dan /api/platform)
 app.use(maintenanceMiddleware);
@@ -73,6 +115,7 @@ app.use(maintenanceMiddleware);
 app.use('/api/health', healthRouter);
 app.use('/api/auth', authRateLimiter, authRouter);
 app.use('/api/saas', saasRouter);
+app.use('/api/businesses', businessRouter);
 app.use('/api/platform', platformRouter);
 app.use('/api/outlets', outletRouter);
 app.use('/api/categories', categoryRouter);
@@ -91,6 +134,19 @@ app.use('/api/reports', reportRouter);
 app.use('/api/users', userRouter);
 app.use('/api/attendance', attendanceRouter);
 app.use('/api/qr-menu', qrMenuRouter);
+app.use('/api/laundry/analytics', laundryAnalyticsRouter);
+app.use('/api/laundry/core', laundryCorePhase1Router);
+app.use('/api/laundry/core2', laundryCorePhase2Router);
+app.use('/api/laundry/core3', laundryCorePhase3Router);
+app.use('/api/public/laundry/portal', publicLaundryPortalRouter);
+app.use('/api/enterprise/core4', enterpriseCore4Router);
+app.use('/api/laundry', laundryRouter);
+app.use('/api/media', mediaRouter);
+
+// Public Laundry Tracking & Feedback Routes (Direct Alias)
+app.get('/api/public/laundry/track/:invoiceNumber', getPublicLaundryTracking);
+app.post('/api/public/laundry/track/:invoiceNumber/feedback', submitPublicLaundryFeedback);
+app.patch('/api/public/laundry/track/:invoiceNumber/feedback/google-click', trackGoogleReviewClick);
 
 // Root endpoint info
 app.get('/', (_req: Request, res: Response) => {
@@ -129,14 +185,15 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   });
 });
 
-import { runAutoSchemaPatcher } from './migrations/schema_patcher';
+import { runAutoSchemaPatcherWithDirectUrl } from './migrations/schema_patcher';
 import { initBackupScheduler } from './services/backupScheduler';
+import { runLaundryAutoReminders } from './controllers/laundry.controller';
 
 // Jalankan Server jika dieksekusi secara langsung (bukan di-import oleh test suite)
 let server: any = null;
 if (process.env.NODE_ENV !== 'test' && require.main === module) {
-  // Non-blocking auto-schema patcher pada saat server boot
-  runAutoSchemaPatcher(prisma)
+  // Non-blocking auto-schema patcher pada saat server boot (mengutamakan DIRECT_URL jika tersedia)
+  runAutoSchemaPatcherWithDirectUrl(prisma)
     .then((res) => {
       if (res.applied.length > 0) {
         console.log(`[Boot] ✅ Schema patches diterapkan: ${res.applied.join(', ')}`);
@@ -146,6 +203,22 @@ if (process.env.NODE_ENV !== 'test' && require.main === module) {
 
   // Inisialisasi scheduler backup otomatis harian
   initBackupScheduler();
+
+  // Inisialisasi auto-reminder WA laundry jika diaktifkan di environment (P2)
+  if (process.env.ENABLE_LAUNDRY_AUTO_REMINDER === 'true') {
+    const intervalHours = Number(process.env.LAUNDRY_AUTO_REMINDER_INTERVAL_HOURS) || 6;
+    console.log(`[AutoReminder] ⏰ Background auto-reminder laundry diaktifkan (interval: ${intervalHours} jam)`);
+    setInterval(async () => {
+      try {
+        const tenants = await prisma.tenant.findMany({ where: { status: 'ACTIVE' }, select: { id: true } });
+        for (const t of tenants) {
+          await runLaundryAutoReminders(t.id, undefined, { dryRun: false });
+        }
+      } catch (err: any) {
+        console.warn('[AutoReminder] ⚠️ Background runner error:', err.message);
+      }
+    }, intervalHours * 60 * 60 * 1000);
+  }
 
   server = app.listen(PORT, () => {
     console.log(`=========================================`);
@@ -162,11 +235,17 @@ if (process.env.NODE_ENV !== 'test' && require.main === module) {
 // Penanganan Graceful Shutdown
 const shutdown = async () => {
   console.log('\nMematikan server secara aman...');
-  server.close(async () => {
+  if (server) {
+    server.close(async () => {
+      await prisma.$disconnect();
+      console.log('Koneksi database terputus. Server selesai dimatikan.');
+      process.exit(0);
+    });
+  } else {
     await prisma.$disconnect();
     console.log('Koneksi database terputus. Server selesai dimatikan.');
     process.exit(0);
-  });
+  }
 };
 
 process.on('SIGINT', shutdown);

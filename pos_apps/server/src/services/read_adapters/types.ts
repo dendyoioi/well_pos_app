@@ -28,16 +28,38 @@ export interface FormattedProductDTO {
   warehouseStock: number | null;
   minStockAlert: number;
   isLowStock: boolean;
+  isOutOfStock?: boolean;
   productType?: string;
   hasStock?: boolean;
   hasRecipe?: boolean;
   recipeId?: string | null;
+  isBundle?: boolean;
+  bundleLimitStock?: number | null;
+  bundleBottleneckItem?: string | null;
+  bundleSlotsCount?: number;
+  bundleSlots?: {
+    slotName: string;
+    items: {
+      id: string;
+      childProductId: string;
+      childProductName: string;
+      childUnit: string;
+      quantity: number;
+      priceAdjustment: number;
+      isDefault: boolean;
+      childStock?: number;
+      isRecipe?: boolean;
+      isOutOfStock?: boolean;
+    }[];
+  }[];
   variants?: {
     id: string;
     sku?: string;
+    barcode?: string | null;
     name: string;
     price: number;
     costPrice?: number;
+    inventoryQuantityMultiplier?: number;
   }[];
   modifiers?: {
     id: string;
@@ -50,6 +72,26 @@ export interface FormattedProductDTO {
       priceDelta: number;
       isDefault?: boolean;
     }[];
+  }[];
+  priceTiers?: {
+    id: string;
+    variantId?: string | null;
+    minQuantity: number;
+    tierPrice: number;
+  }[];
+  bundleItems?: {
+    id: string;
+    childProductId: string;
+    childProductName: string;
+    childUnit: string;
+    quantity: number;
+    slotName?: string | null;
+    priceAdjustment?: number;
+    isDefault?: boolean;
+    childStock?: number;
+    isRecipe?: boolean;
+    maxBundleUnits?: number;
+    isBottleneck?: boolean;
   }[];
   createdAt: Date;
 }
@@ -103,6 +145,7 @@ export interface StockMovementDTO {
 export interface GetOrdersQueryOptions {
   tenantId: string;
   outletId?: string;
+  shiftId?: string;
   cashierId?: string;
   channel?: string;
   search?: string;
@@ -116,6 +159,7 @@ export interface OrderListItemDTO {
   id: string;
   tenantId: string;
   outletId: string;
+  shiftId?: string | null;
   userId: string;
   customerId: string | null;
   invoiceNumber: string;
@@ -245,6 +289,27 @@ export interface FinancialReportDTO {
     cost: number;
     profit: number;
     profitMargin: number;
+    variants?: Array<{
+      name: string;
+      qtySold: number;
+      revenue: number;
+      percentage: number;
+    }>;
+  }>;
+  topVariants?: Array<{
+    productName: string;
+    variantName: string;
+    fullName: string;
+    qtySold: number;
+    revenue: number;
+    percentage: number;
+  }>;
+  topModifiers?: Array<{
+    name: string;
+    groupName: string;
+    qtySold: number;
+    revenue: number;
+    percentage: number;
   }>;
   slowMovingProducts: Array<{
     id: string;

@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
+import { verifyVoidPin } from '../utils/voidPinAuth';
 import { PaymentMethod, PaymentStatus, PaymentTxStatus, StockMovementType, ShiftStatus, Role, OrderStatus, RefundReason, PointTxType } from '@prisma/client';
 import { prisma } from '../config/prisma';
 import { sendOrderReceiptEmail } from '../services/mail.service';
@@ -11,6 +12,7 @@ import { loyaltyService, LoyaltyService } from '../services/loyalty.service';
 import { promotionService } from '../services/promotion.service';
 import { qrMenuService } from '../services/qr_menu.service';
 import { whatsAppService } from '../services/whatsapp.service';
+import { idempotencyService } from '../services/idempotency.service';
 import { toWibDateStr } from '../utils/date.utils';
 
 // Skema validasi item keranjang belanja
@@ -20,6 +22,7 @@ const orderItemSchema = z.object({
   quantity: z.number().int().positive('Jumlah harus minimal 1'),
   discountAmount: z.number().min(0).default(0),
   modifierItemIds: z.array(z.string().uuid()).optional().default([]),
+  selectedBundleItemIds: z.array(z.string().uuid()).optional().default([]),
   notes: z.string().optional().nullable(),
 });
 
@@ -211,15 +214,24 @@ export const checkoutOrder = async (req: Request, res: Response) => {
     }
 
     // ====================================================
-    // IDEMPOTENSI TRANSAKSI OFFLINE PWA (ANTI-DUPLIKASI)
+    // IDEMPOTENSI TRANSAKSI OFFLINE PWA & RETRY (ANTI-DUPLIKASI)
     // ====================================================
-    if (offlineReferenceId && offlineReferenceId.trim()) {
-      const cleanRef = offlineReferenceId.trim();
+    const idempotencyKey = idempotencyService.getIdempotencyKey(req);
+    if (idempotencyKey) {
+      const cached = await idempotencyService.getExistingIdempotentResponse(tenantId, 'CHECKOUT', idempotencyKey);
+      if (cached) {
+        return res.status(cached.statusCode).json({
+          ...cached.responseBody,
+          _idempotentReplay: true,
+        });
+      }
+
+      // Backward-compatibility: cek penanda OFFLINE_REF di kolom notes
       const existingOfflineOrder = await prisma.order.findFirst({
         where: {
           tenantId,
           outletId: targetOutletId,
-          notes: { contains: `[OFFLINE_REF:${cleanRef}]` },
+          notes: { contains: `[OFFLINE_REF:${idempotencyKey}]` },
         },
         include: {
           items: true,
@@ -229,11 +241,13 @@ export const checkoutOrder = async (req: Request, res: Response) => {
         },
       });
       if (existingOfflineOrder) {
-        return res.status(200).json({
+        const replayData = {
           status: 'success',
           message: 'Transaksi offline sudah berhasil disinkronkan sebelumnya',
           data: existingOfflineOrder,
-        });
+        };
+        await idempotencyService.saveIdempotentResponse(tenantId, 'CHECKOUT', idempotencyKey, 200, replayData);
+        return res.status(200).json(replayData);
       }
     }
 
@@ -302,6 +316,7 @@ export const checkoutOrder = async (req: Request, res: Response) => {
               COALESCE(pv.price, 0) as "outletPrice",
               pv.id as "variantId",
               pv.name as "variantName",
+              COALESCE(pv.inventory_quantity_multiplier, 1.000) as "inventoryQuantityMultiplier",
               r.id as "recipeId"
        FROM "products" p
        LEFT JOIN "product_variants" pv ON pv.product_id = p.id AND pv.is_active = true
@@ -351,20 +366,23 @@ export const checkoutOrder = async (req: Request, res: Response) => {
     if (!isNegativeStockAllowed) {
       for (const item of items) {
         const p = productMap.get(item.productId);
+        const v = item.variantId ? variantMap.get(item.variantId) : (variantsByProduct.get(item.productId)?.[0] || null);
         const isRecipeItem = Boolean(p?.recipeId || p?.type === 'COMPOSITE');
         if (!isRecipeItem) {
           const stock = Number(p?.stock ?? 0);
-          if (stock < item.quantity) {
+          const multiplier = Number(v?.inventoryQuantityMultiplier || 1);
+          const requiredBaseQty = item.quantity * multiplier;
+          if (stock < requiredBaseQty) {
             return res.status(400).json({
               status: 'error',
-              message: `Stok "${p?.name}" tidak mencukupi! Tersedia: ${stock} ${p?.unit}, diminta: ${item.quantity}`,
+              message: `Stok "${p?.name}" tidak mencukupi! Tersedia: ${stock} ${p?.unit}, dibutuhkan: ${requiredBaseQty} ${p?.unit}`,
             });
           }
         }
       }
     }
 
-    // Resolusi data Modifier dan kalkulasi biaya ekstra
+    // Resolusi data Modifier dan Bundle Combo Slots serta kalkulasi biaya ekstra
     const allModifierItemIds = Array.from(
       new Set(items.flatMap((i) => i.modifierItemIds || []))
     );
@@ -380,6 +398,28 @@ export const checkoutOrder = async (req: Request, res: Response) => {
       modifierMap = new Map(modRows.map((m) => [m.id, { id: m.id, name: m.name, priceAdjustment: Number(m.priceAdjustment || 0) }]));
     }
 
+    const allSelectedBundleItemIds = Array.from(
+      new Set(items.flatMap((i) => i.selectedBundleItemIds || []))
+    );
+
+    let bundleItemMap = new Map<string, { id: string; priceAdjustment: number }>();
+    if (allSelectedBundleItemIds.length > 0) {
+      const bRows = await prisma.productBundleItem.findMany({
+        where: { id: { in: allSelectedBundleItemIds }, tenantId: tenantId! },
+        select: { id: true, priceAdjustment: true },
+      });
+      bundleItemMap = new Map(bRows.map((b) => [b.id, { id: b.id, priceAdjustment: Number(b.priceAdjustment || 0) }]));
+    }
+
+    // Ambil struktur Harga Grosir (Product Price Tiers) untuk produk dalam keranjang
+    const priceTiersInDb = await prisma.productPriceTier.findMany({
+      where: {
+        productId: { in: uniqueProductIds },
+        tenantId: tenantId!,
+      },
+      orderBy: { minQuantity: 'desc' },
+    });
+
     // Kalkulasi Rincian Biaya
     let subtotal = 0;
     let totalCost = 0; // Akumulasi HPP barang yang terjual
@@ -387,16 +427,33 @@ export const checkoutOrder = async (req: Request, res: Response) => {
     const preparedOrderItems = items.map((item) => {
       const p = productMap.get(item.productId)!;
       const v = item.variantId ? variantMap.get(item.variantId) : (variantsByProduct.get(item.productId)?.[0] || null);
-      const baseUnitPrice = v ? Number(v.outletPrice ?? v.basePrice) : Number(p.outletPrice ?? p.basePrice);
-      const costPrice = v ? Number(v.costPrice) : Number(p.costPrice);
+      let baseUnitPrice = v ? Number(v.outletPrice ?? v.basePrice) : Number(p.outletPrice ?? p.basePrice);
+
+      // Auto-tier price: evaluasi apakah kuantitas item memicu harga grosir bertingkat
+      const matchedTier = priceTiersInDb.find(
+        (pt) =>
+          pt.productId === item.productId &&
+          (!pt.variantId || pt.variantId === (item.variantId || v?.variantId || p.variantId)) &&
+          item.quantity >= pt.minQuantity
+      );
+      if (matchedTier) {
+        baseUnitPrice = Number(matchedTier.tierPrice);
+      }
+
+      const variantMultiplier = Number(v?.inventoryQuantityMultiplier || 1);
+      const costPrice = (v ? Number(v.costPrice) : Number(p.costPrice)) * variantMultiplier;
       const itemDiscount = item.discountAmount || 0;
 
-      // Tambahkan biaya ekstra modifier
+      // Tambahkan biaya ekstra modifier dan pilihan slot combo paket
       const modifierExtra = (item.modifierItemIds || []).reduce(
         (acc, mid) => acc + (modifierMap.get(mid)?.priceAdjustment || 0),
         0
       );
-      const unitPrice = baseUnitPrice + modifierExtra;
+      const bundleExtra = (item.selectedBundleItemIds || []).reduce(
+        (acc, bid) => acc + (bundleItemMap.get(bid)?.priceAdjustment || 0),
+        0
+      );
+      const unitPrice = baseUnitPrice + modifierExtra + bundleExtra;
       const itemSubtotal = (unitPrice - itemDiscount) * item.quantity;
 
       subtotal += itemSubtotal;
@@ -407,6 +464,7 @@ export const checkoutOrder = async (req: Request, res: Response) => {
         variantId: item.variantId || v?.variantId || p.variantId,
         variantName: v?.variantName || null,
         modifierItemIds: item.modifierItemIds || [],
+        selectedBundleItemIds: item.selectedBundleItemIds || [],
         notes: item.notes || null,
         quantity: item.quantity,
         costPrice,
@@ -839,7 +897,9 @@ export const checkoutOrder = async (req: Request, res: Response) => {
           name: outletRows[0].name,
           address: outletRows[0].address,
           phone: outletRows[0].phone,
-          receiptConfig: outletRows[0].receipt_config,
+          receiptConfig: typeof outletRows[0].receipt_config === 'string'
+            ? (() => { try { return JSON.parse(outletRows[0].receipt_config); } catch { return null; } })()
+            : outletRows[0].receipt_config,
         } : null,
         cashier: cashierRows[0] || null,
         customer: customerRows[0] || null,
@@ -909,14 +969,20 @@ export const checkoutOrder = async (req: Request, res: Response) => {
     }
 
     const graceQuota = (req as any).graceQuota;
-    return res.status(201).json({
+    const responsePayload = {
       status: 'success',
       message: 'Transaksi berhasil diselesaikan',
       data: {
         ...result,
         graceQuota: graceQuota || { inGrace: false },
       },
-    });
+    };
+
+    if (idempotencyKey) {
+      await idempotencyService.saveIdempotentResponse(tenantId, 'CHECKOUT', idempotencyKey, 201, responsePayload);
+    }
+
+    return res.status(201).json(responsePayload);
   } catch (error: any) {
     console.error('Error saat memproses checkout order:', error);
     return res.status(500).json({
@@ -932,7 +998,7 @@ export const checkoutOrder = async (req: Request, res: Response) => {
  */
 export const getOrders = async (req: Request, res: Response) => {
   try {
-    const { outletId, cashierId, channel, search, startDate, endDate, limit = '20', page = '1' } = req.query;
+    const { outletId, shiftId, cashierId, channel, search, startDate, endDate, limit = '20', page = '1' } = req.query;
 
     // Fix T1: Hapus req.query.tenantId — user input tidak boleh override konteks JWT
     let userTenantId: string | undefined = req.user?.tenantId || req.tenantId || (req.headers['x-tenant-id'] as string);
@@ -956,16 +1022,20 @@ export const getOrders = async (req: Request, res: Response) => {
       effectiveOutletId = req.user.outletId;
     }
 
+    const parsedLimit = Math.max(1, Math.min(parseInt(limit as string, 10) || 20, 5000));
+    const parsedPage = Math.max(1, parseInt(page as string, 10) || 1);
+
     const result = await salesReadAdapter.getOrders({
       tenantId: userTenantId || '',
       outletId: (effectiveOutletId || '') as string,
+      shiftId: (shiftId as string) || undefined,
       cashierId: (cashierId as string) || undefined,
       channel: channel as string,
       search: search as string,
       startDate: startDate as string,
       endDate: endDate as string,
-      limit: parseInt(limit as string, 10),
-      page: parseInt(page as string, 10),
+      limit: parsedLimit,
+      page: parsedPage,
     });
 
     return res.status(200).json({
@@ -1793,36 +1863,123 @@ export const createOpenTabOrder = async (req: Request, res: Response) => {
       }
     }
 
-    // Ambil data produk dari database
-    const productIds = items.map((i) => i.productId);
+    // Ambil data produk & varian dari database
+    const uniqueProductIds = Array.from(new Set(items.map((i) => i.productId)));
     const productsInDb = await prisma.$queryRawUnsafe<any[]>(
       `SELECT p.id, p.name, p.unit, COALESCE(pv.price, 0) as "basePrice",
               pv.id as "variantId", pv.name as "variantName"
        FROM "products" p
        LEFT JOIN "product_variants" pv ON pv.product_id = p.id AND pv.is_active = true
        WHERE p.id = ANY($1::text[]) AND p.is_active = true AND ($2::text IS NULL OR p.tenant_id = $2);`,
-      productIds,
+      uniqueProductIds,
       tenantId
     );
 
-    const productMap = new Map(productsInDb.map((p) => [p.id, p]));
+    const productMap = new Map<string, any>();
+    const variantMap = new Map<string, any>();
+    for (const p of productsInDb) {
+      if (!productMap.has(p.id)) productMap.set(p.id, p);
+      if (p.variantId) variantMap.set(p.variantId, p);
+    }
+
+    // Resolusi data Modifier & Bundle Combo Slots agar Open Tab menyimpan harga + modifier yang akurat
+    const allModifierItemIds = Array.from(
+      new Set(items.flatMap((i) => i.modifierItemIds || []))
+    );
+    let modifierMap = new Map<string, { id: string; name: string; priceAdjustment: number; groupName: string }>();
+    if (allModifierItemIds.length > 0) {
+      const modRows = await prisma.$queryRawUnsafe<any[]>(
+        `SELECT mi.id, mi.name, mi.price_adjustment as "priceAdjustment", mg.name as "groupName"
+         FROM "modifier_items" mi
+         LEFT JOIN "modifier_groups" mg ON mg.id = mi.modifier_group_id
+         WHERE mi.id = ANY($1::text[]);`,
+        allModifierItemIds
+      );
+      modifierMap = new Map(
+        modRows.map((m) => [
+          m.id,
+          {
+            id: m.id,
+            name: m.name,
+            priceAdjustment: Number(m.priceAdjustment || 0),
+            groupName: m.groupName || 'Topping',
+          },
+        ])
+      );
+    }
+
+    const allSelectedBundleItemIds = Array.from(
+      new Set(items.flatMap((i) => i.selectedBundleItemIds || []))
+    );
+    let bundleItemMap = new Map<string, { id: string; priceAdjustment: number }>();
+    if (allSelectedBundleItemIds.length > 0 && tenantId) {
+      const bRows = await prisma.productBundleItem.findMany({
+        where: { id: { in: allSelectedBundleItemIds }, tenantId },
+        select: { id: true, priceAdjustment: true },
+      });
+      bundleItemMap = new Map(
+        bRows.map((b) => [b.id, { id: b.id, priceAdjustment: Number(b.priceAdjustment || 0) }])
+      );
+    }
+
+    const priceTiersInDb = tenantId
+      ? await prisma.productPriceTier.findMany({
+          where: { productId: { in: uniqueProductIds }, tenantId },
+          orderBy: { minQuantity: 'desc' },
+        })
+      : [];
 
     let subtotal = 0;
     const preparedItems = items.map((item) => {
       const p = productMap.get(item.productId);
-      const unitPrice = Number(p?.basePrice || 0);
+      const v = item.variantId ? variantMap.get(item.variantId) : p;
+      let baseUnitPrice = Number((v || p)?.basePrice || 0);
+
+      const resolvedVariantId = item.variantId || p?.variantId || null;
+      const matchedTier = priceTiersInDb.find(
+        (pt) =>
+          pt.productId === item.productId &&
+          (!pt.variantId || pt.variantId === resolvedVariantId) &&
+          item.quantity >= pt.minQuantity
+      );
+      if (matchedTier) {
+        baseUnitPrice = Number(matchedTier.tierPrice);
+      }
+
+      const snapshotItems: Array<{ id: string; name: string; price_adjustment: number; group_name: string }> = [];
+      let modifierExtra = 0;
+      for (const mid of item.modifierItemIds || []) {
+        const mod = modifierMap.get(mid);
+        if (mod) {
+          modifierExtra += mod.priceAdjustment;
+          snapshotItems.push({
+            id: mod.id,
+            name: mod.name,
+            price_adjustment: mod.priceAdjustment,
+            group_name: mod.groupName,
+          });
+        }
+      }
+
+      const bundleExtra = (item.selectedBundleItemIds || []).reduce(
+        (acc, bid) => acc + (bundleItemMap.get(bid)?.priceAdjustment || 0),
+        0
+      );
+
+      const unitPrice = baseUnitPrice + modifierExtra + bundleExtra;
       const itemSubtotal = (unitPrice - (item.discountAmount || 0)) * item.quantity;
       subtotal += itemSubtotal;
       return {
         productId: item.productId,
         productName: p?.name || 'Produk',
-        variantId: item.variantId || p?.variantId || null,
-        variantName: p?.variantName || 'Standar',
+        variantId: resolvedVariantId,
+        variantName: v?.variantName || p?.variantName || 'Standar',
         quantity: item.quantity,
         unitPrice,
         discountAmount: item.discountAmount || 0,
         subtotal: itemSubtotal,
         notes: item.notes || null,
+        modifiersSnapshotJson: snapshotItems.length > 0 ? JSON.stringify(snapshotItems) : null,
       };
     });
 
@@ -1873,10 +2030,10 @@ export const createOpenTabOrder = async (req: Request, res: Response) => {
           await tx.$executeRawUnsafe(
             `INSERT INTO "order_items" (
               "id", "tenant_id", "order_id", "product_variant_id",
-              "product_name", "variant_name", "quantity", "cost_price", "unit_price", "discount_amount", "subtotal", "notes"
+              "product_name", "variant_name", "quantity", "cost_price", "unit_price", "discount_amount", "subtotal", "notes", "modifiers_snapshot"
             ) VALUES (
               $1, $2, $3, $4,
-              $5, $6, $7, $8, $9, $10, $11, $12
+              $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb
             );`,
             crypto.randomUUID(),
             tenantId,
@@ -1889,7 +2046,8 @@ export const createOpenTabOrder = async (req: Request, res: Response) => {
             item.unitPrice,
             item.discountAmount,
             item.subtotal,
-            item.notes
+            item.notes,
+            item.modifiersSnapshotJson
           );
         }
       });
@@ -2058,10 +2216,10 @@ export const createOpenTabOrder = async (req: Request, res: Response) => {
         await tx.$executeRawUnsafe(
           `INSERT INTO "order_items" (
             "id", "tenant_id", "order_id", "product_variant_id",
-            "product_name", "variant_name", "quantity", "cost_price", "unit_price", "discount_amount", "subtotal", "notes"
+            "product_name", "variant_name", "quantity", "cost_price", "unit_price", "discount_amount", "subtotal", "notes", "modifiers_snapshot"
           ) VALUES (
             $1, $2, $3, $4,
-            $5, $6, $7, $8, $9, $10, $11, $12
+            $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb
           );`,
           crypto.randomUUID(),
           tenantId,
@@ -2074,7 +2232,8 @@ export const createOpenTabOrder = async (req: Request, res: Response) => {
           item.unitPrice,
           item.discountAmount,
           item.subtotal,
-          item.notes
+          item.notes,
+          item.modifiersSnapshotJson
         );
       }
     });
@@ -2146,6 +2305,15 @@ export const getOpenTabs = async (req: Request, res: Response) => {
 
       for (const item of allItems) {
         if (!itemsByOrderId[item.order_id]) itemsByOrderId[item.order_id] = [];
+        let parsedMods: any[] = [];
+        if (item.modifiers_snapshot) {
+          try {
+            parsedMods =
+              typeof item.modifiers_snapshot === 'string'
+                ? JSON.parse(item.modifiers_snapshot)
+                : item.modifiers_snapshot;
+          } catch (_) {}
+        }
         itemsByOrderId[item.order_id].push({
           id: item.id,
           productId: item.prod_id || item.product_variant_id,
@@ -2157,6 +2325,8 @@ export const getOpenTabs = async (req: Request, res: Response) => {
           discountAmount: Number(item.discount_amount || 0),
           subtotal: Number(item.subtotal),
           notes: item.notes,
+          modifiers: parsedMods,
+          modifiersSnapshot: parsedMods,
         });
       }
     }
@@ -2280,44 +2450,16 @@ export const voidOrder = async (req: Request, res: Response) => {
       return res.status(400).json({ status: 'error', message: 'Alasan pembatalan (void) wajib diisi' });
     }
 
-    // 1. Validasi Otorisasi / Approval PIN dari Supervisor atau Owner
-    const isPrivilegedUser = currentUser && [Role.SUPERVISOR, Role.ADMIN, Role.OWNER].includes(currentUser.role);
-    let approvedByUser: { id: string; name: string; role: Role } | null = null;
-
-    if (pin && typeof pin === 'string' && pin.trim().length > 0) {
-      // Cari supervisor / admin / owner aktif pada tenant ini yang memiliki PIN cocok
-      const spvCandidates = await prisma.user.findMany({
-        where: {
-          tenantId: tenantId || undefined,
-          role: { in: [Role.SUPERVISOR, Role.ADMIN, Role.OWNER] },
-          isActive: true,
-          pinHash: { not: null },
-        },
-        select: { id: true, name: true, role: true, pinHash: true },
-      });
-
-      for (const spv of spvCandidates) {
-        if (spv.pinHash && (await bcrypt.compare(pin.trim(), spv.pinHash))) {
-          approvedByUser = { id: spv.id, name: spv.name, role: spv.role };
-          break;
-        }
-      }
-
-      if (!approvedByUser) {
-        return res.status(401).json({
-          status: 'error',
-          message: 'PIN Supervisor atau Owner tidak valid',
-        });
-      }
-    } else if (isPrivilegedUser) {
-      // Pengguna saat ini sudah berstatus Supervisor/Admin/Owner dan melakukan void langsung
-      approvedByUser = { id: currentUser.id, name: currentUser.name || currentUser.email, role: currentUser.role };
-    } else {
-      return res.status(403).json({
+    // 1. Validasi Otorisasi PIN Khusus Void (OWNER / ADMIN / SUPERVISOR) — wajib untuk semua role
+    const voidAuth = await verifyVoidPin(tenantId, pin);
+    if (!voidAuth.ok) {
+      return res.status(voidAuth.status).json({
         status: 'error',
-        message: 'PIN persetujuan dari Supervisor atau Owner wajib dimasukkan',
+        code: voidAuth.code,
+        message: voidAuth.message,
       });
     }
+    const approvedByUser = voidAuth.approver;
 
     // 2. Cari order yang akan di-void
     const order = await prisma.order.findFirst({
@@ -2330,6 +2472,8 @@ export const voidOrder = async (req: Request, res: Response) => {
         payments: true,
         customer: true,
         promotion: true,
+        laundryDetail: true,
+        laundryBatchItems: { select: { id: true } },
       },
     });
 
@@ -2339,6 +2483,26 @@ export const voidOrder = async (req: Request, res: Response) => {
 
     if (order.orderStatus === OrderStatus.VOIDED) {
       return res.status(400).json({ status: 'error', message: 'Transaksi ini sudah dibatalkan (VOIDED) sebelumnya' });
+    }
+
+    if (order.laundryDetail) {
+      const ld = order.laundryDetail;
+      const isPreProduction =
+        ld.status === 'RECEIVED' &&
+        ['DROP_OFF', 'LABEL', 'TAGGING', 'SORTING', 'SORTIR'].includes(String(ld.currentStage || '').toUpperCase()) &&
+        ld.isSorted === false &&
+        ld.isBomDeducted === false &&
+        (!ld.transferStatus || ld.transferStatus === 'AT_OUTLET') &&
+        (order.laundryBatchItems?.length || 0) === 0;
+
+      if (!isPreProduction) {
+        return res.status(400).json({
+          status: 'error',
+          code: 'LAUNDRY_VOID_AFTER_PRODUCTION_FORBIDDEN',
+          message:
+            'Void ditolak: Cucian sudah masuk tahap sortir/produksi atau workshop. Gunakan alur Insiden / Refund untuk penanganan lebih lanjut.',
+        });
+      }
     }
 
     const approverLabel = `${approvedByUser.name} (${approvedByUser.role})`;
@@ -2549,6 +2713,124 @@ export const voidOrder = async (req: Request, res: Response) => {
           where: { tenantId: order.tenantId, orderId: order.id },
         });
       }
+
+      // H. Batalkan Piutang Pelanggan (CustomerDebt) untuk order ini (berlaku untuk Laundry maupun F&B)
+      await tx.customerDebt.updateMany({
+        where: { tenantId: order.tenantId, orderId: order.id, status: { in: ['UNPAID', 'PARTIAL'] } },
+        data: {
+          status: 'CANCELLED',
+          remainingAmount: 0,
+          notes: `Dibatalkan otomatis karena transaksi VOID (${order.invoiceNumber})`,
+        },
+      });
+
+      // I. Penanganan Khusus Nota Laundry (Rak, Status Antrean/Delivery, Audit Log, & Saldo/Kuota Dompet)
+      const laundryDetail = await tx.laundryOrderDetail.findUnique({
+        where: { orderId: order.id },
+      });
+
+      if (laundryDetail) {
+        // 1) Kosongkan rak penyimpanan dan ubah status laundry ke CANCELLED / VOIDED
+        await tx.laundryOrderDetail.update({
+          where: { id: laundryDetail.id },
+          data: {
+            rackCode: null,
+            status: 'CANCELLED',
+            currentStage: 'VOIDED',
+            ...(laundryDetail.deliveryStatus ? { deliveryStatus: 'CANCELLED' } : {}),
+          },
+        });
+
+        // 2) Catat ke LaundryStageLog agar riwayat audit tracking lengkap
+        await tx.laundryStageLog.create({
+          data: {
+            tenantId: order.tenantId,
+            orderId: order.id,
+            laundryDetailId: laundryDetail.id,
+            stage: 'VOIDED',
+            operatorId: approvedByUser?.id || null,
+            operatorName: approverLabel,
+            completedAt: new Date(),
+            durationMinutes: 0,
+            notes: `Transaksi dibatalkan (VOID): ${reason.trim()}`,
+          },
+        });
+
+        // 3) Reversal / Pengembalian Saldo Deposit & Kuota Kiloan jika order ini menggunakan saldo/kuota
+        const usedLedgers = await tx.customerLaundryWalletLedger.findMany({
+          where: {
+            tenantId: order.tenantId,
+            orderId: order.id,
+            ledgerType: { in: ['USE_BALANCE', 'USE_QUOTA_KG'] },
+          },
+        });
+
+        for (const ul of usedLedgers) {
+          if (ul.ledgerType === 'USE_BALANCE') {
+            const refundBal = Math.abs(Number(ul.deltaAmount));
+            if (refundBal > 0) {
+              const currentWallet = await tx.customerLaundryWallet.findUnique({
+                where: { id: ul.walletId },
+              });
+              if (currentWallet) {
+                const before = Number(currentWallet.balanceAmount || 0);
+                const after = before + refundBal;
+                await tx.customerLaundryWallet.update({
+                  where: { id: currentWallet.id },
+                  data: { balanceAmount: after },
+                });
+                await tx.customerLaundryWalletLedger.create({
+                  data: {
+                    tenantId: order.tenantId,
+                    outletId: order.outletId,
+                    walletId: currentWallet.id,
+                    orderId: order.id,
+                    ledgerType: 'REFUND_BALANCE',
+                    deltaAmount: refundBal,
+                    balanceBefore: before,
+                    balanceAfter: after,
+                    deltaKg: 0,
+                    kgBefore: Number(currentWallet.quotaKg || 0),
+                    kgAfter: Number(currentWallet.quotaKg || 0),
+                    notes: `Pengembalian saldo deposit karena void nota ${order.invoiceNumber}`,
+                  },
+                });
+              }
+            }
+          } else if (ul.ledgerType === 'USE_QUOTA_KG') {
+            const refundKg = Math.abs(Number(ul.deltaKg));
+            if (refundKg > 0) {
+              const currentWallet = await tx.customerLaundryWallet.findUnique({
+                where: { id: ul.walletId },
+              });
+              if (currentWallet) {
+                const beforeKg = Number(currentWallet.quotaKg || 0);
+                const afterKg = beforeKg + refundKg;
+                await tx.customerLaundryWallet.update({
+                  where: { id: currentWallet.id },
+                  data: { quotaKg: afterKg },
+                });
+                await tx.customerLaundryWalletLedger.create({
+                  data: {
+                    tenantId: order.tenantId,
+                    outletId: order.outletId,
+                    walletId: currentWallet.id,
+                    orderId: order.id,
+                    ledgerType: 'REFUND_QUOTA_KG',
+                    deltaAmount: 0,
+                    deltaKg: refundKg,
+                    balanceBefore: Number(currentWallet.balanceAmount || 0),
+                    balanceAfter: Number(currentWallet.balanceAmount || 0),
+                    kgBefore: beforeKg,
+                    kgAfter: afterKg,
+                    notes: `Pengembalian kuota kiloan karena void nota ${order.invoiceNumber}`,
+                  },
+                });
+              }
+            }
+          }
+        }
+      }
     });
 
     // 4. Meja: Lepaskan meja jika sebelumnya terikat pada pesanan ini
@@ -2602,36 +2884,16 @@ export const voidOrderItem = async (req: Request, res: Response) => {
       return res.status(400).json({ status: 'error', message: 'Alasan pembatalan item wajib diisi' });
     }
 
-    // 1. Validasi Otorisasi / Approval PIN dari Supervisor atau Owner
-    const isPrivilegedUser = currentUser && [Role.SUPERVISOR, Role.ADMIN, Role.OWNER].includes(currentUser.role);
-    let approvedByUser: { id: string; name: string; role: Role } | null = null;
-
-    if (pin && typeof pin === 'string' && pin.trim().length > 0) {
-      const spvCandidates = await prisma.user.findMany({
-        where: {
-          tenantId: tenantId || undefined,
-          role: { in: [Role.SUPERVISOR, Role.ADMIN, Role.OWNER] },
-          isActive: true,
-          pinHash: { not: null },
-        },
-        select: { id: true, name: true, role: true, pinHash: true },
+    // 1. Validasi Otorisasi PIN Khusus Void (OWNER / ADMIN / SUPERVISOR) — wajib untuk semua role
+    const voidAuth = await verifyVoidPin(tenantId, pin);
+    if (!voidAuth.ok) {
+      return res.status(voidAuth.status).json({
+        status: 'error',
+        code: voidAuth.code,
+        message: voidAuth.message,
       });
-
-      for (const spv of spvCandidates) {
-        if (spv.pinHash && (await bcrypt.compare(pin.trim(), spv.pinHash))) {
-          approvedByUser = { id: spv.id, name: spv.name, role: spv.role };
-          break;
-        }
-      }
-
-      if (!approvedByUser) {
-        return res.status(401).json({ status: 'error', message: 'PIN Supervisor atau Owner tidak valid' });
-      }
-    } else if (isPrivilegedUser) {
-      approvedByUser = { id: currentUser.id, name: currentUser.name || currentUser.email, role: currentUser.role };
-    } else {
-      return res.status(403).json({ status: 'error', message: 'PIN persetujuan dari Supervisor atau Owner wajib dimasukkan' });
     }
+    const approvedByUser = voidAuth.approver;
 
     // 2. Ambil detail pesanan & item target
     const order = await prisma.order.findFirst({
@@ -2844,6 +3106,334 @@ export const voidOrderItem = async (req: Request, res: Response) => {
     return res.status(500).json({
       status: 'error',
       message: err.message || 'Gagal memproses pembatalan item pesanan',
+    });
+  }
+};
+
+const returnOrderItemInputSchema = z.object({
+  orderItemId: z.string().uuid('ID item pesanan tidak valid'),
+  quantity: z.number().int().positive('Kuantitas retur minimal 1'),
+  restockItem: z.boolean().default(true),
+});
+
+const returnOrderSchema = z.object({
+  items: z.array(returnOrderItemInputSchema).min(1, 'Pilih minimal 1 barang yang diretur'),
+  reason: z
+    .enum(['CUSTOMER_RETURN', 'DAMAGED_GOODS', 'WRONG_ITEM', 'DISSATISFIED_SERVICE', 'BILLING_ERROR'])
+    .default('CUSTOMER_RETURN'),
+  refundMethod: z.enum(['CASH', 'TRANSFER', 'QRIS']).default('CASH'),
+  notes: z.string().max(500).optional().nullable(),
+  supervisorPin: z.string().optional(),
+});
+
+/**
+ * Controller: Retur / Refund Barang Fisik Retail dengan Opsi Restock Otomatis
+ * @route POST /api/orders/:id/return
+ */
+export const returnOrderItems = async (req: Request, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId || req.tenantId;
+    const actorUserId = req.user?.id;
+    const actorRole = req.user?.role;
+    const { id: orderId } = req.params;
+
+    if (!tenantId || !actorUserId) {
+      return res.status(401).json({ status: 'error', message: 'Sesi login tidak valid.' });
+    }
+
+    const parseResult = returnOrderSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Data retur tidak valid.',
+        errors: parseResult.error.flatten().fieldErrors,
+      });
+    }
+
+    const { items: returnInputs, reason, refundMethod, notes, supervisorPin } = parseResult.data;
+
+    // 1. Otorisasi: Owner/Admin/Supervisor otomatis disetujui; Kasir wajib PIN Khusus Void/Retur Supervisor
+    let approverLabel = `${req.user?.name || 'Staf'} (${actorRole})`;
+    const isPrivileged = ([Role.OWNER, Role.ADMIN, Role.SUPERVISOR] as Role[]).includes(actorRole as Role);
+    if (!isPrivileged) {
+      if (!supervisorPin || supervisorPin.trim().length < 4) {
+        return res.status(403).json({
+          status: 'error',
+          message: 'Retur barang oleh kasir memerlukan persetujuan PIN Khusus Supervisor / Owner.',
+        });
+      }
+      const approvers = await prisma.user.findMany({
+        where: {
+          tenantId,
+          isActive: true,
+          role: { in: [Role.OWNER, Role.ADMIN, Role.SUPERVISOR] },
+          voidPinHash: { not: null },
+        },
+        select: { id: true, name: true, role: true, voidPinHash: true },
+      });
+
+      let matchedApprover: { name: string; role: Role } | null = null;
+      for (const ap of approvers) {
+        if (ap.voidPinHash && (await bcrypt.compare(supervisorPin.trim(), ap.voidPinHash))) {
+          matchedApprover = { name: ap.name, role: ap.role };
+          break;
+        }
+      }
+      if (!matchedApprover) {
+        return res.status(403).json({
+          status: 'error',
+          message: 'PIN Khusus Supervisor / Owner tidak valid untuk otorisasi retur.',
+        });
+      }
+      approverLabel = `${matchedApprover.name} (${matchedApprover.role})`;
+    }
+
+    // 2. Muat pesanan beserta item & riwayat retur sebelumnya
+    const order = await prisma.order.findFirst({
+      where: { id: orderId, tenantId },
+      include: {
+        items: {
+          include: {
+            productVariant: {
+              select: {
+                id: true,
+                inventoryItemId: true,
+                inventoryQuantityMultiplier: true,
+              },
+            },
+            refundItems: {
+              select: { quantity: true },
+            },
+          },
+        },
+      },
+    });
+
+    if (!order) {
+      return res.status(404).json({ status: 'error', message: 'Transaksi tidak ditemukan.' });
+    }
+    if (order.orderStatus === OrderStatus.VOIDED || order.orderStatus === OrderStatus.CANCELLED) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Transaksi yang sudah dibatalkan (VOID/CANCELLED) tidak dapat diretur.',
+      });
+    }
+    if (order.paymentStatus === PaymentStatus.UNPAID || order.paymentStatus === PaymentStatus.REFUNDED) {
+      return res.status(400).json({
+        status: 'error',
+        message:
+          order.paymentStatus === PaymentStatus.REFUNDED
+            ? 'Seluruh barang pada transaksi ini sudah diretur.'
+            : 'Transaksi belum dibayar sehingga tidak dapat diproses sebagai retur barang.',
+      });
+    }
+
+    // 3. Validasi kuantitas retur tidak melebihi sisa yang dapat diretur
+    const itemMap = new Map(order.items.map((it) => [it.id, it]));
+    let totalRefundAmount = 0;
+    const preparedReturns: Array<{
+      orderItem: (typeof order.items)[number];
+      quantity: number;
+      amount: number;
+      restockItem: boolean;
+    }> = [];
+
+    for (const inp of returnInputs) {
+      const orderItem = itemMap.get(inp.orderItemId);
+      if (!orderItem) {
+        return res.status(400).json({
+          status: 'error',
+          message: 'Salah satu item retur tidak ditemukan pada transaksi ini.',
+        });
+      }
+      const alreadyReturned = orderItem.refundItems.reduce((acc, r) => acc + Number(r.quantity || 0), 0);
+      const maxReturnable = Math.max(0, Number(orderItem.quantity) - alreadyReturned);
+      if (inp.quantity > maxReturnable) {
+        return res.status(400).json({
+          status: 'error',
+          message: `Kuantitas retur "${orderItem.productName}" melebihi sisa yang bisa diretur (maksimal ${maxReturnable}).`,
+        });
+      }
+      const netUnitPrice = Math.max(0, Number(orderItem.unitPrice) - Number(orderItem.discountAmount || 0));
+      const lineRefundAmount = netUnitPrice * inp.quantity;
+      totalRefundAmount += lineRefundAmount;
+
+      preparedReturns.push({
+        orderItem,
+        quantity: inp.quantity,
+        amount: lineRefundAmount,
+        restockItem: inp.restockItem,
+      });
+    }
+
+    // 4. Eksekusi atomik: Refund + RefundItems + Restock Opsional + Update Status + CashMovement
+    const txResult = await prisma.$transaction(async (tx) => {
+      const refundNumber = `RET-${order.invoiceNumber}-${Date.now().toString().slice(-4)}`;
+      const createdRefund = await tx.refund.create({
+        data: {
+          tenantId,
+          orderId: order.id,
+          refundNumber,
+          amount: totalRefundAmount,
+          reason: reason as RefundReason,
+          notes: notes
+            ? `${notes.trim()} | Metode: ${refundMethod} | Disetujui: ${approverLabel}`
+            : `Retur Barang Retail | Metode: ${refundMethod} | Disetujui: ${approverLabel}`,
+        },
+      });
+
+      // Cari lokasi penyimpanan default outlet untuk restock
+      const defaultLocation = await tx.storageLocation.findFirst({
+        where: { tenantId, outletId: order.outletId, isDefault: true, isActive: true },
+        select: { id: true },
+      });
+
+      let restockedItemsCount = 0;
+
+      for (const ret of preparedReturns) {
+        await tx.refundItem.create({
+          data: {
+            tenantId,
+            refundId: createdRefund.id,
+            orderItemId: ret.orderItem.id,
+            quantity: ret.quantity,
+            amount: ret.amount,
+            restockItem: ret.restockItem,
+          },
+        });
+
+        // Jika opsi restockItem aktif, kembalikan stok ke InventoryBalance & catat InventoryLedger
+        if (ret.restockItem && defaultLocation && ret.orderItem.productVariant?.inventoryItemId) {
+          const invItemId = ret.orderItem.productVariant.inventoryItemId;
+          const multiplier = Number(ret.orderItem.productVariant.inventoryQuantityMultiplier || 1);
+          const restockQty = ret.quantity * multiplier;
+
+          const existingBal = await tx.inventoryBalance.findFirst({
+            where: {
+              tenantId,
+              inventoryItemId: invItemId,
+              storageLocationId: defaultLocation.id,
+              inventoryBatchId: null,
+            },
+          });
+
+          const balanceBefore = Number(existingBal?.quantityOnHand || 0);
+          const balanceAfter = balanceBefore + restockQty;
+
+          if (existingBal) {
+            await tx.inventoryBalance.update({
+              where: { id: existingBal.id },
+              data: { quantityOnHand: balanceAfter },
+            });
+          } else {
+            await tx.inventoryBalance.create({
+              data: {
+                tenantId,
+                inventoryItemId: invItemId,
+                storageLocationId: defaultLocation.id,
+                quantityOnHand: balanceAfter,
+                quantityReserved: 0,
+              },
+            });
+          }
+
+          await tx.inventoryLedger.create({
+            data: {
+              tenantId,
+              inventoryItemId: invItemId,
+              storageLocationId: defaultLocation.id,
+              quantityDelta: restockQty,
+              balanceBefore,
+              balanceAfter,
+              unitCost: Number(ret.orderItem.costPrice || 0) / (multiplier || 1),
+              movementType: StockMovementType.RETURN,
+              referenceType: 'REFUND',
+              referenceId: createdRefund.id,
+              actorType: 'USER',
+              actorUserId,
+              isNegativeBalance: balanceAfter < 0,
+              notes: `Retur Barang (${refundNumber}): ${ret.orderItem.productName} (+${restockQty})`,
+            },
+          });
+          restockedItemsCount++;
+        }
+      }
+
+      // Evaluasi apakah seluruh item transaksi kini telah diretur 100%
+      const totalOrderedQty = order.items.reduce((sum, it) => sum + Number(it.quantity), 0);
+      const previousReturnedQty = order.items.reduce(
+        (sum, it) => sum + it.refundItems.reduce((a, r) => a + Number(r.quantity || 0), 0),
+        0
+      );
+      const currentReturnedQty = preparedReturns.reduce((sum, r) => sum + r.quantity, 0);
+      const isFullyRefunded = previousReturnedQty + currentReturnedQty >= totalOrderedQty;
+
+      const nextPaymentStatus = isFullyRefunded
+        ? PaymentStatus.REFUNDED
+        : PaymentStatus.PARTIALLY_REFUNDED;
+
+      const returnSummaryNote = `[RETUR ${refundNumber}: Rp ${totalRefundAmount.toLocaleString('id-ID')} | ${reason} | Disetujui: ${approverLabel}]`;
+
+      await tx.order.update({
+        where: { id: order.id },
+        data: {
+          paymentStatus: nextPaymentStatus,
+          notes: order.notes ? `${order.notes} ${returnSummaryNote}` : returnSummaryNote,
+          updatedAt: new Date(),
+        },
+      });
+
+      // Jika pengembalian dana tunai (CASH), catat CashMovement CASH_OUT pada shift aktif agar Z-Report akurat
+      if (refundMethod === 'CASH' && totalRefundAmount > 0) {
+        const activeShift = await tx.shift.findFirst({
+          where: {
+            tenantId,
+            outletId: order.outletId,
+            status: ShiftStatus.OPEN,
+          },
+          orderBy: { startTime: 'desc' },
+          select: { id: true },
+        });
+        if (activeShift) {
+          await tx.cashMovement.create({
+            data: {
+              tenantId,
+              outletId: order.outletId,
+              shiftId: activeShift.id,
+              userId: actorUserId,
+              type: 'CASH_OUT',
+              category: 'REFUND',
+              amount: totalRefundAmount,
+              notes: `Pengembalian Dana Retur ${refundNumber} (${order.invoiceNumber})`,
+            },
+          });
+        }
+      }
+
+      return {
+        refundId: createdRefund.id,
+        refundNumber,
+        totalRefundAmount,
+        paymentStatus: nextPaymentStatus,
+        restockedItemsCount,
+      };
+    });
+
+    return res.status(200).json({
+      status: 'success',
+      message: `Retur barang (${txResult.refundNumber}) berhasil diproses sebesar Rp ${txResult.totalRefundAmount.toLocaleString('id-ID')}.`,
+      data: {
+        ...txResult,
+        orderId: order.id,
+        invoiceNumber: order.invoiceNumber,
+        approvedBy: approverLabel,
+      },
+    });
+  } catch (err: any) {
+    console.error('Error in returnOrderItems:', err);
+    return res.status(500).json({
+      status: 'error',
+      message: err.message || 'Gagal memproses retur barang.',
     });
   }
 };

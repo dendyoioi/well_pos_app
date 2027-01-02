@@ -4,6 +4,45 @@ import { z } from 'zod';
 import { Role } from '@prisma/client';
 import { prisma } from '../config/prisma';
 import { userDualWriteService } from '../services/dual_write';
+import { invalidateUserAuthCache } from '../middlewares/auth.middleware';
+import {
+  roleService,
+  DEFAULT_FNB_ROLES,
+  RolePermissions,
+  SYSTEM_PERMISSIONS,
+  SYSTEM_LAUNDRY_PERMISSIONS,
+} from '../services/role.service';
+import { resolveOutletVertical } from '../utils/businessVertical';
+import { STAFF_CODE_REGEX, generateNextStaffCode } from '../utils/staffCode.util';
+
+export const checkTenantIsLaundry = async (tenantId: string): Promise<boolean> => {
+  try {
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { businessVertical: true, businessType: true, name: true },
+    });
+    if (
+      tenant?.businessVertical === 'SERVICES' ||
+      (typeof tenant?.businessType === 'string' && tenant.businessType.toLowerCase().includes('laundry')) ||
+      (typeof tenant?.name === 'string' && tenant.name.toLowerCase().includes('laundry'))
+    ) {
+      return true;
+    }
+    const laundryOutlet = await prisma.outlet.findFirst({
+      where: {
+        tenantId,
+        OR: [
+          { name: { contains: 'laundry', mode: 'insensitive' } },
+          { name: { contains: 'cuci', mode: 'insensitive' } },
+        ],
+      },
+      select: { id: true },
+    });
+    return !!laundryOutlet;
+  } catch {
+    return false;
+  }
+};
 
 function mapToSystemRole(roleInput?: string): Role {
   if (!roleInput) return Role.CASHIER;
@@ -14,10 +53,11 @@ function mapToSystemRole(roleInput?: string): Role {
   }
   // Semantic fallbacks
   if (upper.includes('SUPERVISOR') || upper.includes('MANAGER')) return Role.SUPERVISOR;
-  if (upper.includes('KITCHEN') || upper.includes('BARISTA') || upper.includes('COOK')) return Role.KITCHEN;
-  if (upper.includes('WAITER') || upper.includes('PELAYAN')) return Role.WAITER;
+  if (upper.includes('KITCHEN') || upper.includes('BARISTA') || upper.includes('COOK') || upper.includes('PRODUCTION') || upper.includes('PRODUKSI') || upper.includes('OPERATOR')) return Role.KITCHEN;
+  if (upper.includes('WAITER') || upper.includes('PELAYAN') || upper.includes('COURIER') || upper.includes('KURIR') || upper.includes('DRIVER')) return Role.WAITER;
   if (upper.includes('GUDANG') || upper.includes('WAREHOUSE')) return Role.WAREHOUSE;
-  if (upper.includes('ADMIN') || upper.includes('OWNER')) return Role.ADMIN;
+  if (upper.includes('OWNER')) return Role.OWNER;
+  if (upper.includes('ADMIN')) return Role.ADMIN;
   return Role.CASHIER;
 }
 
@@ -25,9 +65,11 @@ const createUserSchema = z.object({
   name: z.string().min(2, 'Nama minimal 2 karakter'),
   email: z.string().email('Format email tidak valid'),
   password: z.string().min(6, 'Kata sandi minimal 6 karakter').optional(),
-  userCode: z.string().min(3).max(10).optional(),
+  userCode: z.string().regex(STAFF_CODE_REGEX, 'ID Staf harus tepat 5 digit angka, contoh: 10001').optional(),
   pin: z.string().min(4, 'PIN minimal 4 digit').max(6, 'PIN maksimal 6 digit').regex(/^\d{4,6}$/, 'PIN harus berupa angka'),
+  voidPin: z.string().regex(/^\d{6}$/, 'PIN Khusus Void harus tepat 6 digit angka').optional().nullable().or(z.literal('')),
   role: z.string().default('CASHIER'),
+  customRoleId: z.string().optional().nullable(),
   outletId: z.string().uuid().optional().nullable(),
   canCashOut: z.boolean().optional(),
 });
@@ -36,9 +78,12 @@ const updateUserSchema = z.object({
   name: z.string().min(2, 'Nama minimal 2 karakter').optional(),
   email: z.string().email('Format email tidak valid').optional(),
   password: z.string().min(6, 'Kata sandi minimal 6 karakter').optional().or(z.literal('')),
-  userCode: z.string().min(3).max(10).optional(),
+  userCode: z.string().trim().min(1, 'ID Staf tidak boleh kosong').max(32, 'ID Staf terlalu panjang').optional(),
   pin: z.string().min(4).max(6).regex(/^\d{4,6}$/, 'PIN harus berupa angka').optional().nullable(),
+  voidPin: z.string().regex(/^\d{6}$/, 'PIN Khusus Void harus tepat 6 digit angka').optional().nullable().or(z.literal('')),
+  clearVoidPin: z.boolean().optional(),
   role: z.string().optional(),
+  customRoleId: z.string().optional().nullable(),
   isActive: z.boolean().optional(),
   outletId: z.string().uuid().optional().nullable(),
   canCashOut: z.boolean().optional(),
@@ -63,11 +108,13 @@ export const getUsers = async (req: Request, res: Response) => {
         name: true,
         email: true,
         role: true,
+        customRoleId: true,
         canCashOut: true,
         isActive: true,
         createdAt: true,
         updatedAt: true,
         pinHash: true,
+        voidPinHash: true,
         passwordHash: true,
         outletId: true,
         outlet: {
@@ -85,10 +132,17 @@ export const getUsers = async (req: Request, res: Response) => {
     // Temukan akun pendaftar awal (prioritas role OWNER, atau user pertama yang dibuat)
     const initialOwnerUser = users.find((u) => u.role === Role.OWNER) || users[0];
 
+    const isLaundry = await checkTenantIsLaundry(tenantId);
+    const tenantRoles = roleService.getTenantRoles(tenantId, isLaundry);
+    const roleMap = new Map<string, string>();
+    tenantRoles.forEach((r) => roleMap.set(r.id, r.name));
+
     // Sanitize: jangan expose hash sensitif ke client
-    const sanitized = users.map(({ pinHash, passwordHash, ...u }) => ({
+    const sanitized = users.map(({ pinHash, voidPinHash, passwordHash, ...u }) => ({
       ...u,
+      customRoleName: u.customRoleId ? roleMap.get(u.customRoleId) || null : null,
       hasPin: pinHash !== null,
+      hasVoidPin: voidPinHash !== null,
       hasPassword: passwordHash !== null,
       isInitialOwner: initialOwnerUser ? u.id === initialOwnerUser.id : false,
     }));
@@ -126,8 +180,23 @@ export const createUser = async (req: Request, res: Response) => {
       });
     }
 
-    const { name, email, password, userCode, pin, role, outletId } = parseResult.data;
+    const { name, email, password, userCode, pin, voidPin, role, customRoleId, outletId } = parseResult.data;
     const systemRole = mapToSystemRole(role);
+    const trimmedVoidPin = typeof voidPin === 'string' && voidPin.trim() !== '' ? voidPin.trim() : null;
+
+    if (trimmedVoidPin && !([Role.OWNER, Role.ADMIN, Role.SUPERVISOR] as Role[]).includes(systemRole)) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'PIN Khusus Void hanya berlaku untuk role Owner, Admin, atau Supervisor.',
+      });
+    }
+
+    if (trimmedVoidPin && pin && trimmedVoidPin === pin.trim()) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'PIN Khusus Void harus berbeda dari PIN Akses / Login Terminal.',
+      });
+    }
 
     // Cek apakah email sudah digunakan
     const existingUsers = await prisma.$queryRawUnsafe<any[]>(
@@ -168,6 +237,29 @@ export const createUser = async (req: Request, res: Response) => {
       assignedOutletId = defaultOutlet?.id || null;
     }
 
+    // Guardrail Vertikal Retail: Tolak role KITCHEN / WAITER pada outlet Retail
+    if (systemRole === Role.KITCHEN || systemRole === Role.WAITER) {
+      const [assignedOutlet, tenantRecord] = await Promise.all([
+        assignedOutletId
+          ? prisma.outlet.findFirst({
+              where: { id: assignedOutletId, tenantId },
+              select: { name: true, industries: true, business: { select: { vertical: true } } },
+            })
+          : Promise.resolve(null),
+        prisma.tenant.findUnique({
+          where: { id: tenantId },
+          select: { name: true, businessVertical: true, businessType: true },
+        }),
+      ]);
+      const outletVertical = resolveOutletVertical(assignedOutlet, tenantRecord);
+      if (outletVertical === 'RETAIL') {
+        return res.status(400).json({
+          status: 'error',
+          message: 'Peran Dapur/Barista (KITCHEN) dan Pelayan (WAITER) tidak tersedia untuk bisnis Retail. Gunakan Kasir, Staf Gudang, Supervisor, atau Admin.',
+        });
+      }
+    }
+
     const result = await prisma.$transaction(async (tx) => {
       return await userDualWriteService.createUser(
         {
@@ -176,7 +268,9 @@ export const createUser = async (req: Request, res: Response) => {
           passwordHash,
           userCode: userCode || null,
           pin,
+          voidPin: trimmedVoidPin,
           role: systemRole,
+          customRoleId: customRoleId || null,
           outletId: assignedOutletId,
           canCashOut: parseResult.data.canCashOut ?? false,
           isActive: true,
@@ -193,9 +287,11 @@ export const createUser = async (req: Request, res: Response) => {
         name: true,
         email: true,
         role: true,
+        customRoleId: true,
         canCashOut: true,
         isActive: true,
         createdAt: true,
+        voidPinHash: true,
         outlet: {
           select: {
             id: true,
@@ -205,9 +301,11 @@ export const createUser = async (req: Request, res: Response) => {
       },
     });
 
+    const { voidPinHash: createdVoidPinHash, ...userDbSafe } = userDb || ({} as any);
     const newUser = {
-      ...userDb,
+      ...userDbSafe,
       pin: result.legacyData.pin,
+      hasVoidPin: Boolean(createdVoidPinHash),
     };
 
     return res.status(201).json({
@@ -258,7 +356,34 @@ export const updateUser = async (req: Request, res: Response) => {
     }
     const user = userRows[0];
 
-    const { name, email, password, pin, role, isActive, outletId } = parseResult.data;
+    const { name, email, password, pin, voidPin, clearVoidPin, role, customRoleId, userCode, isActive, outletId } = parseResult.data;
+
+    const currentCredentialRecord = await prisma.user.findUnique({
+      where: { id },
+      select: { userCode: true, role: true, pinHash: true, voidPinHash: true },
+    });
+
+    // Jika userCode diubah (atau belum memiliki kode 5-digit), validasi format 5-digit dan keunikannya di tenant
+    if (userCode) {
+      const isChangingCode = !currentCredentialRecord || userCode !== currentCredentialRecord.userCode;
+      if (isChangingCode) {
+        if (!STAFF_CODE_REGEX.test(userCode)) {
+          return res.status(400).json({
+            status: 'error',
+            message: 'ID Staf baru harus tepat 5 digit angka, contoh: 10001',
+          });
+        }
+        const existingCode = await prisma.user.findFirst({
+          where: { tenantId, userCode, id: { not: id } },
+        });
+        if (existingCode) {
+          return res.status(400).json({
+            status: 'error',
+            message: `ID Staf ${userCode} sudah digunakan, silakan buat ID unik lain`,
+          });
+        }
+      }
+    }
 
     // Jika email diubah, pastikan tidak duplikat
     if (email && email !== user.email) {
@@ -303,6 +428,81 @@ export const updateUser = async (req: Request, res: Response) => {
       targetRole = mapToSystemRole(role);
     }
 
+    const effectiveRole = targetRole || currentRole || currentCredentialRecord?.role || Role.CASHIER;
+
+    // Guardrail Vertikal Retail: Tolak pembaruan role ke KITCHEN / WAITER pada outlet Retail
+    if (effectiveRole === Role.KITCHEN || effectiveRole === Role.WAITER) {
+      const targetOutletId = outletId !== undefined ? outletId : undefined;
+      const existingUserOutlet = targetOutletId === undefined
+        ? await prisma.user.findUnique({ where: { id }, select: { outletId: true } })
+        : null;
+      const resolvedOutletId = targetOutletId ?? existingUserOutlet?.outletId ?? null;
+      const [targetOutlet, tenantRecord] = await Promise.all([
+        resolvedOutletId
+          ? prisma.outlet.findFirst({
+              where: { id: resolvedOutletId, tenantId },
+              select: { name: true, industries: true, business: { select: { vertical: true } } },
+            })
+          : Promise.resolve(null),
+        prisma.tenant.findUnique({
+          where: { id: tenantId },
+          select: { name: true, businessVertical: true, businessType: true },
+        }),
+      ]);
+      const outletVertical = resolveOutletVertical(targetOutlet, tenantRecord);
+      if (outletVertical === 'RETAIL') {
+        return res.status(400).json({
+          status: 'error',
+          message: 'Peran Dapur/Barista (KITCHEN) dan Pelayan (WAITER) tidak tersedia untuk bisnis Retail. Gunakan Kasir, Staf Gudang, Supervisor, atau Admin.',
+        });
+      }
+    }
+    const isVoidPinPrivilegedRole = ([Role.OWNER, Role.ADMIN, Role.SUPERVISOR] as Role[]).includes(effectiveRole);
+    const trimmedVoidPinInput = typeof voidPin === 'string' && voidPin.trim() !== '' ? voidPin.trim() : null;
+
+    if (trimmedVoidPinInput && !isVoidPinPrivilegedRole) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'PIN Khusus Void hanya berlaku untuk role Owner, Admin, atau Supervisor.',
+      });
+    }
+
+    let voidPinUpdate: string | null | undefined = undefined;
+    if (!isVoidPinPrivilegedRole) {
+      if (currentCredentialRecord?.voidPinHash) {
+        voidPinUpdate = null;
+      }
+    } else if (clearVoidPin === true) {
+      voidPinUpdate = null;
+    } else if (trimmedVoidPinInput) {
+      voidPinUpdate = trimmedVoidPinInput;
+    }
+
+    // Validasi wajib berbeda antara PIN Akses (pinHash) & PIN Khusus Void (voidPinHash)
+    const trimmedAccessPinInput = typeof pin === 'string' && pin.trim() !== '' ? pin.trim() : null;
+    if (voidPinUpdate && trimmedAccessPinInput && voidPinUpdate === trimmedAccessPinInput) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'PIN Khusus Void harus berbeda dari PIN Akses / Login Terminal.',
+      });
+    }
+    if (voidPinUpdate && !trimmedAccessPinInput && currentCredentialRecord?.pinHash) {
+      if (await bcrypt.compare(voidPinUpdate, currentCredentialRecord.pinHash)) {
+        return res.status(400).json({
+          status: 'error',
+          message: 'PIN Khusus Void harus berbeda dari PIN Akses / Login Terminal.',
+        });
+      }
+    }
+    if (trimmedAccessPinInput && voidPinUpdate === undefined && currentCredentialRecord?.voidPinHash) {
+      if (await bcrypt.compare(trimmedAccessPinInput, currentCredentialRecord.voidPinHash)) {
+        return res.status(400).json({
+          status: 'error',
+          message: 'PIN Akses tidak boleh sama dengan PIN Khusus Void.',
+        });
+      }
+    }
+
     const updateData: any = {};
     if (name) updateData.name = name;
     if (email) updateData.email = email;
@@ -324,7 +524,10 @@ export const updateUser = async (req: Request, res: Response) => {
           email,
           passwordHash: updateData.passwordHash,
           pin: pin !== undefined ? (pin || null) : undefined,
+          voidPin: voidPinUpdate,
           role: targetRole,
+          customRoleId: customRoleId !== undefined ? (customRoleId || null) : undefined,
+          userCode: userCode !== undefined ? (userCode || null) : undefined,
           isActive,
           outletId,
           canCashOut: parseResult.data.canCashOut,
@@ -337,12 +540,16 @@ export const updateUser = async (req: Request, res: Response) => {
       where: { id },
       select: {
         id: true,
+        userCode: true,
         name: true,
         email: true,
         role: true,
+        customRoleId: true,
         canCashOut: true,
         isActive: true,
         updatedAt: true,
+        pinHash: true,
+        voidPinHash: true,
         outlet: {
           select: {
             id: true,
@@ -352,10 +559,15 @@ export const updateUser = async (req: Request, res: Response) => {
       },
     });
 
+    const { pinHash: updatedPinHash, voidPinHash: updatedVoidPinHash, ...updatedDbSafe } = userDb || ({} as any);
     const updatedUser = {
-      ...userDb,
+      ...updatedDbSafe,
       pin: pin !== undefined ? (pin || null) : null,
+      hasPin: Boolean(updatedPinHash),
+      hasVoidPin: Boolean(updatedVoidPinHash),
     };
+
+    invalidateUserAuthCache(id);
 
     return res.status(200).json({
       status: 'success',
@@ -430,6 +642,7 @@ export const deleteUser = async (req: Request, res: Response) => {
         where: { id },
         data: { isActive: false },
       });
+      invalidateUserAuthCache(id);
       return res.status(200).json({
         status: 'success',
         message: 'Akun staf telah dinonaktifkan (arsip tersimpan untuk audit)',
@@ -440,6 +653,7 @@ export const deleteUser = async (req: Request, res: Response) => {
     await prisma.user.delete({
       where: { id },
     });
+    invalidateUserAuthCache(id);
 
     return res.status(200).json({
       status: 'success',
@@ -457,17 +671,53 @@ export const deleteUser = async (req: Request, res: Response) => {
 // =========================================================================
 // AKSES & PERAN (GRANULAR RBAC DOMAIN)
 // =========================================================================
-import { roleService, DEFAULT_FNB_ROLES, RolePermissions, SYSTEM_PERMISSIONS } from '../services/role.service';
+
+/**
+ * Menghasilkan ID Staf 5-digit berikutnya yang unik berdasarkan peran
+ * @route GET /api/users/next-code
+ */
+export const getNextUserCode = async (req: Request, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId || req.tenantId;
+    if (!tenantId) {
+      return res.status(400).json({ status: 'error', message: 'Tenant ID tidak ditemukan' });
+    }
+
+    const roleParam = ((req.query.role as string) || 'CASHIER').toUpperCase();
+    const nextCode = await generateNextStaffCode(prisma, tenantId, roleParam);
+
+    return res.status(200).json({
+      status: 'success',
+      data: {
+        userCode: nextCode,
+        role: roleParam,
+      },
+    });
+  } catch (err: any) {
+    console.error('Error saat menghasilkan userCode berikutnya:', err);
+    return res.status(500).json({ status: 'error', message: 'Gagal menghasilkan ID staf berikutnya' });
+  }
+};
 
 /**
  * Mendapatkan daftar master izin sistem fungsional
  * @route GET /api/users/roles/permissions
  */
-export const getSystemPermissions = async (_req: Request, res: Response) => {
-  return res.status(200).json({
-    status: 'success',
-    data: SYSTEM_PERMISSIONS,
-  });
+export const getSystemPermissions = async (req: Request, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId || req.tenantId;
+    const isLaundry = tenantId ? await checkTenantIsLaundry(tenantId) : false;
+
+    return res.status(200).json({
+      status: 'success',
+      data: isLaundry ? SYSTEM_LAUNDRY_PERMISSIONS : SYSTEM_PERMISSIONS,
+    });
+  } catch (err) {
+    return res.status(200).json({
+      status: 'success',
+      data: SYSTEM_PERMISSIONS,
+    });
+  }
 };
 
 /**
@@ -481,23 +731,59 @@ export const getRoles = async (req: Request, res: Response) => {
       return res.status(400).json({ status: 'error', message: 'Tenant ID tidak ditemukan' });
     }
 
-    const allRoles = roleService.getTenantRoles(tenantId);
+    const queryOutletId = typeof req.query.outletId === 'string' ? req.query.outletId : undefined;
+    const queryVertical = typeof req.query.vertical === 'string' ? req.query.vertical.toUpperCase() : undefined;
 
-    // Hitung staff count per role
+    let resolvedVertical: 'FNB' | 'RETAIL' | 'LAUNDRY' | null =
+      queryVertical === 'FNB' || queryVertical === 'RETAIL' || queryVertical === 'LAUNDRY'
+        ? queryVertical
+        : null;
+
+    if (!resolvedVertical && queryOutletId) {
+      const [targetOutlet, tenantRecord] = await Promise.all([
+        prisma.outlet.findFirst({
+          where: { id: queryOutletId, tenantId },
+          select: { name: true, industries: true, business: { select: { vertical: true } } },
+        }),
+        prisma.tenant.findUnique({
+          where: { id: tenantId },
+          select: { name: true, businessVertical: true, businessType: true },
+        }),
+      ]);
+      if (targetOutlet) {
+        resolvedVertical = resolveOutletVertical(targetOutlet, tenantRecord);
+      }
+    }
+
+    const isLaundry = resolvedVertical ? resolvedVertical === 'LAUNDRY' : await checkTenantIsLaundry(tenantId);
+    const isRetail = resolvedVertical === 'RETAIL';
+    const rawRoles = roleService.getTenantRoles(tenantId, isLaundry);
+    const allRoles = isRetail
+      ? rawRoles.filter(
+          (r) => !['role-barista', 'role-production', 'role-waiter', 'role-courier'].includes(r.id)
+        )
+      : rawRoles;
+
+    // Hitung staff count per role (akurat: peran kustom menghitung customRoleId)
     const users = await prisma.user.findMany({
       where: { tenantId, isActive: true },
-      select: { role: true },
+      select: { role: true, customRoleId: true },
     });
 
     const rolesWithCounts = allRoles.map((r) => {
       let count = 0;
-      if (r.id === 'role-owner') count = users.filter((u) => u.role === 'ADMIN' || (u.role as any) === 'OWNER').length;
-      else if (r.id === 'role-supervisor') count = users.filter((u) => u.role === 'SUPERVISOR').length;
-      else if (r.id === 'role-cashier') count = users.filter((u) => u.role === 'CASHIER').length;
-      else if (r.id === 'role-barista') count = users.filter((u) => u.role === 'KITCHEN' || (u.role as any) === 'BARISTA').length;
-      else if (r.id === 'role-warehouse') count = users.filter((u) => u.role === 'WAREHOUSE').length;
-      else if (r.id === 'role-waiter') count = users.filter((u) => u.role === 'WAITER').length;
-      else count = 0;
+      if (!r.isDefault || r.id.startsWith('role-custom')) {
+        count = users.filter((u) => u.customRoleId === r.id).length;
+      } else {
+        const usersInRole = users.filter((u) => !u.customRoleId || u.customRoleId === r.id);
+        if (r.id === 'role-owner') count = usersInRole.filter((u) => u.role === 'ADMIN' || (u.role as any) === 'OWNER').length;
+        else if (r.id === 'role-supervisor') count = usersInRole.filter((u) => u.role === 'SUPERVISOR').length;
+        else if (r.id === 'role-cashier') count = usersInRole.filter((u) => u.role === 'CASHIER').length;
+        else if (r.id === 'role-production' || r.id === 'role-barista') count = usersInRole.filter((u) => u.role === 'KITCHEN' || (u.role as any) === 'BARISTA' || (u.role as any) === 'PRODUCTION').length;
+        else if (r.id === 'role-warehouse') count = usersInRole.filter((u) => u.role === 'WAREHOUSE').length;
+        else if (r.id === 'role-courier' || r.id === 'role-waiter') count = usersInRole.filter((u) => u.role === 'WAITER' || (u.role as any) === 'COURIER').length;
+        else count = 0;
+      }
 
       return {
         ...r,
@@ -656,9 +942,19 @@ export const revokeUserSession = async (req: Request, res: Response) => {
       });
     }
 
+    const requesterRole = (req.user?.role || '').toUpperCase();
+    if (targetUser.role === 'OWNER' && !['OWNER', 'SUPERADMIN'].includes(requesterRole)) {
+      return res.status(403).json({
+        status: 'error',
+        message: 'Hanya Pemilik Usaha (Owner) yang berhak mencabut sesi sesama Pemilik Usaha',
+      });
+    }
+
     await prisma.$transaction(async (tx) => {
       await userDualWriteService.revokeUserSession(tx, id, tenantId);
     });
+
+    invalidateUserAuthCache(id);
 
     return res.status(200).json({
       status: 'success',
@@ -700,6 +996,8 @@ export const revokeAllSessions = async (req: Request, res: Response) => {
         excludeCurrent ? currentUserId : undefined
       );
     });
+
+    invalidateUserAuthCache();
 
     return res.status(200).json({
       status: 'success',

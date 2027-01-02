@@ -1,8 +1,19 @@
+export type InventoryUsageType = 'RAW_MATERIAL' | 'FINISHED_GOOD' | 'BOTH' | 'SUPPLY';
+
+export const INVENTORY_USAGE_LABELS: Record<InventoryUsageType, string> = {
+  RAW_MATERIAL: 'Bahan Baku',
+  FINISHED_GOOD: 'Produk Jadi',
+  BOTH: 'Hybrid (Jual & Resep)',
+  SUPPLY: 'Operasional',
+};
+
 export interface RecipeInventoryItem {
   id: string;
   itemCode?: string;
   name: string;
   canonicalUom: string;
+  purchaseUom?: string | null;
+  purchaseConversionFactor?: number;
   averageCost?: number;
   stock?: number;
   warehouseStock?: number;
@@ -10,6 +21,11 @@ export interface RecipeInventoryItem {
   warehouseName?: string | null;
   supplySource?: 'WAREHOUSE' | 'OUTLET_LOCAL';
   reorderPoint?: number;
+  usageType?: InventoryUsageType;
+  isLinkedToProduct?: boolean;
+  linkedProductId?: string | null;
+  linkedProductName?: string | null;
+  linkedProductType?: string | null;
 }
 
 export interface RecipeItem {

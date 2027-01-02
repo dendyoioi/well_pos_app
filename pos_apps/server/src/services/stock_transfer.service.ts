@@ -1,5 +1,6 @@
 import { PrismaClient, StockTransferStatus } from '@prisma/client';
 import { prisma } from '../config/prisma';
+import { generateMonthlyDocNumber } from '../utils/docNumber.util';
 
 export interface CreateTransferItemInput {
   inventoryItemId: string;
@@ -32,12 +33,6 @@ export interface ReceiveTransferInput {
 }
 
 export class StockTransferService {
-  private generateTransferNumber(): string {
-    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const rand = Math.floor(1000 + Math.random() * 9000);
-    return `TRF-${dateStr}-${rand}`;
-  }
-
   private async resolveDefaultLocation(
     tx: any,
     tenantId: string,
@@ -120,7 +115,13 @@ export class StockTransferService {
         });
       }
 
-      const transferNumber = this.generateTransferNumber();
+      const transferNumber = await generateMonthlyDocNumber(
+        tx,
+        input.tenantId,
+        'TRF',
+        'stockTransfer',
+        'transferNumber'
+      );
 
       const transfer = await tx.stockTransfer.create({
         data: {
@@ -308,11 +309,31 @@ export class StockTransferService {
       }
 
       for (const item of transfer.items) {
+        const qtyDispatched = Number(item.quantityDispatched);
         const qtyReceived = receivedQtyMap.has(item.id)
           ? Number(receivedQtyMap.get(item.id))
-          : Number(item.quantityDispatched);
+          : qtyDispatched;
 
-        if (qtyReceived <= 0) continue;
+        if (Number.isNaN(qtyReceived) || qtyReceived < 0) {
+          throw new Error(`Jumlah diterima tidak valid untuk item "${item.inventoryItem.name}"`);
+        }
+
+        if (qtyReceived > qtyDispatched) {
+          throw new Error(
+            `Jumlah diterima (${qtyReceived}) tidak boleh melebihi jumlah dikirim (${qtyDispatched}) untuk item "${item.inventoryItem.name}"`
+          );
+        }
+
+        if (qtyReceived === 0) {
+          await tx.stockTransferItem.update({
+            where: { id: item.id },
+            data: {
+              quantityReceived: 0,
+              updatedAt: new Date(),
+            },
+          });
+          continue;
+        }
 
         // Upsert target inventory balance
         let targetBalance = await tx.inventoryBalance.findFirst({
@@ -354,6 +375,11 @@ export class StockTransferService {
           },
         });
 
+        const isPartialItem = qtyReceived < qtyDispatched;
+        const partialNote = isPartialItem
+          ? ` (parsial: diterima ${qtyReceived} dari ${qtyDispatched} dikirim)`
+          : '';
+
         // Append TRANSFER_IN ledger
         await tx.inventoryLedger.create({
           data: {
@@ -371,7 +397,7 @@ export class StockTransferService {
             actorType: input.actorUserId ? 'USER' : 'SYSTEM',
             actorUserId: input.actorUserId || null,
             isNegativeBalance: balanceAfter < 0,
-            notes: `Penerimaan Transfer ${transfer.transferNumber} dari ${transfer.sourceOutlet.name}`,
+            notes: `Penerimaan Transfer ${transfer.transferNumber} dari ${transfer.sourceOutlet.name}${partialNote}`,
           },
         });
 
@@ -392,6 +418,130 @@ export class StockTransferService {
           status: StockTransferStatus.RECEIVED,
           receivedAt: new Date(),
           receivedByUserId: input.actorUserId || null,
+          updatedAt: new Date(),
+        },
+        include: {
+          items: { include: { inventoryItem: true, inventoryBatch: true } },
+          sourceOutlet: true,
+          targetOutlet: true,
+          sourceLocation: true,
+          targetLocation: true,
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  /**
+   * Cancel Transfer (DRAFT | IN_TRANSIT -> CANCELLED)
+   * If IN_TRANSIT, automatically restores dispatched quantity back to source location
+   * and records a reversing TRANSFER_IN entry in inventory ledger.
+   */
+  async cancelTransfer(transferId: string, tenantId: string, actorUserId?: string, reason?: string) {
+    return await prisma.$transaction(async (tx) => {
+      const transfer = await tx.stockTransfer.findFirst({
+        where: { id: transferId, tenantId },
+        include: {
+          items: {
+            include: { inventoryItem: true },
+          },
+          sourceOutlet: true,
+          targetOutlet: true,
+        },
+      });
+
+      if (!transfer) {
+        throw new Error('Data Stock Transfer tidak ditemukan');
+      }
+
+      if (transfer.status === StockTransferStatus.CANCELLED) {
+        throw new Error('Transfer ini sudah dibatalkan sebelumnya');
+      }
+
+      if (transfer.status === StockTransferStatus.RECEIVED) {
+        throw new Error('Transfer yang sudah diterima tidak dapat dibatalkan');
+      }
+
+      const trimmedReason = reason?.trim();
+
+      if (transfer.status === StockTransferStatus.IN_TRANSIT) {
+        for (const item of transfer.items) {
+          const qtyToRestore = Number(item.quantityDispatched);
+          if (qtyToRestore <= 0) continue;
+
+          let sourceBalance = await tx.inventoryBalance.findFirst({
+            where: {
+              tenantId,
+              inventoryItemId: item.inventoryItemId,
+              storageLocationId: transfer.sourceLocationId,
+              inventoryBatchId: item.inventoryBatchId || null,
+            },
+          });
+
+          if (!sourceBalance) {
+            sourceBalance = await tx.inventoryBalance.create({
+              data: {
+                tenantId,
+                inventoryItemId: item.inventoryItemId,
+                storageLocationId: transfer.sourceLocationId,
+                inventoryBatchId: item.inventoryBatchId || null,
+                quantityOnHand: 0,
+                quantityReserved: 0,
+              },
+            });
+          }
+
+          const lockedBalance = await tx.$queryRawUnsafe<any[]>(
+            `SELECT quantity_on_hand FROM "inventory_balances" WHERE id = $1 FOR UPDATE;`,
+            sourceBalance.id
+          );
+
+          const balanceBefore = Number(lockedBalance[0]?.quantity_on_hand || sourceBalance.quantityOnHand);
+          const balanceAfter = balanceBefore + qtyToRestore;
+
+          await tx.inventoryBalance.update({
+            where: { id: sourceBalance.id },
+            data: {
+              quantityOnHand: balanceAfter,
+              updatedAt: new Date(),
+            },
+          });
+
+          await tx.inventoryLedger.create({
+            data: {
+              tenantId,
+              inventoryItemId: item.inventoryItemId,
+              storageLocationId: transfer.sourceLocationId,
+              inventoryBatchId: item.inventoryBatchId || null,
+              quantityDelta: qtyToRestore,
+              balanceBefore,
+              balanceAfter,
+              unitCost: item.unitCost,
+              movementType: 'TRANSFER_IN',
+              referenceType: 'TRANSFER',
+              referenceId: transfer.id,
+              actorType: actorUserId ? 'USER' : 'SYSTEM',
+              actorUserId: actorUserId || null,
+              isNegativeBalance: balanceAfter < 0,
+              notes: `Pembatalan Transfer ${transfer.transferNumber} (stok dikembalikan dari perjalanan)${trimmedReason ? ` — Alasan: ${trimmedReason}` : ''}`,
+            },
+          });
+        }
+      }
+
+      const cancelNote = trimmedReason
+        ? `[Dibatalkan: ${trimmedReason}]`
+        : '[Dibatalkan]';
+      const nextNotes = transfer.notes
+        ? `${transfer.notes}\n${cancelNote}`
+        : cancelNote;
+
+      const updated = await tx.stockTransfer.update({
+        where: { id: transfer.id },
+        data: {
+          status: StockTransferStatus.CANCELLED,
+          notes: nextNotes,
           updatedAt: new Date(),
         },
         include: {

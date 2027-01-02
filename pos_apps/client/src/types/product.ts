@@ -12,10 +12,11 @@ export interface Category {
 export interface ProductVariant {
   id: string;
   sku?: string;
-  barcode?: string;
+  barcode?: string | null;
   name: string;
   price: number;
   costPrice?: number;
+  inventoryQuantityMultiplier?: number;
 }
 
 export interface ProductModifierOption {
@@ -31,6 +32,49 @@ export interface ProductModifierGroup {
   type: 'SINGLE' | 'MULTIPLE'; // Radio vs Checkbox
   required: boolean;
   options: ProductModifierOption[];
+}
+
+export interface BundleChildItem {
+  id?: string;
+  childProductId: string;
+  childVariantId?: string | null;
+  childProductName?: string;
+  childProductType?: string;
+  childUnit?: string;
+  childImageUrl?: string | null;
+  childVariantName?: string;
+  childSku?: string;
+  childBarcode?: string | null;
+  childBasePrice?: number;
+  childAverageCost?: number;
+  quantity: number;
+  costAllocationPercent?: number | null;
+  slotName?: string | null;
+  priceAdjustment?: number;
+  isDefault?: boolean;
+  childStock?: number;
+  isRecipe?: boolean;
+  maxBundleUnits?: number;
+  isBottleneck?: boolean;
+  isOutOfStock?: boolean;
+  childProduct?: {
+    id: string;
+    name: string;
+  };
+}
+
+export interface BundleSlotGroup {
+  slotName: string;
+  items: BundleChildItem[];
+}
+
+export interface ProductPriceTierItem {
+  id?: string;
+  variantId?: string | null;
+  variantName?: string;
+  minQuantity: number;
+  tierPrice: number;
+  basePrice?: number | null;
 }
 
 export interface Product {
@@ -53,12 +97,21 @@ export interface Product {
   warehouseStock?: number | null;
   minStockAlert: number;
   isLowStock?: boolean;
+  isOutOfStock?: boolean;
+  type?: 'STANDARD' | 'COMPOSITE' | 'SERVICE_LABOR' | string;
   productType?: string;
   hasStock?: boolean;
   hasRecipe?: boolean;
   recipeId?: string | null;
+  isBundle?: boolean;
+  bundleLimitStock?: number | null;
+  bundleBottleneckItem?: string | null;
+  bundleSlotsCount?: number;
+  bundleSlots?: BundleSlotGroup[];
   modifiers?: ProductModifierGroup[];
   variants?: ProductVariant[];
+  priceTiers?: ProductPriceTierItem[];
+  bundleItems?: BundleChildItem[];
   createdAt?: string;
 }
 

@@ -15,6 +15,7 @@ import {
   sendDigitalReceipt,
   voidOrder,
   voidOrderItem,
+  returnOrderItems,
   sendOrderWhatsApp,
 } from '../controllers/order.controller';
 import { authenticate } from '../middlewares/auth.middleware';
@@ -51,9 +52,10 @@ orderRouter.get('/:id', getOrderById);
 orderRouter.post('/:id/send-email', sendOrderEmail);
 orderRouter.post('/:id/send-whatsapp', sendOrderWhatsApp);
 
-// Fitur Pembatalan Transaksi (Void Order) dengan Approval Supervisor/Owner
+// Fitur Pembatalan Transaksi (Void Order) & Retur Barang Retail dengan Approval Supervisor/Owner
 orderRouter.post('/:id/void', voidOrder);
 orderRouter.post('/:id/void-item', voidOrderItem);
+orderRouter.post('/:id/return', returnOrderItems);
 
 export default orderRouter;
 

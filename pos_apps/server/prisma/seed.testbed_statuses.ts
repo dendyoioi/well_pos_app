@@ -29,6 +29,8 @@ export async function runTestbedSeed() {
   await prisma.purchaseOrder.deleteMany();
   await prisma.recipeItem.deleteMany();
   await prisma.recipe.deleteMany();
+  await prisma.productBundleItem.deleteMany();
+  await prisma.productPriceTier.deleteMany();
   await prisma.productVariant.deleteMany();
   await prisma.product.deleteMany();
   await prisma.category.deleteMany();
@@ -118,7 +120,7 @@ export async function runTestbedSeed() {
       phone: '+6281234567801',
       users: {
         create: {
-          userCode: 'OWNER001',
+          userCode: '00001',
           name: 'Budi Santoso',
           firstName: 'Budi',
           lastName: 'Santoso',
@@ -145,7 +147,7 @@ export async function runTestbedSeed() {
       phone: '+6281234567802',
       users: {
         create: {
-          userCode: 'OWNER002',
+          userCode: '00001',
           name: 'Siti Rahmawati',
           firstName: 'Siti',
           lastName: 'Rahmawati',
@@ -174,7 +176,7 @@ export async function runTestbedSeed() {
       phone: '+6281292828299',
       users: {
         create: {
-          userCode: 'OWNER003',
+          userCode: '00001',
           name: 'Dendy Aditya',
           firstName: 'Dendy',
           lastName: 'Aditya',
@@ -221,7 +223,7 @@ export async function runTestbedSeed() {
       phone: '+6281234567804',
       users: {
         create: {
-          userCode: 'OWNER004',
+          userCode: '00001',
           name: 'Hendrawan Pratama',
           firstName: 'Hendrawan',
           lastName: 'Pratama',
@@ -287,7 +289,7 @@ export async function runTestbedSeed() {
       phone: '+6281234567805',
       users: {
         create: {
-          userCode: 'OWNER005',
+          userCode: '00001',
           name: 'Reza Mahendra',
           firstName: 'Reza',
           lastName: 'Mahendra',

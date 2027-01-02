@@ -97,8 +97,8 @@ export class InventoryDualWriteService extends BaseDualWriteService {
         await this.executeRaw(
           tx,
           `INSERT INTO "inventory_items" (
-            "id", "tenant_id", "item_code", "name", "canonical_uom", "average_cost", "allow_negative_stock", "is_batched", "is_active", "created_at", "updated_at"
-          ) VALUES ($1, $2, $3, $4, $5, $6, null, false, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            "id", "tenant_id", "item_code", "name", "canonical_uom", "average_cost", "allow_negative_stock", "is_batched", "is_active", "usage_type", "created_at", "updated_at"
+          ) VALUES ($1, $2, $3, $4, $5, $6, null, false, true, 'FINISHED_GOOD', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
           ON CONFLICT ("id") DO NOTHING;`,
           inventoryItemId,
           tenantId,
@@ -246,8 +246,8 @@ export class InventoryDualWriteService extends BaseDualWriteService {
         await this.executeRaw(
           tx,
           `INSERT INTO "inventory_items" (
-            "id", "tenant_id", "item_code", "name", "canonical_uom", "average_cost", "allow_negative_stock", "is_batched", "is_active", "created_at", "updated_at"
-          ) VALUES ($1, $2, $3, $4, $5, $6, null, false, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            "id", "tenant_id", "item_code", "name", "canonical_uom", "average_cost", "allow_negative_stock", "is_batched", "is_active", "usage_type", "created_at", "updated_at"
+          ) VALUES ($1, $2, $3, $4, $5, $6, null, false, true, 'FINISHED_GOOD', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
           ON CONFLICT ("id") DO NOTHING;`,
           inventoryItemId,
           tenantId,
@@ -433,8 +433,8 @@ export class InventoryDualWriteService extends BaseDualWriteService {
         await this.executeRaw(
           tx,
           `INSERT INTO "inventory_items" (
-            "id", "tenant_id", "item_code", "name", "canonical_uom", "average_cost", "allow_negative_stock", "is_batched", "is_active", "created_at", "updated_at"
-          ) VALUES ($1, $2, $3, $4, $5, $6, null, false, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            "id", "tenant_id", "item_code", "name", "canonical_uom", "average_cost", "allow_negative_stock", "is_batched", "is_active", "usage_type", "created_at", "updated_at"
+          ) VALUES ($1, $2, $3, $4, $5, $6, null, false, true, 'FINISHED_GOOD', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
           ON CONFLICT ("id") DO NOTHING;`,
           inventoryItemId,
           tenantId,

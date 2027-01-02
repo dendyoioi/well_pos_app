@@ -3,7 +3,7 @@
  * Caches application shell for ultra-fast startup (<200ms) on POS devices.
  */
 
-const CACHE_NAME = 'wellpos-cache-v1';
+const CACHE_NAME = 'wellpos-cache-v2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -47,8 +47,17 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  // 1. Abaikan non-GET requests dan skema chrome-extension
-  if (request.method !== 'GET' || !url.protocol.startsWith('http')) {
+  // 1. Abaikan non-GET requests, skema non-http, serta endpoint Vite dev server / HMR / pre-bundled deps
+  if (
+    request.method !== 'GET' ||
+    !url.protocol.startsWith('http') ||
+    url.pathname.startsWith('/node_modules/') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/@vite/') ||
+    url.pathname.startsWith('/@react-refresh') ||
+    url.pathname.startsWith('/@fs/') ||
+    url.searchParams.has('v')
+  ) {
     return;
   }
 
@@ -93,7 +102,30 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 4. Aset Statis (JS, CSS, Gambar, Fonts): Stale-While-Revalidate
+  // 4. Aset Statis Ber-hash (/assets/*): Cache-First murni (Hemat 100% request CDN untuk file immutable)
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(request).then((cachedResponse) => {
+        if (cachedResponse) {
+          return cachedResponse;
+        }
+        return fetch(request).then((networkResponse) => {
+          if (
+            networkResponse &&
+            networkResponse.status === 200 &&
+            !(networkResponse.headers.get('content-type') || '').includes('text/html')
+          ) {
+            const responseClone = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, responseClone));
+          }
+          return networkResponse;
+        });
+      })
+    );
+    return;
+  }
+
+  // 5. Aset Statis Lainnya (Gambar, Fonts): Stale-While-Revalidate
   event.respondWith(
     caches.match(request).then((cachedResponse) => {
       const fetchPromise = fetch(request)

@@ -8,6 +8,7 @@ import {
   exportReport,
   getCashFlowSummary,
   getSalesPerformanceTrend,
+  getRetailStockValuation,
 } from '../controllers/report.controller';
 import { authenticate, authorize } from '../middlewares/auth.middleware';
 
@@ -23,4 +24,5 @@ reportRouter.get('/sales-performance', getSalesPerformanceTrend);
 reportRouter.get('/shifts', getShiftDiscrepancies);
 reportRouter.get('/product-performance', getProductPerformance);
 reportRouter.get('/dead-stock', getDeadStockReport);
+reportRouter.get('/stock-valuation', getRetailStockValuation);
 reportRouter.get('/export', exportReport);

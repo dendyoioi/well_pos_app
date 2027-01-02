@@ -27,9 +27,31 @@ import { CurrencyInput } from '../components/ui/CurrencyInput';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { TablePagination } from '../components/TablePagination';
 import { useDialog } from '../context/DialogContext';
+import { checkIsLaundry } from '../utils/businessType';
 
-export const PromotionsView: React.FC = () => {
+export interface PromotionsViewProps {
+  activeOutlet?: any;
+  currentUser?: any;
+  isLaundryMode?: boolean;
+}
+
+export const PromotionsView: React.FC<PromotionsViewProps> = ({
+  activeOutlet,
+  currentUser,
+  isLaundryMode: propIsLaundryMode,
+}) => {
   const dialog = useDialog();
+  const isLaundryMode = useMemo(() => {
+    if (propIsLaundryMode !== undefined) return propIsLaundryMode;
+    try {
+      const stored = localStorage.getItem('pos_active_outlet');
+      const parsed = stored ? JSON.parse(stored) : null;
+      return checkIsLaundry(activeOutlet || parsed, currentUser);
+    } catch {
+      return checkIsLaundry(activeOutlet, currentUser);
+    }
+  }, [propIsLaundryMode, activeOutlet, currentUser]);
+
   const [promotions, setPromotions] = useState<Promotion[]>([]);
   const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -37,6 +59,13 @@ export const PromotionsView: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
   const [activeTab, setActiveTab] = useState<'ORDER' | 'ITEM'>('ORDER');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+
+  // Auto-switch to ORDER tab if in laundry mode
+  useEffect(() => {
+    if (isLaundryMode && activeTab === 'ITEM') {
+      setActiveTab('ORDER');
+    }
+  }, [isLaundryMode, activeTab]);
 
   // Pagination State
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -165,7 +194,7 @@ export const PromotionsView: React.FC = () => {
 
   const handleOpenCreateModal = () => {
     setEditingPromotion(null);
-    const isItemTab = activeTab === 'ITEM';
+    const isItemTab = !isLaundryMode && activeTab === 'ITEM';
     const randomSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
     const defaultCode = isItemTab ? `PROMO-ITEM-${randomSuffix}` : `DISKON-${randomSuffix}`;
 
@@ -501,66 +530,68 @@ export const PromotionsView: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
           <button
             type="button"
             onClick={handleOpenCreateModal}
-            className="h-10 px-4 rounded-xl bg-blue-900 hover:bg-blue-950 active:scale-95 text-white text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+            className="w-full sm:w-auto h-10 px-4 rounded-xl bg-blue-900 hover:bg-blue-950 active:scale-95 text-white text-xs font-bold shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 shrink-0" />
             <span>{activeTab === 'ITEM' ? 'Buat Diskon Item' : 'Buat Voucher Baru'}</span>
           </button>
         </div>
       </div>
 
-      {/* Sub-Tab Navigation Bar */}
-      <div className="flex items-center gap-2 p-1.5 bg-slate-100/90 rounded-2xl w-fit border border-slate-200/80">
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('ORDER');
-            setSearchQuery('');
-          }}
-          className={`h-9 px-4 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-            activeTab === 'ORDER'
-              ? 'bg-blue-900 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-          }`}
-        >
-          <Receipt className="w-3.5 h-3.5" />
-          <span>Voucher Transaksi (Nota)</span>
-          <span
-            className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
-              activeTab === 'ORDER' ? 'bg-blue-800 text-white' : 'bg-slate-200 text-slate-600'
+      {/* Sub-Tab Navigation Bar — sembunyikan saat hanya ada 1 tab di mode Laundry */}
+      {!isLaundryMode && (
+        <div className="flex items-center gap-2 p-1.5 bg-slate-100/90 rounded-2xl w-fit max-w-full overflow-x-auto scrollbar-none border border-slate-200/80">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('ORDER');
+              setSearchQuery('');
+            }}
+            className={`h-9 px-4 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'ORDER'
+                ? 'bg-blue-900 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
             }`}
           >
-            {promotions.filter((p) => (p.scope || 'ORDER') === 'ORDER').length}
-          </span>
-        </button>
+            <Receipt className="w-3.5 h-3.5 shrink-0" />
+            <span>Voucher Transaksi (Nota)</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold whitespace-nowrap shrink-0 ${
+                activeTab === 'ORDER' ? 'bg-blue-800 text-white' : 'bg-slate-200 text-slate-600'
+              }`}
+            >
+              {promotions.filter((p) => (p.scope || 'ORDER') === 'ORDER').length}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('ITEM');
-            setSearchQuery('');
-          }}
-          className={`h-9 px-4 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-            activeTab === 'ITEM'
-              ? 'bg-blue-900 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-          }`}
-        >
-          <ShoppingBag className="w-3.5 h-3.5" />
-          <span>Diskon Produk / Item</span>
-          <span
-            className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
-              activeTab === 'ITEM' ? 'bg-blue-800 text-white' : 'bg-slate-200 text-slate-600'
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('ITEM');
+              setSearchQuery('');
+            }}
+            className={`h-9 px-4 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'ITEM'
+                ? 'bg-blue-900 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
             }`}
           >
-            {promotions.filter((p) => p.scope === 'ITEM').length}
-          </span>
-        </button>
-      </div>
+            <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+            <span>Diskon Produk / Item</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold whitespace-nowrap shrink-0 ${
+                activeTab === 'ITEM' ? 'bg-blue-800 text-white' : 'bg-slate-200 text-slate-600'
+              }`}
+            >
+              {promotions.filter((p) => p.scope === 'ITEM').length}
+            </span>
+          </button>
+        </div>
+      )}
 
       {/* 3 Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1061,7 +1092,7 @@ export const PromotionsView: React.FC = () => {
                       onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                       placeholder={
                         formData.scope === 'ITEM'
-                          ? 'Contoh: Promo Kopi Pagi Hemat 15%'
+                          ? (isLaundryMode ? 'Contoh: Promo Cuci Kiloan Hemat 15%' : 'Contoh: Promo Kopi Pagi Hemat 15%')
                           : 'Contoh: Diskon Pelanggan Baru 10%'
                       }
                       className="w-full h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:bg-white focus:border-blue-900 outline-hidden"
@@ -1335,25 +1366,42 @@ export const PromotionsView: React.FC = () => {
                                       </span>
                                       <span>➔ {formatRupiah(finalPrice)}</span>
                                     </div>
-                                    <div className="flex items-center gap-1.5 mt-1 justify-end">
+                                    <div className="flex items-center gap-1.5 mt-1 justify-end" onClick={(e) => e.stopPropagation()}>
                                       <span className="text-[10px] text-slate-400 font-bold">Potongan:</span>
-                                      <input
-                                        type="number"
-                                        min={1}
-                                        value={itemDiscVal}
-                                        onChange={(e) =>
-                                          handleUpdateItemDiscountValue(
-                                            it.productId,
-                                            it.variantId,
-                                            Number(e.target.value)
-                                          )
-                                        }
-                                        onClick={(e) => e.stopPropagation()}
-                                        className="w-16 h-6 px-1.5 text-right font-mono font-bold text-xs bg-white border border-slate-200 rounded-md focus:border-blue-900 outline-hidden"
-                                      />
-                                      <span className="text-[10px] font-bold text-slate-500">
-                                        {formData.discountType === 'PERCENTAGE' ? '%' : 'Rp'}
-                                      </span>
+                                      {formData.discountType === 'PERCENTAGE' ? (
+                                        <>
+                                          <input
+                                            type="number"
+                                            min={1}
+                                            max={100}
+                                            value={itemDiscVal}
+                                            onChange={(e) =>
+                                              handleUpdateItemDiscountValue(
+                                                it.productId,
+                                                it.variantId,
+                                                Number(e.target.value)
+                                              )
+                                            }
+                                            className="w-16 h-6 px-1.5 text-right font-mono font-bold text-xs bg-white border border-slate-200 rounded-md focus:border-blue-900 outline-hidden"
+                                          />
+                                          <span className="text-[10px] font-bold text-slate-500">%</span>
+                                        </>
+                                      ) : (
+                                        <CurrencyInput
+                                          min={0}
+                                          value={itemDiscVal}
+                                          onChange={(val) =>
+                                            handleUpdateItemDiscountValue(
+                                              it.productId,
+                                              it.variantId,
+                                              val
+                                            )
+                                          }
+                                          className="w-28"
+                                          inputClassName="h-7 py-0.5 pl-9 pr-1.5 text-right font-mono font-bold text-xs bg-white border border-slate-200 rounded-md"
+                                          prefixClassName="left-1.5 py-0 px-1 text-[9px]"
+                                        />
+                                      )}
                                     </div>
                                   </>
                                 )}
@@ -1381,18 +1429,18 @@ export const PromotionsView: React.FC = () => {
               </div>
 
               {/* Sticky Action Footer */}
-              <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-end gap-2.5">
+              <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] grid grid-cols-2 sm:flex items-center justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="h-10 px-4 rounded-xl border border-slate-200 bg-white text-slate-700 font-bold text-xs hover:bg-slate-50 transition-colors cursor-pointer"
+                  className="h-10 px-4 rounded-xl border border-slate-200 bg-white text-slate-700 font-bold text-xs hover:bg-slate-50 transition-colors cursor-pointer flex items-center justify-center whitespace-nowrap"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="h-10 px-5 rounded-xl bg-blue-900 hover:bg-blue-950 text-white font-bold text-xs shadow-xs transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="h-10 px-5 rounded-xl bg-blue-900 hover:bg-blue-950 text-white font-bold text-xs shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                 >
                   {saving ? (
                     <>
@@ -1414,8 +1462,8 @@ export const PromotionsView: React.FC = () => {
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-w-2xl w-full max-h-[92dvh] sm:max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95">
             {/* Header */}
-            <div className="flex items-center justify-between p-4 sm:p-5 border-b border-slate-100 bg-slate-50/80 shrink-0">
-              <div className="flex items-center gap-3">
+            <div className="flex items-start sm:items-center justify-between gap-2 p-4 sm:p-5 border-b border-slate-100 bg-slate-50/80 shrink-0">
+              <div className="flex items-start sm:items-center gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-2xl bg-blue-100 text-blue-900 flex items-center justify-center shrink-0">
                   {inspectingPromo.scope === 'ITEM' ? (
                     <ShoppingBag className="w-5 h-5" />
@@ -1423,10 +1471,10 @@ export const PromotionsView: React.FC = () => {
                     <Tag className="w-5 h-5" />
                   )}
                 </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-black text-slate-900">{inspectingPromo.name}</h3>
-                    <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-900 font-mono font-bold text-xs">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <h3 className="text-sm sm:text-base font-black text-slate-900">{inspectingPromo.name}</h3>
+                    <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-900 font-mono font-bold text-xs whitespace-nowrap shrink-0">
                       {inspectingPromo.code}
                     </span>
                   </div>
@@ -1443,7 +1491,7 @@ export const PromotionsView: React.FC = () => {
                   setInspectModalOpen(false);
                   setInspectingPromo(null);
                 }}
-                className="w-8 h-8 rounded-xl text-slate-400 hover:bg-slate-200/60 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-xl text-slate-400 hover:bg-slate-200/60 flex items-center justify-center cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1573,14 +1621,14 @@ export const PromotionsView: React.FC = () => {
                     </p>
                   </div>
                 ) : (
-                  <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
-                    <table className="w-full text-left text-xs">
+                  <div className="border border-slate-200 rounded-2xl overflow-x-auto shadow-2xs">
+                    <table className="w-full text-left text-xs min-w-[480px]">
                       <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-500 border-b border-slate-200">
                         <tr>
-                          <th className="px-3 py-2.5">Waktu</th>
-                          <th className="px-3 py-2.5">No. Faktur</th>
-                          <th className="px-3 py-2.5">Pelanggan</th>
-                          <th className="px-3 py-2.5 text-right">Potongan Diskon</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">Waktu</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">No. Faktur</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">Pelanggan</th>
+                          <th className="px-3 py-2.5 text-right whitespace-nowrap">Potongan Diskon</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 font-medium text-slate-700 font-mono">
@@ -1626,7 +1674,7 @@ export const PromotionsView: React.FC = () => {
                   setInspectModalOpen(false);
                   setInspectingPromo(null);
                 }}
-                className="h-10 px-5 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                className="w-full sm:w-auto h-10 px-5 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center whitespace-nowrap"
               >
                 Tutup
               </button>

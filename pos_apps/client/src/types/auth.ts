@@ -1,3 +1,5 @@
+import type { OutletOperatingHoursConfig } from './outlet';
+
 export type UserRole = 'OWNER' | 'ADMIN' | 'SUPERVISOR' | 'WAREHOUSE' | 'CASHIER' | 'KITCHEN' | 'WAITER';
 
 export interface Outlet {
@@ -5,6 +7,8 @@ export interface Outlet {
   name: string;
   address: string | null;
   phone: string | null;
+  timezone?: string | null;
+  operatingHoursConfig?: OutletOperatingHoursConfig | null;
 }
 
 export interface TenantSubscriptionInfo {
@@ -24,6 +28,7 @@ export interface User {
   role: UserRole;
   pin?: string | null;
   hasPin?: boolean;
+  hasVoidPin?: boolean;
   tenantId?: string | null;
   outletId?: string | null;
   canCashOut?: boolean;
@@ -45,6 +50,7 @@ export interface AuthResponse {
 
 export type PermissionCategory =
   | 'REGISTER_SALES'
+  | 'LAUNDRY_OPERATIONS'
   | 'CATALOG_RECIPES'
   | 'INVENTORY_STOCK'
   | 'REPORTS_FINANCIAL'

@@ -10,6 +10,7 @@ import { billingService } from '../services/billing.service';
 import { pakasirService } from '../services/pakasir.service';
 import { readPlatformPaymentConfig, readPlatformNotifications } from './platform.controller';
 import { generateCompanyId } from '../utils/companyId.util';
+import { generateNextStaffCode } from '../utils/staffCode.util';
 import { validateBusinessEmail } from '../utils/disposableEmailValidator';
 import { sendVerificationOtpEmail, sendWelcomeAndReceiptEmail, sendTokenTopUpInvoiceEmail } from '../services/mail.service';
 
@@ -440,7 +441,7 @@ export const registerClient = async (req: Request, res: Response) => {
           phone,
           passwordHash,
           pinHash: null,
-          role: Role.ADMIN,
+          role: Role.OWNER,
           isActive: true,
         },
       });
@@ -698,7 +699,7 @@ export const onboardingClient = async (req: Request, res: Response) => {
       const salt = await bcrypt.genSalt(10);
       const passwordHash = await bcrypt.hash('spv123456', salt);
       const spvPinHash = await bcrypt.hash(spvPin, salt);
-      const userCode = `SPV-${Math.floor(100 + Math.random() * 900)}`;
+      const userCode = await generateNextStaffCode(prisma, tenantId, Role.SUPERVISOR);
 
       createdSpv = await prisma.user.create({
         data: {
@@ -729,7 +730,7 @@ export const onboardingClient = async (req: Request, res: Response) => {
       const salt = await bcrypt.genSalt(10);
       const passwordHash = await bcrypt.hash('kasir123', salt);
       const cashierPinHash = await bcrypt.hash(cashierPin, salt);
-      const userCode = `KSR-${Math.floor(100 + Math.random() * 900)}`;
+      const userCode = await generateNextStaffCode(prisma, tenantId, Role.CASHIER);
 
       createdCashier = await prisma.user.create({
         data: {
@@ -960,7 +961,11 @@ export const getSubscriptionStatus = async (req: Request, res: Response) => {
       isExpired = diffTime <= 0;
     }
 
-    const owner = tenant.users.find((u) => u.role === Role.ADMIN) || tenant.users[0] || null;
+    const owner =
+      tenant.users.find((u) => u.role === Role.OWNER) ||
+      tenant.users.find((u) => u.role === Role.ADMIN) ||
+      tenant.users[0] ||
+      null;
     const ownerFullName = owner
       ? `${owner.firstName || ''} ${owner.lastName || ''}`.trim() || owner.name || 'Owner'
       : 'Owner';
@@ -1244,7 +1249,10 @@ export const topUpSubscriptionTokens = async (req: Request, res: Response) => {
       },
     });
 
-    const owner = invoice.tenant.users?.find((u) => u.role === Role.ADMIN) || invoice.tenant.users?.[0];
+    const owner =
+      invoice.tenant.users?.find((u) => u.role === Role.OWNER) ||
+      invoice.tenant.users?.find((u) => u.role === Role.ADMIN) ||
+      invoice.tenant.users?.[0];
     const ownerFullName = owner
       ? `${owner.firstName || ''} ${owner.lastName || ''}`.trim() || owner.name || 'Owner'
       : 'Owner';
@@ -1477,7 +1485,10 @@ export const getSubscriptionInvoices = async (req: Request, res: Response) => {
     return res.status(200).json({
       status: 'success',
       data: invoices.map((inv: any) => {
-        const owner = inv.tenant?.users?.find((u: any) => u.role === Role.ADMIN) || inv.tenant?.users?.[0];
+        const owner =
+          inv.tenant?.users?.find((u: any) => u.role === Role.OWNER) ||
+          inv.tenant?.users?.find((u: any) => u.role === Role.ADMIN) ||
+          inv.tenant?.users?.[0];
         const ownerFullName = owner
           ? `${owner.firstName || ''} ${owner.lastName || ''}`.trim() || owner.name || 'Owner'
           : '-';
@@ -1685,7 +1696,10 @@ export const createInitialStore = async (req: Request, res: Response) => {
           'Kios di Pusat Kuliner',
         ].includes(ind)
       );
-      const isServices = industries.some((ind) =>
+      const isLaundry = industries.some((ind) =>
+        typeof ind === 'string' && ind.toLowerCase().includes('laundry')
+      );
+      const isServices = isLaundry || industries.some((ind) =>
         ['Layanan', 'Salon Kecantikan dan Rambut', 'Bengkel Mobil', 'Spa', 'Pusat Kebugaran'].includes(ind)
       );
       const vertical = isFnB ? BusinessVertical.FNB : isServices ? BusinessVertical.SERVICES : BusinessVertical.RETAIL;
@@ -1696,7 +1710,7 @@ export const createInitialStore = async (req: Request, res: Response) => {
         data: {
           name: merchantName,
           businessVertical: vertical,
-          businessType: industries.join(', '),
+          businessType: isLaundry ? 'LAUNDRY' : industries.join(', '),
           enableRecipeTracking: isFnB,
         },
       });
@@ -1704,6 +1718,10 @@ export const createInitialStore = async (req: Request, res: Response) => {
       // 3. Buat Outlet Toko
       const existingOutletsCount = await tx.outlet.count({ where: { tenantId } });
       const code = `OUT-0${existingOutletsCount + 1}`;
+
+      const receiptFooter = isLaundry
+        ? `Terima kasih atas kepercayaan Anda di ${storeName}! Harap simpan nota untuk bukti pengambilan cucian.`
+        : `Terima kasih telah berbelanja di ${storeName}!`;
 
       const outlet = await tx.outlet.create({
         data: {
@@ -1717,7 +1735,7 @@ export const createInitialStore = async (req: Request, res: Response) => {
           isActive: true,
           receiptConfig: {
             paperSize: '58mm',
-            footerText: `Terima kasih telah berbelanja di ${storeName}!`,
+            footerText: receiptFooter,
             showWatermark: true,
           },
         },

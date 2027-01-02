@@ -1,12 +1,15 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
-import { api, authStorage } from './services/api';
+import { api, authStorage, platformStorage, businessApi } from './services/api';
 import type { User } from './types/auth';
+import type { BusinessItem } from './types/business';
 import { DialogProvider } from './context/DialogContext';
 import { PwaInstallBanner } from './components/PwaInstallBanner';
 import { PullToRefresh } from './components/PullToRefresh';
 import { AppErrorBoundary } from './components/ui/AppErrorBoundary';
+import { SessionExpiredModal } from './components/ui/SessionExpiredModal';
+import { setOfflineCache, getOfflineCache, clearOfflineCacheByPrefix } from './utils/offlineDataCache';
 
 // Code-splitting P1-1: Halaman publik, superadmin, dan QR menu dimuat secara dinamis saat rute diakses
 const SuperadminDashboardPage = lazy(() =>
@@ -20,6 +23,21 @@ const CustomerQrMenuView = lazy(() =>
 );
 const MaintenancePage = lazy(() =>
   import('./pages/MaintenancePage').then((m) => ({ default: m.MaintenancePage }))
+);
+const PublicLaundryTrackingPage = lazy(() =>
+  import('./pages/PublicLaundryTrackingPage').then((m) => ({ default: m.PublicLaundryTrackingPage }))
+);
+const PublicIncidentClaimPage = lazy(() =>
+  import('./pages/PublicIncidentClaimPage').then((m) => ({ default: m.PublicIncidentClaimPage }))
+);
+const PublicOrderComplaintPage = lazy(() =>
+  import('./pages/PublicOrderComplaintPage').then((m) => ({ default: m.PublicOrderComplaintPage }))
+);
+const CustomerLaundryPortalPage = lazy(() =>
+  import('./pages/CustomerLaundryPortalPage').then((m) => ({ default: m.CustomerLaundryPortalPage }))
+);
+const OwnerPortalPage = lazy(() =>
+  import('./pages/OwnerPortalPage').then((m) => ({ default: m.OwnerPortalPage }))
 );
 
 const ViewLoadingFallback = () => (
@@ -35,12 +53,76 @@ const ViewLoadingFallback = () => (
 
 // Path URL rahasia khusus akses portal Superadmin Platform (Mencegah brute force / scan bot)
 export const SUPERADMIN_SECRET_HASH = '#hq-gate-99';
+export const ACTIVE_BUSINESS_KEY = 'wellpos_active_business_id';
 
 export const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
   const [initializing, setInitializing] = useState(true);
 
-  // View routing: 'landing' | 'pos-login' | 'superadmin' | 'menu'
+  // State khusus Sesi OWNER & Multi-Business Hub
+  const [activeBusiness, setActiveBusiness] = useState<BusinessItem | null>(null);
+  const [initialOutletId, setInitialOutletId] = useState<string | undefined>(undefined);
+  const [showOwnerPortal, setShowOwnerPortal] = useState(false);
+  const [ownerPortalTab, setOwnerPortalTab] = useState<'businesses' | 'tokens' | 'invoices'>('businesses');
+  const [loadingOwnerBusinesses, setLoadingOwnerBusinesses] = useState(false);
+
+  // View routing: 'landing' | 'pos-login' | 'superadmin' | 'menu' | 'track'
+  const [trackInvoice, setTrackInvoice] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    const hash = window.location.hash.toLowerCase();
+    const search = new URLSearchParams(window.location.search);
+    if (search.get('track')) return search.get('track') || '';
+    if (search.get('invoice')) return search.get('invoice') || '';
+    if (hash.startsWith('#track')) {
+      const qIdx = hash.indexOf('?');
+      if (qIdx !== -1) {
+        const p = new URLSearchParams(hash.slice(qIdx));
+        return p.get('invoice') || p.get('track') || '';
+      }
+      const parts = hash.split('/');
+      if (parts.length > 1) return parts[1];
+    }
+    const path = window.location.pathname;
+    if (path.startsWith('/track/')) {
+      return path.replace('/track/', '');
+    }
+    return '';
+  });
+
+  const [incidentClaimToken, setIncidentClaimToken] = useState<string>(() => {
+    const path = window.location.pathname;
+    if (path.startsWith('/incident-claim/')) {
+      return path.replace('/incident-claim/', '').split('/')[0] || '';
+    }
+    const hash = window.location.hash;
+    if (hash.toLowerCase().startsWith('#incident-claim/')) {
+      return hash.slice('#incident-claim/'.length).split('/')[0] || '';
+    }
+    return '';
+  });
+
+  const [complaintInvoice, setComplaintInvoice] = useState<string>(() => {
+    const path = window.location.pathname;
+    if (path.startsWith('/complaint/')) {
+      const raw = path.replace('/complaint/', '').split('/')[0] || '';
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
+    }
+    const hash = window.location.hash;
+    if (hash.toLowerCase().startsWith('#complaint/')) {
+      const raw = hash.slice('#complaint/'.length).split('/')[0] || '';
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
+    }
+    return '';
+  });
+
   const [menuParams, setMenuParams] = useState<{ outletId: string; table: string }>(() => {
     const hash = window.location.hash;
     if (hash.startsWith('#menu')) {
@@ -53,16 +135,41 @@ export const App: React.FC = () => {
     return { outletId: '', table: '01' };
   });
 
-  const [viewMode, setViewMode] = useState<'landing' | 'pos-login' | 'superadmin' | 'menu'>(() => {
-    const hash = window.location.hash.toLowerCase();
-    if (hash.startsWith('#menu')) return 'menu';
-    if (hash === '#pos' || hash === '#login') return 'pos-login';
-    // Hanya izinkan akses jika URL hash tepat sesuai kode rahasia internal
-    if (hash === SUPERADMIN_SECRET_HASH) return 'superadmin';
-    // Honeypot: Jika ada yang menebak #superadmin, #admin, dll, alihkan diam-diam ke landing
-    if (['#superadmin', '#admin', '#saas-admin', '#platform'].includes(hash)) {
-      window.history.replaceState(null, '', window.location.pathname);
-      return 'landing';
+  const [portalOutletId, setPortalOutletId] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const search = new URLSearchParams(window.location.search);
+      if (search.get('outletId')) return search.get('outletId') || '';
+      const hash = window.location.hash;
+      const qIdx = hash.indexOf('?');
+      if (qIdx !== -1) {
+        const p = new URLSearchParams(hash.slice(qIdx));
+        return p.get('outletId') || '';
+      }
+    }
+    return '';
+  });
+
+  const [viewMode, setViewMode] = useState<'landing' | 'pos-login' | 'superadmin' | 'menu' | 'track' | 'portal' | 'incident-claim' | 'complaint'>(() => {
+    if (typeof window !== 'undefined') {
+      const search = new URLSearchParams(window.location.search);
+      if (window.location.pathname.startsWith('/complaint/')) return 'complaint';
+      if (window.location.pathname.startsWith('/incident-claim/')) return 'incident-claim';
+      if (search.has('portal')) return 'portal';
+      if (search.has('track') || window.location.pathname.startsWith('/track')) return 'track';
+      const hash = window.location.hash.toLowerCase();
+      if (hash.startsWith('#complaint/')) return 'complaint';
+      if (hash.startsWith('#incident-claim/')) return 'incident-claim';
+      if (hash.startsWith('#portal')) return 'portal';
+      if (hash.startsWith('#track')) return 'track';
+      if (hash.startsWith('#menu')) return 'menu';
+      if (hash === '#pos' || hash === '#login') return 'pos-login';
+      // Hanya izinkan akses jika URL hash tepat sesuai kode rahasia internal
+      if (hash === SUPERADMIN_SECRET_HASH) return 'superadmin';
+      // Honeypot: Jika ada yang menebak #superadmin, #admin, dll, alihkan diam-diam ke landing
+      if (['#superadmin', '#admin', '#saas-admin', '#platform'].includes(hash)) {
+        window.history.replaceState(null, '', window.location.pathname);
+        return 'landing';
+      }
     }
     return 'landing';
   });
@@ -80,6 +187,8 @@ export const App: React.FC = () => {
   // Polling status mode pemeliharaan sistem
   useEffect(() => {
     const checkSystemStatus = async () => {
+      // Lewati polling jika tab browser sedang di latar belakang / layar nonaktif
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const res = await api.getSystemStatus();
         if (res.status === 'success' && res.data) {
@@ -95,8 +204,19 @@ export const App: React.FC = () => {
     };
 
     checkSystemStatus();
-    const interval = setInterval(checkSystemStatus, 25000);
-    return () => clearInterval(interval);
+    const interval = setInterval(checkSystemStatus, 60000);
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        checkSystemStatus();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, []);
 
   // Listen to hash changes for deep linking
@@ -104,7 +224,35 @@ export const App: React.FC = () => {
     const handleHashChange = () => {
       const hash = window.location.hash;
       const lower = hash.toLowerCase();
-      if (lower.startsWith('#menu')) {
+      if (lower.startsWith('#complaint/')) {
+        const raw = hash.slice('#complaint/'.length).split('/')[0] || '';
+        try {
+          setComplaintInvoice(decodeURIComponent(raw));
+        } catch {
+          setComplaintInvoice(raw);
+        }
+        setViewMode('complaint');
+      } else if (lower.startsWith('#incident-claim/')) {
+        setIncidentClaimToken(hash.slice('#incident-claim/'.length).split('/')[0] || '');
+        setViewMode('incident-claim');
+      } else if (lower.startsWith('#portal')) {
+        const qIdx = hash.indexOf('?');
+        if (qIdx !== -1) {
+          const p = new URLSearchParams(hash.slice(qIdx));
+          setPortalOutletId(p.get('outletId') || '');
+        }
+        setViewMode('portal');
+      } else if (lower.startsWith('#track')) {
+        const qIdx = hash.indexOf('?');
+        if (qIdx !== -1) {
+          const p = new URLSearchParams(hash.slice(qIdx));
+          setTrackInvoice(p.get('invoice') || p.get('track') || '');
+        } else {
+          const parts = hash.split('/');
+          if (parts.length > 1) setTrackInvoice(parts[1]);
+        }
+        setViewMode('track');
+      } else if (lower.startsWith('#menu')) {
         const qIdx = hash.indexOf('?');
         if (qIdx !== -1) {
           const p = new URLSearchParams(hash.slice(qIdx));
@@ -127,23 +275,86 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
-  // Tangani pencabutan sesi perangkat secara instan (Force Logout oleh Owner/Admin)
+  // State Modal Sesi Berakhir (Graceful Notification - Bebas alert native)
+  const [sessionModalState, setSessionModalState] = useState<{
+    isOpen: boolean;
+    reason: 'expired' | 'revoked';
+    type: 'merchant' | 'platform';
+    message?: string;
+  }>({
+    isOpen: false,
+    reason: 'expired',
+    type: 'merchant',
+  });
+
+  // Tangani kedaluwarsa sesi (401 global) & pencabutan sesi perangkat (Force Logout oleh Owner/Admin)
   useEffect(() => {
+    const handleSessionExpired = (e: Event) => {
+      const customEvent = e as CustomEvent<{ type?: 'merchant' | 'platform'; message?: string }>;
+      const eventType = customEvent.detail?.type || 'merchant';
+      const msg = customEvent.detail?.message;
+
+      if (eventType === 'merchant') {
+        const hadActiveSession = Boolean(user || authStorage.getToken());
+        authStorage.clearSession();
+        sessionStorage.removeItem(ACTIVE_BUSINESS_KEY);
+        setActiveBusiness(null);
+        setInitialOutletId(undefined);
+        setShowOwnerPortal(false);
+        setUser(null);
+        if (!hadActiveSession) return; // Jangan munculkan modal jika sebelumnya memang belum login
+      } else {
+        const hadPlatformSession = Boolean(platformStorage.getToken());
+        platformStorage.clearSession();
+        if (!hadPlatformSession) return;
+      }
+
+      setSessionModalState({
+        isOpen: true,
+        reason: 'expired',
+        type: eventType,
+        message: msg,
+      });
+    };
+
     const handleSessionRevoked = (e: Event) => {
       const customEvent = e as CustomEvent<{ message?: string }>;
       const msg =
         customEvent.detail?.message ||
-        'Sesi login perangkat Anda telah dicabut oleh pemilik toko. Silakan login kembali.';
+        'Sesi login perangkat Anda telah dicabut oleh pemilik toko demi keamanan akun. Silakan login kembali.';
       authStorage.clearSession();
+      sessionStorage.removeItem(ACTIVE_BUSINESS_KEY);
+      setActiveBusiness(null);
+      setInitialOutletId(undefined);
+      setShowOwnerPortal(false);
       setUser(null);
-      setViewMode('pos-login');
-      window.location.hash = 'pos';
-      alert(msg);
+      setSessionModalState({
+        isOpen: true,
+        reason: 'revoked',
+        type: 'merchant',
+        message: msg,
+      });
     };
 
+    window.addEventListener('auth:session_expired', handleSessionExpired);
     window.addEventListener('auth:session_revoked', handleSessionRevoked);
-    return () => window.removeEventListener('auth:session_revoked', handleSessionRevoked);
+    return () => {
+      window.removeEventListener('auth:session_expired', handleSessionExpired);
+      window.removeEventListener('auth:session_revoked', handleSessionRevoked);
+    };
   }, []);
+
+  const handleConfirmSessionExpired = () => {
+    const isPlatform = sessionModalState.type === 'platform';
+    setSessionModalState((prev) => ({ ...prev, isOpen: false }));
+    if (isPlatform) {
+      setViewMode('superadmin');
+      window.location.hash = SUPERADMIN_SECRET_HASH;
+    } else {
+      setViewMode('pos-login');
+      window.location.hash = 'pos';
+    }
+  };
 
   useEffect(() => {
     const savedUser = authStorage.getUser();
@@ -158,13 +369,15 @@ export const App: React.FC = () => {
           if (res.status === 'success' && res.data) {
             setUser(res.data);
             authStorage.saveSession(token, res.data);
+          } else if ((res as any)?.offline === true || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+            // Pertahankan savedUser saat Service Worker mengembalikan 503 offline atau browser offline
           } else {
             authStorage.clearSession();
             setUser(null);
           }
         })
         .catch(() => {
-          // Tetap gunakan cached user jika offline
+          // Tetap gunakan cached user jika offline / gagal jaringan
         })
         .finally(() => {
           setInitializing(false);
@@ -174,6 +387,93 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  // Smart Routing Khusus Akun OWNER: Evaluasi Bisnis & Tentukan Halaman Awal
+  useEffect(() => {
+    if (user?.role === 'OWNER') {
+      let isMounted = true;
+      setLoadingOwnerBusinesses(true);
+      const bizCacheKey = `businesses:${user.id}`;
+
+      const applyBusinessesList = (list: BusinessItem[]) => {
+        if (list.length === 0) {
+          // 0 Bisnis: Arahkan ke Owner Portal untuk membuat bisnis pertama
+          setActiveBusiness(null);
+          setShowOwnerPortal(true);
+          sessionStorage.removeItem(ACTIVE_BUSINESS_KEY);
+        } else if (list.length === 1) {
+          // 1 Bisnis: Auto-select langsung masuk Dashboard bisnis (tanpa tambah 1 klik)
+          setActiveBusiness(list[0]);
+          setShowOwnerPortal(false);
+          sessionStorage.setItem(ACTIVE_BUSINESS_KEY, list[0].id);
+        } else {
+          // >= 2 Bisnis: Cek sessionStorage untuk auto-resume bisnis aktif
+          const savedBizId = sessionStorage.getItem(ACTIVE_BUSINESS_KEY);
+          const found = list.find((b) => b.id === savedBizId);
+          if (found) {
+            setActiveBusiness(found);
+            setShowOwnerPortal(false);
+          } else {
+            // Belum memilih -> Tampilkan Owner Portal
+            setActiveBusiness(null);
+            setShowOwnerPortal(true);
+          }
+        }
+      };
+
+      const loadBusinessesFromCache = async () => {
+        const cached = await getOfflineCache<BusinessItem[]>(bizCacheKey);
+        if (!isMounted) return;
+        if (cached?.data && Array.isArray(cached.data)) {
+          applyBusinessesList(cached.data);
+        } else {
+          setShowOwnerPortal(false);
+        }
+      };
+
+      businessApi
+        .getBusinesses()
+        .then(async (res) => {
+          if (!isMounted) return;
+          if (res.status === 'success' && Array.isArray(res.data)) {
+            setOfflineCache(bizCacheKey, res.data);
+            applyBusinessesList(res.data);
+          } else if ((res as any)?.offline === true || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+            await loadBusinessesFromCache();
+          } else {
+            setShowOwnerPortal(false);
+          }
+        })
+        .catch(async (err) => {
+          console.warn('[App] Gagal memuat bisnis owner:', err);
+          await loadBusinessesFromCache();
+        })
+        .finally(() => {
+          if (isMounted) setLoadingOwnerBusinesses(false);
+        });
+
+      return () => {
+        isMounted = false;
+      };
+    } else {
+      // Role NON-OWNER: JANGAN pernah render OwnerPortalPage dan JANGAN fetch bisnis
+      setActiveBusiness(null);
+      setShowOwnerPortal(false);
+      setLoadingOwnerBusinesses(false);
+    }
+  }, [user?.role, user?.tenantId]);
+
+  const handleSelectBusiness = (business: BusinessItem, outletId?: string) => {
+    sessionStorage.setItem(ACTIVE_BUSINESS_KEY, business.id);
+    setActiveBusiness(business);
+    setInitialOutletId(outletId);
+    setShowOwnerPortal(false);
+  };
+
+  const handleOpenOwnerPortal = (tab: 'businesses' | 'tokens' | 'invoices' = 'businesses') => {
+    setOwnerPortalTab(tab);
+    setShowOwnerPortal(true);
+  };
+
   const handleLoginSuccess = (loggedInUser: User) => {
     setUser(loggedInUser);
     window.location.hash = 'pos';
@@ -181,6 +481,11 @@ export const App: React.FC = () => {
 
   const handleLogout = () => {
     authStorage.clearSession();
+    sessionStorage.removeItem(ACTIVE_BUSINESS_KEY);
+    clearOfflineCacheByPrefix().catch(() => {});
+    setActiveBusiness(null);
+    setInitialOutletId(undefined);
+    setShowOwnerPortal(false);
     setUser(null);
     setViewMode('pos-login');
     window.location.hash = 'pos';
@@ -225,8 +530,32 @@ export const App: React.FC = () => {
       <DialogProvider>
         <PullToRefresh>
           <div className="min-h-screen bg-slate-50 text-slate-900 font-sans antialiased flex flex-col">
-          {/* JIKA MODE BUKU MENU QR, TAMPILKAN HALAMAN PELANGGAN */}
-          {viewMode === 'menu' ? (
+          {/* JIKA MODE PORTAL KELUHAN & GARANSI PELANGGAN 1x24 JAM */}
+          {viewMode === 'complaint' ? (
+            <div className="flex-1 flex flex-col">
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <PublicOrderComplaintPage invoiceNumber={complaintInvoice} />
+              </Suspense>
+            </div>
+          ) : viewMode === 'incident-claim' ? (
+            <div className="flex-1 flex flex-col">
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <PublicIncidentClaimPage token={incidentClaimToken} />
+              </Suspense>
+            </div>
+          ) : viewMode === 'portal' ? (
+            <div className="flex-1 flex flex-col">
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <CustomerLaundryPortalPage outletId={portalOutletId} />
+              </Suspense>
+            </div>
+          ) : viewMode === 'track' ? (
+            <div className="flex-1 flex flex-col">
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <PublicLaundryTrackingPage initialInvoiceNumber={trackInvoice} />
+              </Suspense>
+            </div>
+          ) : viewMode === 'menu' ? (
             <div className="flex-1 flex flex-col">
               <Suspense fallback={<ViewLoadingFallback />}>
                 <CustomerQrMenuView
@@ -260,11 +589,27 @@ export const App: React.FC = () => {
                   </button>
                 </div>
               )}
-              <DashboardPage
-                user={user}
-                onLogout={handleLogout}
-                onUserChange={(updatedUser) => setUser(updatedUser)}
-              />
+              {user.role === 'OWNER' && loadingOwnerBusinesses ? (
+                <ViewLoadingFallback />
+              ) : user.role === 'OWNER' && showOwnerPortal ? (
+                <Suspense fallback={<ViewLoadingFallback />}>
+                  <OwnerPortalPage
+                    user={user}
+                    initialTab={ownerPortalTab}
+                    onSelectBusiness={handleSelectBusiness}
+                    onLogout={handleLogout}
+                  />
+                </Suspense>
+              ) : (
+                <DashboardPage
+                  user={user}
+                  activeBusiness={activeBusiness}
+                  initialOutletId={initialOutletId}
+                  onOpenOwnerPortal={user.role === 'OWNER' ? handleOpenOwnerPortal : undefined}
+                  onLogout={handleLogout}
+                  onUserChange={(updatedUser) => setUser(updatedUser)}
+                />
+              )}
             </div>
           ) : viewMode === 'superadmin' ? (
             /* LEVEL 1: SUPERADMIN PLATFORM DASHBOARD */
@@ -299,6 +644,15 @@ export const App: React.FC = () => {
           )}
           {/* Global Progressive Web App (PWA) Install Banner — Hanya tampil saat pengguna telah login */}
           {user && <PwaInstallBanner />}
+
+          {/* Modal Graceful Sesi Berakhir Terpusat (Bebas Alert Native) */}
+          <SessionExpiredModal
+            isOpen={sessionModalState.isOpen}
+            reason={sessionModalState.reason}
+            type={sessionModalState.type}
+            message={sessionModalState.message}
+            onConfirm={handleConfirmSessionExpired}
+          />
         </div>
       </PullToRefresh>
     </DialogProvider>

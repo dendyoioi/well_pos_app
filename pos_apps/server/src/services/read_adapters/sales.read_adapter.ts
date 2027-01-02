@@ -26,7 +26,7 @@ export class SalesReadAdapter extends BaseReadAdapter {
       totalPages: number;
     };
   }> {
-    const { tenantId, outletId, cashierId, channel, search, startDate, endDate, limit = 20, page = 1 } = options;
+    const { tenantId, outletId, shiftId, cashierId, channel, search, startDate, endDate, limit = 20, page = 1 } = options;
 
     const params: any[] = [tenantId];
     const whereClauses: string[] = [`o.tenant_id = $1`];
@@ -34,6 +34,11 @@ export class SalesReadAdapter extends BaseReadAdapter {
     if (outletId) {
       params.push(outletId);
       whereClauses.push(`o.outlet_id = $${params.length}`);
+    }
+
+    if (shiftId) {
+      params.push(shiftId);
+      whereClauses.push(`o.shift_id = $${params.length}`);
     }
 
     if (cashierId) {
@@ -46,14 +51,17 @@ export class SalesReadAdapter extends BaseReadAdapter {
       whereClauses.push(`COALESCE(o.channel, o.order_type) = $${params.length}`);
     }
 
-    if (startDate) {
-      params.push(parseDateBoundary(startDate, false));
-      whereClauses.push(`o.created_at >= ($${params.length} AT TIME ZONE 'UTC')`);
-    }
+    // Jika shiftId diisi, jangan batasi startDate/endDate agar shift lintas hari tampil 100% sesuai Z-Report
+    if (!shiftId) {
+      if (startDate) {
+        params.push(parseDateBoundary(startDate, false));
+        whereClauses.push(`o.created_at >= ($${params.length} AT TIME ZONE 'UTC')`);
+      }
 
-    if (endDate) {
-      params.push(parseDateBoundary(endDate, true));
-      whereClauses.push(`o.created_at <= ($${params.length} AT TIME ZONE 'UTC')`);
+      if (endDate) {
+        params.push(parseDateBoundary(endDate, true));
+        whereClauses.push(`o.created_at <= ($${params.length} AT TIME ZONE 'UTC')`);
+      }
     }
 
     if (search && search.trim() !== '') {
@@ -91,6 +99,7 @@ export class SalesReadAdapter extends BaseReadAdapter {
         o.id,
         o.tenant_id,
         o.outlet_id,
+        o.shift_id,
         o.cashier_id as user_id,
         o.customer_id,
         o.invoice_number,
@@ -116,7 +125,7 @@ export class SalesReadAdapter extends BaseReadAdapter {
         c.phone as customer_phone,
         c.code as customer_code
       FROM "orders" o
-      JOIN "users" u ON u.id = o.cashier_id
+      LEFT JOIN "users" u ON u.id = o.cashier_id
       JOIN "outlets" out ON out.id = o.outlet_id
       LEFT JOIN "customers" c ON c.id = o.customer_id
       WHERE ${whereStr}
@@ -242,6 +251,7 @@ export class SalesReadAdapter extends BaseReadAdapter {
       id: r.id,
       tenantId: r.tenant_id,
       outletId: r.outlet_id,
+      shiftId: r.shift_id || null,
       userId: r.user_id,
       customerId: r.customer_id || null,
       invoiceNumber: r.invoice_number,
@@ -318,6 +328,7 @@ export class SalesReadAdapter extends BaseReadAdapter {
         o.id,
         o.tenant_id,
         o.outlet_id,
+        o.shift_id,
         o.cashier_id as user_id,
         o.customer_id,
         o.invoice_number,
@@ -342,7 +353,7 @@ export class SalesReadAdapter extends BaseReadAdapter {
         c.phone as customer_phone,
         c.code as customer_code
       FROM "orders" o
-      JOIN "users" u ON u.id = o.cashier_id
+      LEFT JOIN "users" u ON u.id = o.cashier_id
       JOIN "outlets" out ON out.id = o.outlet_id
       LEFT JOIN "customers" c ON c.id = o.customer_id
       WHERE o.tenant_id = $1 AND o.id = $2
@@ -404,6 +415,7 @@ export class SalesReadAdapter extends BaseReadAdapter {
       id: r.id,
       tenantId: r.tenant_id,
       outletId: r.outlet_id,
+      shiftId: r.shift_id || null,
       userId: r.user_id,
       customerId: r.customer_id || null,
       invoiceNumber: r.invoice_number,

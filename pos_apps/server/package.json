@@ -25,25 +25,37 @@
     "db:studio": "prisma studio",
     "db:remote:patch": "tsx scripts/exec_remote_sql.ts --patch",
     "db:remote:sql": "tsx scripts/exec_remote_sql.ts --sql",
-    "db:backup": "tsx scripts/backup_remote_db.ts"
+    "db:backup": "tsx scripts/backup_remote_db.ts",
+    "db:pull:live": "tsx scripts/sync_remote_to_local.ts",
+    "qa:auth-users": "tsx src/qa/suite_auth_users.ts",
+    "qa:laundry-core": "tsx src/qa/suite_laundry_core.ts",
+    "qa:enterprise": "tsx src/qa/suite_enterprise.ts",
+    "qa:mobile-ui": "tsx src/qa/suite_mobile_ui.ts",
+    "qa:all": "tsx src/qa/run_all_qa.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1175.0",
+    "@aws-sdk/s3-request-presigner": "^3.1175.0",
     "@prisma/client": "^5.22.0",
     "@types/bcryptjs": "^2.4.6",
+    "@types/compression": "^1.8.1",
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^20.14.0",
     "@types/nodemailer": "^8.0.1",
+    "@types/pg": "^8.11.10",
     "bcryptjs": "^2.4.3",
+    "compression": "^1.8.2",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.21.0",
     "jsonwebtoken": "^9.0.3",
     "nodemailer": "^10.0.10",
+    "pg": "^8.23.1",
     "prisma": "^5.22.0",
     "typescript": "^5.6.2",
     "zod": "^3.23.8"

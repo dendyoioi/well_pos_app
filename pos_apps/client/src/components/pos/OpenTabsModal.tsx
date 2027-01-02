@@ -29,7 +29,7 @@ export const OpenTabsModal: React.FC<OpenTabsModalProps> = ({
       subtitle="Kelola pesanan pelanggan meja yang bayar belakangan. Anda dapat menambah menu atau melakukan pelunasan tagihan."
       size="xl"
     >
-      <div className="space-y-3.5">
+      <div className="space-y-3.5 max-h-[65dvh] sm:max-h-[62vh] overflow-y-auto overscroll-contain pr-1">
         {openTabs.length === 0 ? (
           <div className="text-center py-12 text-slate-400">
             <UtensilsCrossed className="w-12 h-12 mx-auto mb-3 text-slate-300 stroke-1" />
@@ -129,8 +129,8 @@ export const OpenTabsModal: React.FC<OpenTabsModalProps> = ({
                 )}
 
                 {/* 4. Footer Kartu: Total Tagihan & Tombol Aksi */}
-                <div className="flex items-center justify-between pt-2.5 border-t border-slate-100 gap-3 flex-wrap">
-                  <div>
+                <div className="flex items-center justify-between pt-2.5 border-t border-slate-100 gap-2.5 flex-wrap">
+                  <div className="min-w-0">
                     <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
                       Total Tagihan
                     </span>
@@ -139,7 +139,7 @@ export const OpenTabsModal: React.FC<OpenTabsModalProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center flex-wrap gap-2 w-full sm:w-auto justify-end">
                     <Button
                       variant="outline"
                       size="sm"
@@ -148,7 +148,7 @@ export const OpenTabsModal: React.FC<OpenTabsModalProps> = ({
                         onClose();
                       }}
                       title="Tarik ke kasir untuk melihat rincian atau menambah pesanan menu baru"
-                      className="text-xs font-bold"
+                      className="text-xs font-bold flex-1 sm:flex-initial justify-center"
                     >
                       <span>Tarik ke Kasir</span>
                     </Button>
@@ -162,7 +162,7 @@ export const OpenTabsModal: React.FC<OpenTabsModalProps> = ({
                         onClose();
                       }}
                       title="Langsung buka pembayaran untuk pelunasan tagihan meja"
-                      className="text-xs font-black shadow-xs shadow-blue-900/20"
+                      className="text-xs font-black shadow-xs shadow-blue-900/20 flex-1 sm:flex-initial justify-center"
                     >
                       <span>Bayar / Pelunasan</span>
                     </Button>

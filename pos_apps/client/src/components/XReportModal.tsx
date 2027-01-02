@@ -8,10 +8,14 @@ import {
   AlertCircle,
   Loader2,
   Wallet,
+  Zap,
+  CheckCircle2,
+  Landmark,
 } from 'lucide-react';
 import { api } from '../services/api';
 import type { XReportData } from '../types/shift';
 import { printElementViaThermalIframe } from '../utils/thermalPrinter';
+import { useThermalPrinterHub } from '../hooks/useThermalPrinterHub';
 
 interface XReportModalProps {
   isOpen: boolean;
@@ -47,9 +51,46 @@ export const XReportModal: React.FC<XReportModalProps> = ({ isOpen, onClose }) =
     }
   }, [isOpen]);
 
+  const printerHub = useThermalPrinterHub();
+  const [printSuccessMsg, setPrintSuccessMsg] = useState<string | null>(null);
+  const [printErrMsg, setPrintErrMsg] = useState<string | null>(null);
+
   if (!isOpen) return null;
 
-  const handlePrint = () => {
+  const handleDirectPrint = async () => {
+    if (!data) return;
+    setPrintErrMsg(null);
+    setPrintSuccessMsg(null);
+    try {
+      if (!printerHub.isConnected) {
+        // Coba auto reconnect dulu
+        const reconnected = await printerHub.tryAutoReconnect();
+        if (!reconnected) {
+          if (printerHub.connectionType === 'usb' && printerHub.isUsbSupported) {
+            const ok = await printerHub.connectUsb();
+            if (!ok) return;
+          } else if (printerHub.isBluetoothSupported) {
+            const ok = await printerHub.connectBluetooth();
+            if (!ok) return;
+          }
+        }
+      }
+
+      const res = await printerHub.printXZReport(data, 'X', {
+        paperSize: paperWidth,
+      });
+
+      if (res.mode === 'bluetooth' || res.mode === 'usb') {
+        setPrintSuccessMsg(`✓ Slip X-Report Berhasil Dicetak ke Printer ${res.mode === 'bluetooth' ? 'Bluetooth' : 'USB'}!`);
+        setTimeout(() => setPrintSuccessMsg(null), 3500);
+      }
+    } catch (err: any) {
+      setPrintErrMsg(err.message || 'Gagal mencetak ke printer');
+      setTimeout(() => setPrintErrMsg(null), 4000);
+    }
+  };
+
+  const handleBrowserPrint = () => {
     printElementViaThermalIframe('x-report-printable', {
       paperWidth,
       title: `X-Report Laporan Berjalan - ${data?.outlet?.name || 'Well POS'}`,
@@ -57,8 +98,8 @@ export const XReportModal: React.FC<XReportModalProps> = ({ isOpen, onClose }) =
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white w-full max-w-lg rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
+      <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh]">
         {/* Modal Header */}
         <div className="bg-gradient-to-r from-blue-950 via-blue-900 to-indigo-950 text-white p-4 sm:p-5 flex items-center justify-between no-print shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -104,7 +145,7 @@ export const XReportModal: React.FC<XReportModalProps> = ({ isOpen, onClose }) =
         </div>
 
         {/* Scrollable Receipt Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-100 flex justify-center">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 bg-slate-100 flex justify-center">
           {loading && !data ? (
             <div className="flex flex-col items-center justify-center py-16 text-slate-400 gap-3">
               <Loader2 className="w-6 h-6 animate-spin text-blue-900" />
@@ -118,8 +159,8 @@ export const XReportModal: React.FC<XReportModalProps> = ({ isOpen, onClose }) =
           ) : data ? (
             <div
               id="x-report-printable"
-              className={`bg-white p-5 sm:p-6 shadow-md rounded-2xl border border-slate-200 font-mono text-slate-900 space-y-4 ${
-                paperWidth === '58mm' ? 'w-[280px] text-[11px]' : 'w-[360px] text-xs'
+              className={`bg-white p-4 sm:p-6 shadow-md rounded-2xl border border-slate-200 font-mono text-slate-900 space-y-4 w-full ${
+                paperWidth === '58mm' ? 'max-w-[280px] text-[11px]' : 'max-w-[360px] text-xs'
               }`}
             >
               {/* Slip Header */}
@@ -139,15 +180,39 @@ export const XReportModal: React.FC<XReportModalProps> = ({ isOpen, onClose }) =
               <div className="space-y-1 text-[11px] border-b border-dashed border-slate-300 pb-3">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Kasir:</span>
-                  <span className="font-bold">{data.cashier}</span>
+                  <span className="font-bold">
+                    {typeof data.cashier === 'string' && data.cashier.trim()
+                      ? data.cashier.trim()
+                      : typeof (data.cashier as any)?.name === 'string' && (data.cashier as any).name.trim()
+                        ? (data.cashier as any).name.trim()
+                        : typeof (data as any).cashierName === 'string' && (data as any).cashierName.trim()
+                          ? (data as any).cashierName.trim()
+                          : 'Kasir'}
+                  </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Jam Buka:</span>
-                  <span>{new Date(data.startTime).toLocaleTimeString('id-ID')}</span>
+                  <span className="text-slate-500">Waktu Buka:</span>
+                  <span>
+                    {new Date(data.startTime).toLocaleString('id-ID', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      year: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Waktu Cetak:</span>
-                  <span>{new Date(data.generatedAt).toLocaleTimeString('id-ID')}</span>
+                  <span>
+                    {new Date(data.generatedAt).toLocaleString('id-ID', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      year: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Status Shift:</span>
@@ -260,6 +325,24 @@ export const XReportModal: React.FC<XReportModalProps> = ({ isOpen, onClose }) =
                     Rp {data.paymentSummary.qrisSales.toLocaleString('id-ID')}
                   </span>
                 </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-600 flex items-center gap-1">
+                    <Landmark className="w-3 h-3" /> Penjualan Transfer Bank:
+                  </span>
+                  <span className="font-semibold">
+                    Rp {Number(data.paymentSummary.transferSales || 0).toLocaleString('id-ID')}
+                  </span>
+                </div>
+                {Number(data.paymentSummary.otherNonCashSales || 0) > 0 && (
+                  <div className="flex justify-between items-center">
+                    <span className="text-slate-600 flex items-center gap-1">
+                      <CreditCard className="w-3 h-3" /> Non-Tunai Lainnya:
+                    </span>
+                    <span className="font-semibold">
+                      Rp {Number(data.paymentSummary.otherNonCashSales || 0).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between pt-1 border-t border-slate-200 font-black text-slate-900">
                   <span>Total Omset Bersih:</span>
                   <span className="text-sm text-blue-900">
@@ -300,6 +383,14 @@ export const XReportModal: React.FC<XReportModalProps> = ({ isOpen, onClose }) =
                 )}
               </div>
 
+              {/* Catatan Kasir jika ada */}
+              {data.notes && data.notes !== 'Buka shift kasir harian' && (
+                <div className="border-t border-dashed border-slate-300 pt-2 text-[10px] text-slate-600 italic">
+                  <span className="font-bold not-italic text-slate-700">Catatan Kasir: </span>
+                  {data.notes}
+                </div>
+              )}
+
               {/* Footer */}
               <div className="text-center pt-1 text-[10px] text-slate-400">
                 <p>Dokumen ini adalah laporan sementara (X-Report).</p>
@@ -310,22 +401,78 @@ export const XReportModal: React.FC<XReportModalProps> = ({ isOpen, onClose }) =
         </div>
 
         {/* Modal Footer Actions */}
-        <div className="p-4 bg-white border-t border-slate-200 flex items-center justify-between no-print">
-          <button
-            onClick={onClose}
-            className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
-          >
-            Tutup
-          </button>
+        <div className="p-4 sm:px-5 bg-white border-t border-slate-200 flex flex-col gap-2.5 no-print shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          {printSuccessMsg && (
+            <div className="text-[11px] font-bold text-center text-emerald-700 bg-emerald-50 border border-emerald-200 py-1.5 px-3 rounded-xl animate-in fade-in flex items-center justify-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span>{printSuccessMsg}</span>
+            </div>
+          )}
+          {printErrMsg && (
+            <div className="text-[11px] font-bold text-center text-rose-700 bg-rose-50 border border-rose-200 py-1.5 px-3 rounded-xl animate-in fade-in">
+              {printErrMsg}
+            </div>
+          )}
 
-          <button
-            onClick={handlePrint}
-            disabled={!data}
-            className="px-5 py-2.5 bg-blue-900 hover:bg-blue-950 text-white rounded-xl text-xs font-black shadow-md shadow-blue-900/20 transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer"
-          >
-            <Printer className="w-4 h-4 stroke-[2.5]" />
-            <span>Cetak Slip X-Report</span>
-          </button>
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-10 w-full sm:w-auto px-4 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer shrink-0 whitespace-nowrap flex items-center justify-center"
+            >
+              Tutup
+            </button>
+
+            <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
+              {/* Tombol Cadangan Browser */}
+              <button
+                type="button"
+                onClick={handleBrowserPrint}
+                disabled={!data}
+                className="h-10 px-3 border border-slate-200 hover:border-blue-300 bg-white hover:bg-blue-50/50 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
+                title="Cetak via dialog browser standar"
+              >
+                <Printer className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span>Browser</span>
+              </button>
+
+              {/* Tombol Utama: Direct Hardware (Bluetooth / USB) Print */}
+              <button
+                type="button"
+                onClick={handleDirectPrint}
+                disabled={!data || printerHub.isPrinting}
+                className={`h-10 flex-1 sm:flex-initial min-w-0 px-3.5 sm:px-5 rounded-xl text-xs font-black shadow-md transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer active:scale-[0.99] ${
+                  printerHub.isConnected
+                    ? 'bg-blue-900 hover:bg-blue-950 text-white shadow-blue-900/20'
+                    : 'bg-slate-900 hover:bg-slate-800 text-white shadow-slate-900/20'
+                }`}
+              >
+                {printerHub.isPrinting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin text-blue-200 shrink-0" />
+                    <span className="truncate">Mencetak X-Report...</span>
+                  </>
+                ) : printerHub.isConnected ? (
+                  <>
+                    <Zap className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span className="truncate">
+                      Cetak {printerHub.connectionType === 'usb' ? 'USB' : 'BT'} ({printerHub.deviceName || paperWidth})
+                    </span>
+                  </>
+                ) : printerHub.deviceName ? (
+                  <>
+                    <Zap className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span className="truncate">Sambungkan &amp; Cetak</span>
+                  </>
+                ) : (
+                  <>
+                    <Printer className="w-4 h-4 text-blue-300 shrink-0" />
+                    <span className="truncate">Hubungkan &amp; Cetak ({paperWidth})</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

@@ -36,9 +36,10 @@ import { OrderDetailModal } from '../components/OrderDetailModal';
 import { TablePagination } from '../components/TablePagination';
 import { generateSalesRecapPdf } from '../utils/salesRecapPdf';
 import { exportOrdersToCsv } from '../utils/salesExportCsv';
-import { EmptyState, TableSkeleton } from '../components/ui';
+import { EmptyState, TableSkeleton, FloatingToast } from '../components/ui';
 import { PaymentItemsAuditView } from './PaymentItemsAuditView';
 import { api, authStorage } from '../services/api';
+import { resolveBusinessVertical } from '../utils/businessType';
 
 import type { User as AuthUser } from '../types/auth';
 
@@ -79,6 +80,14 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   const currentUser = useMemo(() => propUser || authStorage.getUser(), [propUser]);
   const isCashierRole = currentUser?.role === 'CASHIER';
 
+  // Deteksi Vertikal Mode Laundry
+  const resolvedVertical = useMemo(
+    () => resolveBusinessVertical(activeOutlet, currentUser),
+    [activeOutlet, currentUser]
+  );
+  const isLaundryMode = resolvedVertical === 'LAUNDRY';
+  const isRetailMode = resolvedVertical === 'RETAIL';
+
   const [activeSubTab, setActiveSubTab] = useState<'invoices' | 'payment_items'>(
     initialSubTab || 'invoices'
   );
@@ -88,6 +97,9 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   });
   const [selectedStatus, setSelectedStatus] = useState<OrderStatusFilter>('ALL');
   const [currentShift, setCurrentShift] = useState<any | null>(null);
+  const [shiftHistory, setShiftHistory] = useState<any[]>([]);
+  const [selectedShiftId, setSelectedShiftId] = useState<string>('ALL');
+  const [ordersMetaTotal, setOrdersMetaTotal] = useState<number>(0);
 
   const paymentItemsExportRef = useRef<{ exportCsv: () => void; exportPdf: () => void } | null>(null);
 
@@ -98,6 +110,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   }, [initialSubTab]);
 
   useEffect(() => {
+    setSelectedShiftId('ALL');
     api.getCurrentShift()
       .then((res) => {
         if (res && res.status === 'success' && res.data) {
@@ -107,6 +120,16 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
         }
       })
       .catch(() => setCurrentShift(null));
+
+    api.getShifts({ outletId: activeOutlet?.id, limit: 20 })
+      .then((res) => {
+        if (res && res.status === 'success' && Array.isArray(res.data)) {
+          setShiftHistory(res.data);
+        } else {
+          setShiftHistory([]);
+        }
+      })
+      .catch(() => setShiftHistory([]));
   }, [activeOutlet?.id]);
 
   const [orders, setOrders] = useState<Order[]>([]);
@@ -133,8 +156,20 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   // Ambil hanya saluran penjualan yang aktif sesuai pengaturan outlet / kanal penjualan & mitra
   const channelOptions = useMemo(() => {
     const all = normalizeSalesChannels(activeOutlet?.channelsConfig);
-    return all.filter((c) => c.isActive);
-  }, [activeOutlet?.channelsConfig]);
+    const active = all.filter((c) => c.isActive);
+    if (isLaundryMode) {
+      const fnbKanal = ['DINE_IN', 'TAKEAWAY', 'GOFOOD', 'GRABFOOD', 'SHOPEEFOOD'];
+      const filtered = active.filter((c) => !fnbKanal.includes(c.code));
+      if (filtered.length === 0) {
+        return [
+          { code: 'DIRECT_STORE' as any, name: 'Drop-off Toko', isActive: true, isCustom: false, isOnlinePartner: false },
+          { code: 'DELIVERY' as any, name: 'Antar-Jemput Kurir', isActive: true, isCustom: false, isOnlinePartner: false },
+        ];
+      }
+      return filtered;
+    }
+    return active;
+  }, [activeOutlet?.channelsConfig, isLaundryMode]);
 
   // Jika saluran yang sedang dipilih tidak lagi aktif (misal dinonaktifkan di pengaturan), reset ke 'ALL'
   useEffect(() => {
@@ -177,42 +212,54 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
     targetChannel?: string,
     targetPreset?: DatePreset,
     startD?: string,
-    endD?: string
+    endD?: string,
+    targetShiftId?: string
   ) => {
     setLoading(true);
     try {
       const channelParam = targetChannel !== undefined ? targetChannel : selectedChannel;
       const currentPreset = targetPreset !== undefined ? targetPreset : datePreset;
+      const effectiveShiftParam = targetShiftId !== undefined ? targetShiftId : selectedShiftId;
+      const activeShiftFilterId =
+        effectiveShiftParam && effectiveShiftParam !== 'ALL'
+          ? effectiveShiftParam
+          : currentPreset === 'current_shift' && currentShift?.id
+            ? currentShift.id
+            : undefined;
 
       let sDate: string | undefined;
       let eDate: string | undefined;
-      if (currentPreset === 'current_shift') {
-        if (currentShift?.startTime) {
-          sDate = toLocalDateStr(new Date(currentShift.startTime));
-          eDate = toLocalDateStr(new Date());
+      if (!activeShiftFilterId) {
+        if (currentPreset === 'current_shift') {
+          if (currentShift?.startTime) {
+            sDate = toLocalDateStr(new Date(currentShift.startTime));
+            eDate = toLocalDateStr(new Date());
+          } else {
+            sDate = toLocalDateStr(new Date());
+            eDate = toLocalDateStr(new Date());
+          }
+        } else if (currentPreset === 'custom') {
+          sDate = startD !== undefined ? startD : customStart;
+          eDate = endD !== undefined ? endD : customEnd;
         } else {
-          sDate = toLocalDateStr(new Date());
-          eDate = toLocalDateStr(new Date());
+          const range = getPresetRange(currentPreset);
+          sDate = range.start;
+          eDate = range.end;
         }
-      } else if (currentPreset === 'custom') {
-        sDate = startD !== undefined ? startD : customStart;
-        eDate = endD !== undefined ? endD : customEnd;
-      } else {
-        const range = getPresetRange(currentPreset);
-        sDate = range.start;
-        eDate = range.end;
       }
 
       const res = await api.getOrders({
         search: search.trim() || undefined,
         channel: channelParam,
         outletId: activeOutlet?.id,
+        shiftId: activeShiftFilterId,
         startDate: sDate,
         endDate: eDate,
-        limit: 200,
+        limit: 2000,
       });
       if (res.status === 'success') {
         setOrders(res.data);
+        setOrdersMetaTotal(Number(res.meta?.total ?? res.data.length));
       }
     } catch (err) {
       console.error('Gagal mengambil daftar pesanan:', err);
@@ -222,7 +269,12 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   };
 
   useEffect(() => {
-    loadOrders();
+    const nextPreset: DatePreset = datePreset === 'current_shift' ? 'today' : datePreset;
+    if (datePreset === 'current_shift') {
+      setDatePreset('today');
+    }
+    setSelectedShiftId('ALL');
+    loadOrders(undefined, nextPreset, undefined, undefined, 'ALL');
   }, [activeOutlet?.id]);
 
   const [registeredCashiers, setRegisteredCashiers] = useState<string[]>([]);
@@ -290,8 +342,75 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
     );
   }, [orders, selectedCashier]);
 
-  // 2. Filter Shift Berjalan (jika preset active)
+  const formatCompactShiftTime = (dateInput?: string | Date | null) => {
+    if (!dateInput) return '-';
+    const d = new Date(dateInput);
+    if (Number.isNaN(d.getTime())) return '-';
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yy = String(d.getFullYear()).slice(-2);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return `${dd}/${mm}/${yy} ${hh}.${min}`;
+  };
+
+  const getShiftCashierLabel = (s: any): string => {
+    if (!s) return 'Kasir';
+    if (typeof s.cashierName === 'string' && s.cashierName.trim()) return s.cashierName.trim();
+    if (typeof s.cashier === 'string' && s.cashier.trim()) return s.cashier.trim();
+    if (s.cashier && typeof s.cashier.name === 'string' && s.cashier.name.trim()) return s.cashier.name.trim();
+    if (s.user && typeof s.user.name === 'string' && s.user.name.trim()) return s.user.name.trim();
+    return 'Kasir';
+  };
+
+  const availableShiftOptions = useMemo(() => {
+    const map = new Map<string, any>();
+    if (currentShift?.id) {
+      map.set(currentShift.id, {
+        ...currentShift,
+        cashierName: getShiftCashierLabel(currentShift),
+        status: currentShift.status || 'OPEN',
+      });
+    }
+    shiftHistory.forEach((s) => {
+      if (s?.id && !map.has(s.id)) {
+        map.set(s.id, s);
+      }
+    });
+    return Array.from(map.values());
+  }, [currentShift, shiftHistory]);
+
+  const activeSelectedShift = useMemo(() => {
+    if (selectedShiftId && selectedShiftId !== 'ALL') {
+      return availableShiftOptions.find((s) => s.id === selectedShiftId) || null;
+    }
+    if (datePreset === 'current_shift' && currentShift?.id) {
+      return availableShiftOptions.find((s) => s.id === currentShift.id) || currentShift;
+    }
+    return null;
+  }, [selectedShiftId, datePreset, currentShift, availableShiftOptions]);
+
+  const isCrossDayActiveShift = useMemo(() => {
+    if (!activeSelectedShift?.startTime) return false;
+    const startStr = toLocalDateStr(new Date(activeSelectedShift.startTime));
+    const endStr = toLocalDateStr(new Date(activeSelectedShift.endTime || Date.now()));
+    return startStr !== endStr;
+  }, [activeSelectedShift]);
+
+  // 2. Filter Shift (Shift spesifik dari Riwayat/Berjalan atau preset current_shift)
   const shiftFilteredOrders = useMemo(() => {
+    if (selectedShiftId && selectedShiftId !== 'ALL') {
+      return cashierFilteredOrders.filter((o) => {
+        if (o.shiftId) return o.shiftId === selectedShiftId;
+        if (activeSelectedShift?.startTime) {
+          const created = new Date(o.createdAt).getTime();
+          const start = new Date(activeSelectedShift.startTime).getTime();
+          const end = activeSelectedShift.endTime ? new Date(activeSelectedShift.endTime).getTime() : Date.now();
+          return created >= start && created <= end;
+        }
+        return true;
+      });
+    }
     if (datePreset === 'current_shift' && currentShift) {
       return cashierFilteredOrders.filter((o) => {
         if (o.shiftId && currentShift.id) {
@@ -301,7 +420,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
       });
     }
     return cashierFilteredOrders;
-  }, [cashierFilteredOrders, datePreset, currentShift]);
+  }, [cashierFilteredOrders, selectedShiftId, activeSelectedShift, datePreset, currentShift]);
 
   // 3. Hitung Jumlah Status untuk Pill Filter
   const statusCounts = useMemo(() => {
@@ -343,6 +462,10 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   }, [shiftFilteredOrders, selectedStatus]);
 
   const dateRangeText = useMemo(() => {
+    if (activeSelectedShift) {
+      const cashierLbl = getShiftCashierLabel(activeSelectedShift);
+      return `Shift #${String(activeSelectedShift.id).slice(0, 8)} (${cashierLbl})`;
+    }
     if (datePreset === 'current_shift') return currentShift ? 'Shift Berjalan (Saat Ini)' : 'Shift Berjalan';
     if (datePreset === 'today') return 'Hari Ini';
     if (datePreset === '7days') return '7 Hari Terakhir';
@@ -350,12 +473,12 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
     if (datePreset === 'thismonth') return 'Bulan Ini';
     if (datePreset === 'custom') return `${customStart} s/d ${customEnd}`;
     return 'Semua Periode';
-  }, [datePreset, currentShift, customStart, customEnd]);
+  }, [activeSelectedShift, datePreset, currentShift, customStart, customEnd]);
 
   // Reset pagination ke halaman 1 saat filter atau pencarian berubah
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, selectedChannel, selectedCashier, selectedStatus, datePreset, customStart, customEnd]);
+  }, [search, selectedChannel, selectedCashier, selectedShiftId, selectedStatus, datePreset, customStart, customEnd]);
 
   const totalPages = Math.max(1, Math.ceil(filteredOrders.length / pageSize));
   const safeCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
@@ -577,8 +700,8 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
   return (
     <div className="space-y-6 animate-fadeIn">
       {/* Header & Stats Cards */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="min-w-0 flex-1">
           <h2 className="text-xl sm:text-2xl font-black text-blue-950 flex items-center gap-2.5">
             <Receipt className="w-6 h-6 text-blue-900" />
             <span>Riwayat Transaksi Penjualan</span>
@@ -590,14 +713,20 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
 
         {/* Action Buttons: Khusus untuk Sub-Tab Faktur Penjualan */}
         {activeSubTab === 'invoices' && (
-          <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap sm:flex-nowrap shrink-0">
+          <div className="flex items-center flex-wrap gap-2 w-full lg:w-auto shrink-0">
             {/* Tombol Ringkasan WhatsApp */}
             <button
               type="button"
               onClick={() => setWhatsappModalOpen(true)}
               disabled={loading || shiftFilteredOrders.length === 0}
-              className="h-10 px-3.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold transition-all shadow-2xs flex items-center gap-1.5 disabled:opacity-40 active:scale-95 cursor-pointer whitespace-nowrap"
-              title="Kirim atau Salin Ringkasan Penjualan ke WhatsApp"
+              className="h-10 px-3.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold transition-all shadow-2xs flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+              title={
+                loading
+                  ? 'Memuat data transaksi...'
+                  : shiftFilteredOrders.length === 0
+                  ? 'Tersedia otomatis setelah ada data transaksi pada periode terpilih'
+                  : 'Kirim atau Salin Ringkasan Penjualan ke WhatsApp'
+              }
             >
               <MessageCircle className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>Ringkasan WA</span>
@@ -605,10 +734,25 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
 
             <button
               type="button"
-              onClick={() => exportOrdersToCsv(filteredOrders, 'daftar_faktur_penjualan_wellpos')}
+              onClick={() => {
+                const outletName = filteredOrders[0]?.outlet?.name || activeOutlet?.name || 'Well POS';
+                exportOrdersToCsv(filteredOrders, {
+                  outletName,
+                  cashierName: selectedCashier,
+                  filterChannel: selectedChannel,
+                  dateRangeText,
+                  filenamePrefix: 'daftar_faktur_penjualan_wellpos',
+                });
+              }}
               disabled={loading || filteredOrders.length === 0}
-              className="h-10 px-3.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold transition-all shadow-2xs flex items-center gap-1.5 disabled:opacity-40 active:scale-95 cursor-pointer whitespace-nowrap"
-              title="Ekspor Daftar Faktur Penjualan ke Excel / CSV"
+              className="h-10 px-3.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold transition-all shadow-2xs flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+              title={
+                loading
+                  ? 'Memuat data transaksi...'
+                  : filteredOrders.length === 0
+                  ? 'Tersedia otomatis setelah ada data transaksi pada periode terpilih'
+                  : 'Ekspor Daftar Faktur Penjualan ke Excel / CSV'
+              }
             >
               <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>Ekspor Faktur (Excel)</span>
@@ -618,11 +762,22 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
               type="button"
               onClick={() => {
                 const outletName = filteredOrders[0]?.outlet?.name || activeOutlet?.name || 'Well POS';
-                generateSalesRecapPdf(filteredOrders, selectedChannel, outletName);
+                generateSalesRecapPdf(filteredOrders, {
+                  filterChannel: selectedChannel,
+                  outletName,
+                  cashierName: selectedCashier,
+                  dateRangeText,
+                });
               }}
               disabled={loading || filteredOrders.length === 0}
-              className="h-10 px-3.5 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 rounded-xl text-xs font-bold transition-all shadow-2xs flex items-center gap-1.5 disabled:opacity-40 active:scale-95 cursor-pointer whitespace-nowrap"
-              title="Cetak Dokumen Daftar Faktur Penjualan (PDF)"
+              className="h-10 px-3.5 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 rounded-xl text-xs font-bold transition-all shadow-2xs flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+              title={
+                loading
+                  ? 'Memuat data transaksi...'
+                  : filteredOrders.length === 0
+                  ? 'Tersedia otomatis setelah ada data transaksi pada periode terpilih'
+                  : 'Cetak Dokumen Daftar Faktur Penjualan (PDF)'
+              }
             >
               <FileText className="w-4 h-4 text-blue-900 shrink-0" />
               <span>Cetak Faktur (PDF)</span>
@@ -632,20 +787,20 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
       </div>
 
       {/* Sub-Tab Navigation Switcher */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+      <div className="flex items-center flex-wrap gap-2 border-b border-slate-200 pb-3">
         <button
           type="button"
           onClick={() => setActiveSubTab('invoices')}
-          className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-2 cursor-pointer ${
+          className={`px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubTab === 'invoices'
               ? 'bg-blue-900 text-white shadow-xs'
               : 'bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200'
           }`}
         >
-          <Receipt className="w-4 h-4" />
+          <Receipt className="w-4 h-4 shrink-0" />
           <span>Daftar Faktur Penjualan</span>
           <span
-            className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+            className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold whitespace-nowrap shrink-0 ${
               activeSubTab === 'invoices' ? 'bg-blue-800 text-white' : 'bg-slate-100 text-slate-600'
             }`}
           >
@@ -656,22 +811,22 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
         <button
           type="button"
           onClick={() => setActiveSubTab('payment_items')}
-          className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-2 cursor-pointer ${
+          className={`px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubTab === 'payment_items'
               ? 'bg-blue-900 text-white shadow-xs'
               : 'bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200'
           }`}
         >
-          <Package className="w-4 h-4" />
+          <Package className="w-4 h-4 shrink-0" />
           <span>Rekap Item per Pembayaran</span>
         </button>
       </div>
 
-      {/* Global Toolbar Filters (Saluran, Kasir, Rentang Tanggal) - Bersama untuk Kedua Sub-Tab */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 bg-slate-50/80 p-2.5 rounded-2xl border border-slate-200">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto min-w-0">
+      {/* Global Toolbar Filters (Saluran, Kasir, Shift, Rentang Tanggal) - Bersama untuk Kedua Sub-Tab */}
+      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5 bg-slate-50/80 p-2.5 rounded-2xl border border-slate-200">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full xl:w-auto min-w-0">
           {/* Dropdown Filter Saluran Pesanan */}
-          <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 h-10 w-full sm:w-auto max-w-full min-w-0 shadow-2xs">
+          <div className="relative flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 h-10 w-full sm:w-auto max-w-full min-w-0 shadow-2xs">
             <Filter className="w-4 h-4 text-blue-900 shrink-0" />
             <span className="text-xs font-bold text-slate-600 shrink-0">Saluran:</span>
             <select
@@ -681,7 +836,7 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
                 setSelectedChannel(val);
                 loadOrders(val);
               }}
-              className="bg-transparent text-xs font-bold text-blue-950 outline-none cursor-pointer pr-1 min-w-0 flex-1 sm:flex-initial truncate"
+              className="bg-transparent text-xs font-bold text-blue-950 outline-none cursor-pointer pr-10 min-w-0 flex-1 sm:flex-initial truncate appearance-none"
             >
               <option value="ALL">Semua Saluran</option>
               {channelOptions.map((ch) => (
@@ -690,10 +845,11 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
                 </option>
               ))}
             </select>
+            <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
           </div>
 
           {/* Filter Kasir: Smart Default untuk Kasir (Akun Saya) atau Pilihan Semua Kasir di Toko Ini */}
-          <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 h-10 w-full sm:w-auto max-w-full min-w-0 shadow-2xs">
+          <div className="relative flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 h-10 w-full sm:w-auto max-w-full min-w-0 shadow-2xs">
             <UserCheck className="w-4 h-4 text-blue-900 shrink-0" />
             <span className="text-xs font-bold text-slate-600 shrink-0">Kasir:</span>
             <select
@@ -702,7 +858,7 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
                 setSelectedCashier(e.target.value);
                 setCurrentPage(1);
               }}
-              className="bg-transparent text-xs font-bold text-blue-950 outline-none cursor-pointer pr-1 min-w-0 flex-1 truncate"
+              className="bg-transparent text-xs font-bold text-blue-950 outline-none cursor-pointer pr-10 min-w-0 flex-1 truncate appearance-none"
             >
               <option value="ALL">👤 Semua Kasir di Toko Ini</option>
               {cashierOptions.map((name) => {
@@ -714,16 +870,54 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
                 );
               })}
             </select>
+            <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
             {isCashierRole && selectedCashier === currentUser?.name && (
-              <span className="text-[10px] bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded font-black shrink-0 whitespace-nowrap ml-auto sm:ml-0">
+              <span className="text-[10px] bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded font-black shrink-0 whitespace-nowrap ml-auto sm:ml-0 mr-4">
                 Akun Saya
               </span>
             )}
           </div>
+
+          {/* Filter Shift (Shift Berjalan & Riwayat Shift Ditutup untuk Rekonsiliasi Z-Report 1:1) */}
+          <div className="relative flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 h-10 w-full sm:w-auto sm:max-w-[320px] max-w-full min-w-0 shadow-2xs">
+            <Clock className="w-4 h-4 text-blue-900 shrink-0" />
+            <span className="text-xs font-bold text-slate-600 shrink-0">Shift:</span>
+            <select
+              value={selectedShiftId}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSelectedShiftId(val);
+                if (val !== 'ALL') {
+                  if (!isCashierRole) setSelectedCashier('ALL');
+                  loadOrders(selectedChannel, datePreset, undefined, undefined, val);
+                } else {
+                  const nextPreset = datePreset === 'current_shift' ? 'today' : datePreset;
+                  if (datePreset === 'current_shift') setDatePreset('today');
+                  loadOrders(selectedChannel, nextPreset, undefined, undefined, 'ALL');
+                }
+              }}
+              className="bg-transparent text-xs font-bold text-blue-950 outline-none cursor-pointer pr-10 min-w-0 flex-1 truncate appearance-none"
+            >
+              <option value="ALL">Semua Shift (Sesuai Periode)</option>
+              {availableShiftOptions.map((s) => {
+                const shortId = String(s.id).slice(0, 8);
+                const cashierLbl = getShiftCashierLabel(s);
+                const startLbl = formatCompactShiftTime(s.startTime);
+                const endLbl = s.endTime ? formatCompactShiftTime(s.endTime) : 'Aktif';
+                const statusIcon = s.status === 'OPEN' ? '🟢' : '🔒';
+                return (
+                  <option key={s.id} value={s.id}>
+                    {statusIcon} #{shortId} • {cashierLbl} ({startLbl} - {endLbl})
+                  </option>
+                );
+              })}
+            </select>
+            <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+          </div>
         </div>
 
         {/* Dropdown Filter Periode / Tanggal */}
-        <div className="relative w-full sm:w-auto">
+        <div className="relative w-full sm:w-auto shrink-0">
           <button
             type="button"
             onClick={() => setShowDateDrop((v) => !v)}
@@ -731,7 +925,13 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
           >
             <div className="flex items-center gap-2 min-w-0 truncate">
               <Calendar className="w-4 h-4 text-blue-900 shrink-0" />
-              <span className="truncate">{datePreset !== 'custom' ? PRESET_LABELS[datePreset] : `${customStart} s/d ${customEnd}`}</span>
+              <span className="truncate">
+                {selectedShiftId !== 'ALL'
+                  ? `Shift #${selectedShiftId.slice(0, 8)}`
+                  : datePreset !== 'custom'
+                    ? PRESET_LABELS[datePreset]
+                    : `${customStart} s/d ${customEnd}`}
+              </span>
             </div>
             <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
           </button>
@@ -747,13 +947,15 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
                   type="button"
                   onClick={() => {
                     setDatePreset(p);
+                    const nextShiftId = p === 'current_shift' && currentShift?.id ? currentShift.id : 'ALL';
+                    setSelectedShiftId(nextShiftId);
                     if (p !== 'custom') {
                       setShowDateDrop(false);
-                      loadOrders(selectedChannel, p);
+                      loadOrders(selectedChannel, p, undefined, undefined, nextShiftId);
                     }
                   }}
                   className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-bold transition-all ${
-                    datePreset === p
+                    datePreset === p && selectedShiftId === 'ALL'
                       ? 'bg-blue-50 text-blue-900'
                       : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                   }`}
@@ -786,7 +988,8 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
                     type="button"
                     onClick={() => {
                       setShowDateDrop(false);
-                      loadOrders(selectedChannel, 'custom', customStart, customEnd);
+                      setSelectedShiftId('ALL');
+                      loadOrders(selectedChannel, 'custom', customStart, customEnd, 'ALL');
                     }}
                     className="w-full mt-1 py-1.5 bg-blue-900 hover:bg-blue-800 text-white rounded-lg text-xs font-bold transition-all shadow-xs"
                   >
@@ -798,6 +1001,64 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
           )}
         </div>
       </div>
+
+      {/* Info Banner Rekonsiliasi Shift Aktif / Terpilih */}
+      {activeSelectedShift && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-blue-50/90 border border-blue-200 text-xs text-blue-950">
+          <div className="flex items-start sm:items-center gap-2 min-w-0">
+            <Clock className="w-4 h-4 text-blue-800 shrink-0 mt-0.5 sm:mt-0" />
+            <div className="leading-snug">
+              <span className="font-black">
+                Rekonsiliasi Shift #{String(activeSelectedShift.id).slice(0, 8)}
+              </span>{' '}
+              • Kasir:{' '}
+              <span className="font-bold">
+                {getShiftCashierLabel(activeSelectedShift)}
+              </span>{' '}
+              • Buka:{' '}
+              <span className="font-semibold">{formatCompactShiftTime(activeSelectedShift.startTime)}</span>
+              {activeSelectedShift.endTime ? (
+                <>
+                  {' '}• Tutup:{' '}
+                  <span className="font-semibold">{formatCompactShiftTime(activeSelectedShift.endTime)}</span>
+                </>
+              ) : (
+                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-black">
+                  OPEN
+                </span>
+              )}
+              {isCrossDayActiveShift && (
+                <span className="block sm:inline sm:ml-1.5 text-[11px] font-semibold text-blue-800">
+                  (Shift lintas hari — seluruh nota sebelum & sesudah tengah malam ditampilkan 100% sesuai Z-Report)
+                </span>
+              )}
+            </div>
+          </div>
+          {selectedShiftId !== 'ALL' && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedShiftId('ALL');
+                const nextPreset = datePreset === 'current_shift' ? 'today' : datePreset;
+                if (datePreset === 'current_shift') setDatePreset('today');
+                loadOrders(selectedChannel, nextPreset, undefined, undefined, 'ALL');
+              }}
+              className="self-start sm:self-center shrink-0 px-2.5 py-1 rounded-lg bg-white border border-blue-200 hover:bg-blue-100 text-[11px] font-bold text-blue-900 cursor-pointer"
+            >
+              Reset Filter Shift
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Peringatan Batas Limit Query jika total di server melebihi 2000 */}
+      {ordersMetaTotal > orders.length && orders.length > 0 && (
+        <div className="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium">
+          Menampilkan <strong>{orders.length}</strong> transaksi terbaru dari total{' '}
+          <strong>{ordersMetaTotal}</strong> transaksi pada periode ini. Gunakan{' '}
+          <strong>Filter Shift</strong> atau persempit rentang tanggal untuk rekonsiliasi 100% lengkap.
+        </div>
+      )}
 
       {/* Sub-Tab Content Switcher */}
       {activeSubTab === 'invoices' ? (
@@ -918,8 +1179,8 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
           </div>
 
       {/* Pill Filter Status Faktur (Audit Instan: Semua, Lunas, Dibatalkan/Void, Belum Bayar) */}
-      <div className="flex flex-wrap items-center gap-2 pt-1 pb-1">
-        <span className="text-slate-400 font-bold text-xs shrink-0 flex items-center gap-1 mr-1">
+      <div className="flex items-center gap-2 pt-1 pb-1 overflow-x-auto scrollbar-none">
+        <span className="text-slate-400 font-bold text-xs shrink-0 flex items-center gap-1 mr-1 whitespace-nowrap">
           <Filter className="w-3.5 h-3.5" />
           <span>Status Faktur:</span>
         </span>
@@ -1086,9 +1347,10 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
                   {paginatedOrders.map((order) => {
-                    const chKey = (order.channel || 'DINE_IN') as OrderChannel;
+                    const isOrderLaundry = isLaundryMode || (order as any).serviceType === 'LAUNDRY' || Boolean((order as any).laundryType) || Boolean((order as any).perfumeVariant);
+                    const chKey = (order.channel || (isOrderLaundry ? 'DIRECT_STORE' : 'DINE_IN')) as OrderChannel;
                     const chInfo = ORDER_CHANNEL_LABELS[chKey] || {
-                      label: order.channel || 'Dine In',
+                      label: isOrderLaundry ? (order.channel === 'DELIVERY' ? 'Antar-Jemput' : 'Drop-off Toko') : (order.channel || 'Dine In'),
                       color: '#1e3a8a',
                       bg: '#dbeafe',
                     };
@@ -1191,8 +1453,8 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
                               </span>
                             ) : (
                               <>
-                                {/* Tombol + Susulan: HANYA DINE_IN & BELUM BAYAR (UNPAID) */}
-                                {onAppendOrder && order.channel === 'DINE_IN' && order.paymentStatus === 'UNPAID' && (
+                                {/* Tombol + Susulan: HANYA DINE_IN & BUKAN LAUNDRY & BELUM BAYAR (UNPAID) */}
+                                {onAppendOrder && !isLaundryMode && order.channel === 'DINE_IN' && order.paymentStatus === 'UNPAID' && (
                                   <button
                                     type="button"
                                     onClick={() => onAppendOrder(order)}
@@ -1229,9 +1491,10 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
             {/* Mobile Card List View (Visible on Smartphone 6.8") */}
             <div className="block md:hidden divide-y divide-slate-100">
               {paginatedOrders.map((order) => {
-                const chKey = (order.channel || 'DINE_IN') as OrderChannel;
+                const isOrderLaundry = isLaundryMode || (order as any).serviceType === 'LAUNDRY' || Boolean((order as any).laundryType) || Boolean((order as any).perfumeVariant);
+                const chKey = (order.channel || (isOrderLaundry ? 'DIRECT_STORE' : 'DINE_IN')) as OrderChannel;
                 const chInfo = ORDER_CHANNEL_LABELS[chKey] || {
-                  label: order.channel || 'Dine In',
+                  label: isOrderLaundry ? (order.channel === 'DELIVERY' ? 'Antar-Jemput' : 'Drop-off Toko') : (order.channel || 'Dine In'),
                   color: '#1e3a8a',
                   bg: '#dbeafe',
                 };
@@ -1334,8 +1597,8 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
                         </span>
                       ) : (
                         <>
-                          {/* Tombol + Susulan: HANYA DINE_IN & BELUM BAYAR (UNPAID) */}
-                          {onAppendOrder && order.channel === 'DINE_IN' && order.paymentStatus === 'UNPAID' && (
+                          {/* Tombol + Susulan: HANYA DINE_IN & BUKAN LAUNDRY & BELUM BAYAR (UNPAID) */}
+                          {onAppendOrder && !isLaundryMode && order.channel === 'DINE_IN' && order.paymentStatus === 'UNPAID' && (
                             <button
                               type="button"
                               onClick={() => onAppendOrder(order)}
@@ -1397,19 +1660,11 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
       )}
 
       {/* Toast Alert Sukses */}
-      {toastMsg && (
-        <div className="fixed bottom-6 right-6 z-50 p-4 bg-emerald-900 text-white rounded-2xl shadow-xl flex items-center gap-3 animate-in fade-in slide-in-from-bottom-4 duration-300">
-          <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-          <span className="text-xs font-bold">{toastMsg}</span>
-          <button
-            type="button"
-            onClick={() => setToastMsg(null)}
-            className="p-1 hover:bg-white/20 rounded-lg text-emerald-200 hover:text-white transition-colors cursor-pointer"
-          >
-            ✕
-          </button>
-        </div>
-      )}
+      <FloatingToast
+        toast={toastMsg}
+        onClose={() => setToastMsg(null)}
+        durationMs={4000}
+      />
 
       {/* Modal Preview Struk */}
       <OrderSuccessModal
@@ -1426,6 +1681,13 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
           setOrderForDetail(null);
         }}
         order={orderForDetail}
+        isLaundryMode={isLaundryMode}
+        isRetailMode={isRetailMode}
+        currentUserRole={currentUser?.role}
+        onReturnSuccess={(msg) => {
+          setToastMsg(msg);
+          loadOrders();
+        }}
         onViewReceipt={(ord) => {
           setDetailModalOpen(false);
           handleViewReceipt(ord);
@@ -1461,7 +1723,6 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
         order={orderToVoid}
         onSuccess={(_orderId, invoiceNumber) => {
           setToastMsg(`Transaksi ${invoiceNumber} berhasil dibatalkan (VOID)`);
-          setTimeout(() => setToastMsg(null), 5000);
           loadOrders();
         }}
       />
@@ -1478,7 +1739,6 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
         orderItem={itemToVoid}
         onSuccess={(_orderId, invoiceNumber, itemName) => {
           setToastMsg(`Item "${itemName}" pada faktur ${invoiceNumber} berhasil dibatalkan (VOID)`);
-          setTimeout(() => setToastMsg(null), 5000);
           loadOrders();
         }}
       />
@@ -1533,45 +1793,46 @@ _Laporan otomatis dibuat dari Backoffice Well POS_`;
             </div>
 
             {/* Sticky Action Footer */}
-            <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-end gap-2.5">
+            <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setWhatsappModalOpen(false)}
-                className="h-10 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-bold transition-all cursor-pointer"
+                className="h-10 w-full sm:w-auto px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-bold transition-all cursor-pointer flex items-center justify-center whitespace-nowrap"
               >
                 Tutup
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const text = generateWhatsAppSummaryText();
-                  navigator.clipboard.writeText(text);
-                  setCopiedWaText(true);
-                  setToastMsg('Ringkasan teks WhatsApp berhasil disalin ke clipboard!');
-                  setTimeout(() => {
-                    setCopiedWaText(false);
-                    setToastMsg(null);
-                  }, 4000);
-                }}
-                className="h-10 px-4 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs sm:text-sm font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95"
-              >
-                <Copy className="w-4 h-4 shrink-0" />
-                <span>{copiedWaText ? '✓ Tersalin' : 'Salin Teks'}</span>
-              </button>
+              <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const text = generateWhatsAppSummaryText();
+                    navigator.clipboard.writeText(text);
+                    setCopiedWaText(true);
+                    setToastMsg('Ringkasan teks WhatsApp berhasil disalin ke clipboard!');
+                    setTimeout(() => {
+                      setCopiedWaText(false);
+                    }, 4000);
+                  }}
+                  className="h-10 px-3 sm:px-4 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs sm:text-sm font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap"
+                >
+                  <Copy className="w-4 h-4 shrink-0" />
+                  <span>{copiedWaText ? '✓ Tersalin' : 'Salin Teks'}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const text = generateWhatsAppSummaryText();
-                  const encoded = encodeURIComponent(text);
-                  window.open(`https://wa.me/?text=${encoded}`, '_blank');
-                }}
-                className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95"
-              >
-                <MessageCircle className="w-4 h-4 text-white shrink-0" />
-                <span>Kirim via WhatsApp</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const text = generateWhatsAppSummaryText();
+                    const encoded = encodeURIComponent(text);
+                    window.open(`https://wa.me/?text=${encoded}`, '_blank');
+                  }}
+                  className="h-10 px-3 sm:px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap"
+                >
+                  <MessageCircle className="w-4 h-4 text-white shrink-0" />
+                  <span>Kirim WA</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

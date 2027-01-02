@@ -19,24 +19,40 @@ import {
   X,
   ChevronDown,
   Loader2,
+  Clock,
 } from 'lucide-react';
 import { api, authStorage } from '../services/api';
 import { useDialog } from '../context/DialogContext';
 import { SupervisorFeesModal } from '../components/SupervisorFeesModal';
 import { WhatsAppInput } from '../components/ui';
 import { TablePagination } from '../components/TablePagination';
-import type { Outlet, OutletFee } from '../types/outlet';
+import { checkIsLaundry } from '../utils/businessType';
+import { DEFAULT_OUTLET_OPERATING_HOURS, normalizeOperatingHoursConfig } from '../utils/laundrySla';
+import type { Outlet, OutletFee, OutletOperatingHoursConfig } from '../types/outlet';
+import type { BusinessItem } from '../types/business';
+
+const WEEKDAY_PILLS: Array<{ day: number; label: string }> = [
+  { day: 0, label: 'Min' },
+  { day: 1, label: 'Sen' },
+  { day: 2, label: 'Sel' },
+  { day: 3, label: 'Rab' },
+  { day: 4, label: 'Kam' },
+  { day: 5, label: 'Jum' },
+  { day: 6, label: 'Sab' },
+];
 
 interface OutletsViewProps {
   activeOutletId?: string;
   onSelectActiveOutlet?: (outletId: string) => void;
   onOutletsUpdated?: () => void;
+  activeBusiness?: BusinessItem | null;
 }
 
 export const OutletsView: React.FC<OutletsViewProps> = ({
   activeOutletId,
   onSelectActiveOutlet,
   onOutletsUpdated,
+  activeBusiness,
 }) => {
   const dialog = useDialog();
   const [outlets, setOutlets] = useState<Outlet[]>([]);
@@ -56,18 +72,45 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
+  const isLaundryMode = React.useMemo(() => {
+    if (activeBusiness) {
+      return activeBusiness.vertical === 'LAUNDRY';
+    }
+    const currentUser = authStorage.getUser();
+    return checkIsLaundry(outlets.find((o) => o.id === activeOutletId) || outlets[0], currentUser);
+  }, [activeBusiness, outlets, activeOutletId]);
+
+  const getOutletVerticalBadge = (outlet: Outlet) => {
+    const vertical = activeBusiness?.vertical || (outlet as any).business?.vertical;
+    if (vertical === 'LAUNDRY' || (!vertical && checkIsLaundry(outlet, authStorage.getUser()))) {
+      return outlet.isWorkshop ? '🏭 Workshop Laundry' : '🧺 Outlet Laundry';
+    }
+    if (vertical === 'FNB') {
+      return '☕ Outlet F&B';
+    }
+    return '🏪 Outlet Retail';
+  };
+
   // Modal State
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingOutlet, setEditingOutlet] = useState<Outlet | null>(null);
 
   // Form State (Murni untuk Toko Penjualan POS)
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState<{
+    name: string;
+    address: string;
+    phone: string;
+    warehouseId: string | null;
+    isActive: boolean;
+    operatingHoursConfig: OutletOperatingHoursConfig;
+  }>({
     name: '',
     address: '',
     phone: '',
-    warehouseId: null as string | null,
+    warehouseId: null,
     isActive: true,
+    operatingHoursConfig: { ...DEFAULT_OUTLET_OPERATING_HOURS },
   });
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -75,7 +118,7 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
   const fetchOutlets = async () => {
     setLoading(true);
     try {
-      const res = await api.getOutlets();
+      const res = await api.getOutlets(activeBusiness?.id);
       if (res.status === 'success' && res.data) {
         setOutlets(res.data);
       }
@@ -88,7 +131,9 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
 
   useEffect(() => {
     fetchOutlets();
+  }, [activeBusiness?.id]);
 
+  useEffect(() => {
     // Sinkronisasi data Company ID / profile terbaru secara live dari server
     api.getProfile().then((res) => {
       if (res.status === 'success' && res.data?.tenant?.slug) {
@@ -104,7 +149,7 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
           });
         }
       }
-    }).catch(() => {});
+    }).catch(() => { });
   }, []);
 
   // Filter murni toko penjualan & daftar gudang logistik untuk pilihan pasokan
@@ -119,6 +164,7 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
       phone: '',
       warehouseId: defaultWh?.id || null,
       isActive: true,
+      operatingHoursConfig: { ...DEFAULT_OUTLET_OPERATING_HOURS },
     });
     setFormError(null);
     setIsAddModalOpen(true);
@@ -132,6 +178,7 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
       phone: outlet.phone || '',
       warehouseId: outlet.warehouseId || null,
       isActive: outlet.isActive,
+      operatingHoursConfig: normalizeOperatingHoursConfig(outlet.operatingHoursConfig),
     });
     setFormError(null);
     setIsEditModalOpen(true);
@@ -141,6 +188,13 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
     e.preventDefault();
     if (!formData.name.trim()) {
       setFormError('Nama toko wajib diisi');
+      return;
+    }
+    if (
+      formData.operatingHoursConfig.enabled &&
+      formData.operatingHoursConfig.closeTime <= formData.operatingHoursConfig.openTime
+    ) {
+      setFormError('Jam tutup operasional harus lebih besar dari jam buka.');
       return;
     }
 
@@ -153,6 +207,8 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
         phone: formData.phone.trim() || undefined,
         isWarehouse: false,
         warehouseId: formData.warehouseId || null,
+        businessId: activeBusiness?.id,
+        operatingHoursConfig: formData.operatingHoursConfig,
       } as any);
 
       if (res.status === 'success') {
@@ -177,6 +233,13 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
       setFormError('Nama toko wajib diisi');
       return;
     }
+    if (
+      formData.operatingHoursConfig.enabled &&
+      formData.operatingHoursConfig.closeTime <= formData.operatingHoursConfig.openTime
+    ) {
+      setFormError('Jam tutup operasional harus lebih besar dari jam buka.');
+      return;
+    }
 
     setSubmitting(true);
     setFormError(null);
@@ -188,6 +251,7 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
         isWarehouse: false,
         warehouseId: formData.warehouseId || null,
         isActive: formData.isActive,
+        operatingHoursConfig: formData.operatingHoursConfig,
       } as any);
 
       if (res.status === 'success') {
@@ -233,37 +297,155 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
     currentPage * pageSize
   );
 
+  const renderOperatingHoursSection = () => {
+    const cfg = formData.operatingHoursConfig;
+    const toggleClosedDay = (day: number) => {
+      const exists = cfg.closedDays.includes(day);
+      const nextDays = exists
+        ? cfg.closedDays.filter((d) => d !== day)
+        : [...cfg.closedDays, day].sort((a, b) => a - b);
+      setFormData({
+        ...formData,
+        operatingHoursConfig: { ...cfg, closedDays: nextDays },
+      });
+    };
+
+    return (
+      <div className="p-3.5 sm:p-4 bg-blue-50/50 border border-blue-200/80 rounded-2xl space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2 min-w-0">
+            <Clock className="w-4 h-4 text-blue-900 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <span className="text-xs font-extrabold text-blue-950 block">
+                Jam Operasional Outlet (Acuan Estimasi Selesai Laundry)
+              </span>
+              <span className="text-[11px] text-slate-600 leading-relaxed block">
+                Sesuaikan Estimasi Selesai dengan Jam Buka–Tutup Outlet
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={cfg.enabled}
+            onClick={() =>
+              setFormData({
+                ...formData,
+                operatingHoursConfig: { ...cfg, enabled: !cfg.enabled },
+              })
+            }
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${
+              cfg.enabled ? 'bg-blue-900' : 'bg-slate-300'
+            }`}
+          >
+            <span
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                cfg.enabled ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
+        {cfg.enabled && (
+          <>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Jam Buka</label>
+                <input
+                  type="time"
+                  value={cfg.openTime}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      operatingHoursConfig: { ...cfg, openTime: e.target.value || '08:00' },
+                    })
+                  }
+                  className="w-full h-9 px-3 bg-white border border-slate-200 focus:border-blue-900 rounded-xl text-xs font-bold text-slate-900 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Jam Tutup</label>
+                <input
+                  type="time"
+                  value={cfg.closeTime}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      operatingHoursConfig: { ...cfg, closeTime: e.target.value || '21:00' },
+                    })
+                  }
+                  className="w-full h-9 px-3 bg-white border border-slate-200 focus:border-blue-900 rounded-xl text-xs font-bold text-slate-900 outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1.5">
+                Hari Libur Mingguan (Opsional)
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {WEEKDAY_PILLS.map((p) => {
+                  const isClosed = cfg.closedDays.includes(p.day);
+                  return (
+                    <button
+                      key={p.day}
+                      type="button"
+                      onClick={() => toggleClosedDay(p.day)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                        isClosed
+                          ? 'bg-rose-600 text-white border-rose-600'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        )}
+
+        <p className="text-[10.5px] text-slate-600 leading-relaxed bg-white/80 px-3 py-2 rounded-xl border border-blue-100">
+          Layanan Express (&lt; 24 jam) dihitung berdasarkan jam buka aktif, sedangkan Reguler (&gt;= 24 jam) otomatis digeser ke jam buka berikutnya bila jatuh di luar jam operasional.
+        </p>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6 pb-28 sm:pb-16 font-sans animate-fadeIn">
       {/* =========================================================================
           HEADER BANNER
           ========================================================================= */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-xs">
-        <div className="min-w-0">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-xs">
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 mb-1 min-w-0 flex-wrap">
             <div className="w-8 h-8 rounded-xl bg-blue-900 text-white flex items-center justify-center font-bold shrink-0">
               <Store className="w-4 h-4 shrink-0" />
             </div>
             <h2 className="text-lg sm:text-xl font-extrabold text-blue-950 tracking-tight">
-              Manajemen Outlet Toko
+              {isLaundryMode ? 'Manajemen Toko & Workshop' : 'Manajemen Outlet Toko'}
             </h2>
             <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-blue-100 text-blue-900 border border-blue-200 shrink-0">
               Paket PRO
             </span>
           </div>
           <p className="text-xs text-slate-500 max-w-2xl leading-relaxed">
-            Kelola seluruh outlet toko kasir penjualan fisik &amp; meja makan Anda. Setiap outlet toko memiliki isolasi kasir POS, QR menu, dan pengaturan pasokan bahan baku.
+            {isLaundryMode
+              ? 'Kelola seluruh outlet toko kasir drop-off dan workshop pusat laundry Anda. Setiap toko memiliki isolasi kasir POS, antrean cucian, rak penyimpanan, dan armada pengiriman.'
+              : 'Kelola seluruh outlet toko kasir penjualan fisik & meja makan Anda. Setiap outlet toko memiliki isolasi kasir POS, QR menu, dan pengaturan pasokan bahan baku.'}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex items-center gap-2 w-full lg:w-auto shrink-0">
           <button
             type="button"
             onClick={handleOpenAdd}
             className="w-full sm:w-auto h-10 px-5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-extrabold text-xs sm:text-sm shadow-md shadow-blue-900/20 active:scale-95 transition-all flex items-center justify-center gap-2 shrink-0 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>Tambah Outlet Toko</span>
+            <span>{isLaundryMode ? 'Tambah Toko / Workshop' : 'Tambah Outlet Toko'}</span>
           </button>
         </div>
       </div>
@@ -271,7 +453,7 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
       {/* =========================================================================
           KONEKSI MESIN KASIR POS (DEVICE PAIRING)
           ========================================================================= */}
-      <div className="bg-gradient-to-r from-blue-900 to-indigo-900 rounded-3xl p-5 sm:p-6 text-white shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-blue-900 to-indigo-900 rounded-3xl p-5 sm:p-6 text-white shadow-md flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
         <div className="space-y-1.5">
           <div className="flex items-center gap-2">
             <span className="px-2.5 py-0.5 rounded-full bg-white/20 text-white text-[10px] font-extrabold uppercase tracking-wider">
@@ -279,7 +461,7 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
             </span>
             <span className="text-xs text-blue-200 font-medium">ID Toko Resmi Bisnis</span>
           </div>
-          <div className="flex items-center gap-3 pt-0.5">
+          <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap pt-0.5">
             <h2 className="text-2xl sm:text-3xl font-mono font-black tracking-wider text-amber-300">
               {storeId || 'BELUM DIATUR'}
             </h2>
@@ -287,7 +469,7 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
               <button
                 type="button"
                 onClick={handleCopyStoreId}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl text-xs font-bold transition-all active:scale-95 cursor-pointer text-white"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl text-xs font-bold transition-all active:scale-95 cursor-pointer text-white whitespace-nowrap shrink-0"
                 title="Salin ID Toko"
               >
                 {copiedStoreId ? (
@@ -366,20 +548,19 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
       {/* =========================================================================
           FILTER & PENCARIAN
           ========================================================================= */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Filter Status Aktif */}
-        <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl shrink-0 overflow-x-auto">
+        <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl w-full lg:w-auto shrink-0 overflow-x-auto scrollbar-none">
           <button
             type="button"
             onClick={() => {
               setStatusFilter('ALL');
               setCurrentPage(1);
             }}
-            className={`h-8 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center ${
-              statusFilter === 'ALL'
-                ? 'bg-white text-blue-950 shadow-xs font-black'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            className={`h-8 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center ${statusFilter === 'ALL'
+              ? 'bg-white text-blue-950 shadow-xs font-black'
+              : 'text-slate-600 hover:text-slate-900'
+              }`}
           >
             Semua ({stores.length})
           </button>
@@ -389,11 +570,10 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
               setStatusFilter('ACTIVE');
               setCurrentPage(1);
             }}
-            className={`h-8 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center ${
-              statusFilter === 'ACTIVE'
-                ? 'bg-white text-emerald-800 shadow-xs font-black'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            className={`h-8 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center ${statusFilter === 'ACTIVE'
+              ? 'bg-white text-emerald-800 shadow-xs font-black'
+              : 'text-slate-600 hover:text-slate-900'
+              }`}
           >
             ● Aktif ({stores.filter((s) => s.isActive).length})
           </button>
@@ -403,11 +583,10 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
               setStatusFilter('INACTIVE');
               setCurrentPage(1);
             }}
-            className={`h-8 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center ${
-              statusFilter === 'INACTIVE'
-                ? 'bg-white text-rose-800 shadow-xs font-black'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            className={`h-8 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center ${statusFilter === 'INACTIVE'
+              ? 'bg-white text-rose-800 shadow-xs font-black'
+              : 'text-slate-600 hover:text-slate-900'
+              }`}
           >
             ○ Nonaktif ({stores.filter((s) => !s.isActive).length})
           </button>
@@ -424,7 +603,7 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
               setSearchQuery(e.target.value);
               setCurrentPage(1);
             }}
-            className="w-full h-10 pl-9 pr-4 bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-900 focus:ring-2 focus:ring-blue-900/10 rounded-xl text-xs font-medium outline-none transition-all"
+            className="w-full h-10 pl-10 pr-4 bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-900 focus:ring-2 focus:ring-blue-900/10 rounded-xl text-xs font-medium outline-none transition-all"
           />
         </div>
       </div>
@@ -484,20 +663,18 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
             return (
               <div
                 key={outlet.id}
-                className={`bg-white rounded-3xl border transition-all flex flex-col justify-between overflow-hidden shadow-xs hover:shadow-md ${
-                  isCurrentlyActive
-                    ? 'border-blue-900 ring-2 ring-blue-900/10'
-                    : 'border-slate-200 hover:border-slate-300'
-                }`}
+                className={`bg-white rounded-3xl border transition-all flex flex-col justify-between overflow-hidden shadow-xs hover:shadow-md ${isCurrentlyActive
+                  ? 'border-blue-900 ring-2 ring-blue-900/10'
+                  : 'border-slate-200 hover:border-slate-300'
+                  }`}
               >
                 {/* Header Card */}
                 <div className="p-5 sm:p-6 space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <div
-                        className={`w-10 h-10 rounded-2xl flex items-center justify-center font-bold text-white shrink-0 ${
-                          isCurrentlyActive ? 'bg-blue-900' : 'bg-slate-800'
-                        }`}
+                        className={`w-10 h-10 rounded-2xl flex items-center justify-center font-bold text-white shrink-0 ${isCurrentlyActive ? 'bg-blue-900' : 'bg-slate-800'
+                          }`}
                       >
                         <Store className="w-5 h-5" />
                       </div>
@@ -507,14 +684,13 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
                         </h3>
                         <div className="flex items-center gap-1.5 flex-wrap mt-1">
                           <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full border bg-blue-50 text-blue-800 border-blue-200">
-                            🏪 Toko Kasir
+                            {getOutletVerticalBadge(outlet)}
                           </span>
                           <span
-                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
-                              outlet.isActive
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : 'bg-rose-50 text-rose-700 border-rose-200'
-                            }`}
+                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${outlet.isActive
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-rose-50 text-rose-700 border-rose-200'
+                              }`}
                           >
                             {outlet.isActive ? '● Aktif' : '○ Nonaktif'}
                           </span>
@@ -617,11 +793,10 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
                         defaultTaxFees.map((f) => (
                           <span
                             key={f.id}
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-lg border ${
-                              f.isActive
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                : 'bg-slate-100 text-slate-400 border-slate-200 line-through'
-                            }`}
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-lg border ${f.isActive
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : 'bg-slate-100 text-slate-400 border-slate-200 line-through'
+                              }`}
                           >
                             {f.name.split(' ')[0]}: {f.type === 'PERCENTAGE' ? `${f.rate}%` : `Rp ${f.rate}`}
                           </span>
@@ -736,7 +911,7 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
                   <input
                     type="text"
                     required
-                    placeholder="Contoh: Kopi Nusantara - Kemang"
+                    placeholder={isLaundryMode ? "Contoh: Well Laundry - Kemang" : "Contoh: Kopi Nusantara - Kemang"}
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                     className="w-full h-10 px-3.5 bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-900 focus:ring-2 focus:ring-blue-900/10 rounded-xl text-xs font-medium outline-none transition-all"
@@ -787,23 +962,25 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
                     Bahan baku menu yang diproses kasir di toko ini akan otomatis dipotong langsung ke gudang yang dipilih.
                   </p>
                 </div>
+
+                {renderOperatingHoursSection()}
               </div>
 
               {/* Sticky Action Footer */}
-              <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 flex items-center justify-end gap-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 grid grid-cols-2 sm:flex items-center justify-end gap-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
                 <button
                   type="button"
                   onClick={() => setIsAddModalOpen(false)}
-                  className="h-10 px-4 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  className="h-10 px-4 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer flex items-center justify-center whitespace-nowrap"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="h-10 px-5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-extrabold text-xs shadow-md shadow-blue-900/20 disabled:opacity-50 cursor-pointer transition-all active:scale-95 flex items-center gap-2"
+                  className="h-10 px-4 sm:px-5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-extrabold text-xs shadow-md shadow-blue-900/20 disabled:opacity-50 cursor-pointer transition-all active:scale-95 flex items-center justify-center gap-2 whitespace-nowrap"
                 >
-                  {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {submitting && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
                   <span>{submitting ? 'Menyimpan...' : 'Buat Toko Baru'}</span>
                 </button>
               </div>
@@ -902,6 +1079,8 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
                   </p>
                 </div>
 
+                {renderOperatingHoursSection()}
+
                 {/* Status Operasional Toko (Canonical Pill Toggle Switch) */}
                 <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between">
                   <div className="pr-3">
@@ -917,14 +1096,12 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
                       role="switch"
                       aria-checked={formData.isActive}
                       onClick={() => setFormData({ ...formData, isActive: !formData.isActive })}
-                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${
-                        formData.isActive ? 'bg-blue-900' : 'bg-slate-300'
-                      }`}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${formData.isActive ? 'bg-blue-900' : 'bg-slate-300'
+                        }`}
                     >
                       <span
-                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
-                          formData.isActive ? 'translate-x-5' : 'translate-x-0'
-                        }`}
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${formData.isActive ? 'translate-x-5' : 'translate-x-0'
+                          }`}
                       />
                     </button>
                   </div>
@@ -932,24 +1109,24 @@ export const OutletsView: React.FC<OutletsViewProps> = ({
               </div>
 
               {/* Sticky Action Footer */}
-              <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 flex items-center justify-end gap-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              <div className="p-4 sm:px-6 bg-slate-50 border-t border-slate-200 shrink-0 grid grid-cols-2 sm:flex items-center justify-end gap-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
                 <button
                   type="button"
                   onClick={() => {
                     setIsEditModalOpen(false);
                     setEditingOutlet(null);
                   }}
-                  className="h-10 px-4 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  className="h-10 px-4 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer flex items-center justify-center whitespace-nowrap"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="h-10 px-5 rounded-xl text-white font-extrabold text-xs shadow-md bg-blue-900 hover:bg-blue-800 shadow-blue-900/20 disabled:opacity-50 cursor-pointer transition-all active:scale-95 flex items-center gap-2"
+                  className="h-10 px-4 sm:px-5 rounded-xl text-white font-extrabold text-xs shadow-md bg-blue-900 hover:bg-blue-800 shadow-blue-900/20 disabled:opacity-50 cursor-pointer transition-all active:scale-95 flex items-center justify-center gap-2 whitespace-nowrap"
                 >
-                  {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>{submitting ? 'Menyimpan...' : 'Simpan Perubahan Toko'}</span>
+                  {submitting && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
+                  <span>{submitting ? 'Menyimpan...' : 'Simpan Perubahan'}</span>
                 </button>
               </div>
             </form>

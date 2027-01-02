@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronRight,
   Bell,
-  Lock,
   LogOut,
   CreditCard,
   LayoutDashboard,
@@ -20,7 +19,6 @@ import {
   Plus,
   Warehouse,
   Package,
-  Coins,
   Menu,
   X,
   CheckCheck,
@@ -31,15 +29,46 @@ import {
   ShieldAlert,
   BookOpen,
   ChefHat,
+  Shirt,
+  Archive,
+  Waves,
+  Clock,
+  Truck,
+  ArrowLeftRight,
+  Layers,
+  PanelLeftOpen,
+  PanelLeftClose,
+  ClipboardList,
+  UserCog,
+  TicketPercent,
+  Percent,
+  FileText,
+  Printer,
+  Award,
+  Building2,
 } from 'lucide-react';
 import type { User } from '../../types/auth';
 import type { Outlet } from '../../types/outlet';
-import { api, type PlatformNotification } from '../../services/api';
+import type { LaundryQueueOrder } from '../../types/laundry';
+import type { BusinessItem } from '../../types/business';
+import { api, type PlatformNotification, enterpriseCore4Api } from '../../services/api';
 import { FloatingGuideWidget } from '../ui/FloatingGuideWidget';
 import { PwaInstallButton } from '../PwaInstallBanner';
 import { WellPosLogo } from '../ui/WellPosLogo';
+import { resolveBusinessVertical } from '../../utils/businessType';
+import { LaundryQuickDropoffModal } from '../laundry/LaundryQuickDropoffModal';
+import { LaundryReceiptModal } from '../laundry/LaundryReceiptModal';
+import { StaffAttendanceModal } from '../pos/StaffAttendanceModal';
+import { QuotaAlertBanner } from './QuotaAlertBanner';
 
 export const TAB_TO_GROUP_MAP: Record<string, string> = {
+  // Operasional Laundry & Dry Clean
+  laundry_services: 'laundry_ops',
+  laundry_queue: 'laundry_ops',
+  laundry_production: 'laundry_ops',
+  laundry_racks: 'laundry_ops',
+  laundry_transfers: 'laundry_ops',
+
   // Menu & Produk
   products: 'menu_produk',
   categories: 'menu_produk',
@@ -52,7 +81,7 @@ export const TAB_TO_GROUP_MAP: Record<string, string> = {
   qr_orders: 'buku_menu',
   qr_guest_menu: 'buku_menu',
 
-  // Bahan Baku & Stok
+  // Persediaan (Inventory)
   inventory: 'stok',
   warehouses: 'stok',
   stock_movements: 'stok',
@@ -75,6 +104,7 @@ export const TAB_TO_GROUP_MAP: Record<string, string> = {
   staff_users: 'staf',
   staff_roles: 'staf',
   users: 'staf',
+  laundry_commissions: 'staf',
 
   // Pengaturan Resto & Outlet
   settings_receipt: 'pengaturan',
@@ -95,6 +125,8 @@ interface BackofficeLayoutProps {
   onOpenGuide?: (sectionId?: string) => void;
   onLogout: () => void;
   children: React.ReactNode;
+  activeBusiness?: BusinessItem | null;
+  onOpenOwnerPortal?: (tab?: 'businesses' | 'tokens' | 'invoices') => void;
 }
 
 export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
@@ -107,19 +139,31 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
   onOpenGuide,
   onLogout,
   children,
+  activeBusiness,
+  onOpenOwnerPortal,
 }) => {
+  // Deteksi 3-Vertikal Bisnis Kanonikal ('FNB' | 'RETAIL' | 'LAUNDRY')
+  const businessVertical = React.useMemo(
+    () => resolveBusinessVertical(activeOutlet, user, activeBusiness),
+    [activeBusiness, activeOutlet, user]
+  );
+  const isLaundryMode = businessVertical === 'LAUNDRY';
+  const isRetailMode = businessVertical === 'RETAIL';
+  const isFnbMode = businessVertical === 'FNB';
+
   // Hak Akses Panduan: Hanya Owner dan Supervisor yang dapat mengakses SOP / Panduan
   const canViewGuide = user && (user.role === 'OWNER' || user.role === 'ADMIN' || user.role === 'SUPERVISOR');
 
   // Induk grup accordion dari halaman aktif saat ini
   const activeParentGroup = TAB_TO_GROUP_MAP[activeTab];
 
-  // Accordion state for sidebar groups (F&B Centric)
+  // Accordion state for sidebar groups
   // Menjamin menu grup dari halaman aktif selalu terbuka secara default
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
     const initialGroup = TAB_TO_GROUP_MAP[activeTab];
     return {
-      menu_produk: initialGroup === 'menu_produk' || !initialGroup,
+      laundry_ops: initialGroup === 'laundry_ops' || isLaundryMode,
+      menu_produk: initialGroup === 'menu_produk' || (!initialGroup && !isLaundryMode),
       buku_menu: initialGroup === 'buku_menu',
       stok: initialGroup === 'stok',
       laporan: initialGroup === 'laporan',
@@ -144,6 +188,50 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
 
   const [storeDropdownOpen, setStoreDropdownOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [tabletDrawerOpen, setTabletDrawerOpen] = useState(false);
+
+  // Action Queue Badge untuk Persediaan (Inventory) — hormati Page Visibility API
+  const [inventoryBadges, setInventoryBadges] = useState<{
+    pendingPrCount: number;
+    inTransitTransferCount: number;
+    dueApCount: number;
+    totalBadge: number;
+  }>({ pendingPrCount: 0, inTransitTransferCount: 0, dueApCount: 0, totalBadge: 0 });
+
+  useEffect(() => {
+    if (!user || !['OWNER', 'ADMIN', 'SUPERVISOR', 'WAREHOUSE'].includes(user.role)) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    let cancelled = false;
+    enterpriseCore4Api
+      .getProcurementActionBadges(activeOutlet?.isWarehouse ? undefined : activeOutlet?.id)
+      .then((res) => {
+        if (!cancelled && res.status === 'success' && res.data) {
+          setInventoryBadges(res.data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.role, activeOutlet?.id, activeOutlet?.isWarehouse, activeTab]);
+
+  // Quick Drop-off Modal & Receipt Modal Khusus Laundry
+  const [quickDropoffOpen, setQuickDropoffOpen] = useState(false);
+  const [receiptModalOrder, setReceiptModalOrder] = useState<LaundryQueueOrder | null>(null);
+  const [staffAttendanceModalOpen, setStaffAttendanceModalOpen] = useState(false);
+
+  // Global listener untuk memicu Quick Drop-off dari Beranda Bento / Tile lainnya
+  useEffect(() => {
+    const handleOpenQuickDropoff = () => {
+      if (isLaundryMode) {
+        setQuickDropoffOpen(true);
+      }
+    };
+    window.addEventListener('wellpos:open_quick_dropoff', handleOpenQuickDropoff);
+    return () => {
+      window.removeEventListener('wellpos:open_quick_dropoff', handleOpenQuickDropoff);
+    };
+  }, [isLaundryMode]);
 
   // Notifikasi Terpusat dari Superadmin
   const [notifications, setNotifications] = useState<PlatformNotification[]>([]);
@@ -174,8 +262,22 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
 
   useEffect(() => {
     fetchTenantNotifications();
-    const interval = setInterval(fetchTenantNotifications, 60000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchTenantNotifications();
+    }, 60000);
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        fetchTenantNotifications();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -251,8 +353,93 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
       onItemClick?.();
     };
 
-    // 1. ISOLASI TOTAL ROLE KITCHEN (DAPUR & KDS SAJA)
+    const isMobileDrawer = Boolean(onItemClick);
+    const isRail = !isMobileDrawer && isLaundryMode;
+
+    // 1. ISOLASI TOTAL ROLE KITCHEN (DAPUR F&B ATAU WORKSHOP LAUNDRY)
     if (user.role === 'KITCHEN') {
+      if (isLaundryMode) {
+        return (
+          <div className="space-y-3">
+            {/* Banner Status Mode Workshop Laundry */}
+            <div className="p-3.5 rounded-2xl bg-blue-50/90 border border-blue-200/80 shadow-xs space-y-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-blue-900 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <Shirt className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-blue-700">
+                    Workshop Produksi
+                  </div>
+                  <div className="text-xs font-black text-slate-900 truncate">
+                    {activeOutlet?.name || 'Workshop Laundry'}
+                  </div>
+                </div>
+              </div>
+              <p className="text-[10.5px] text-blue-900/80 leading-snug">
+                Antarmuka terisolasi operator workshop: stasiun cuci, dryer, setrika uap, dan alokasi rak.
+              </p>
+            </div>
+
+            {/* Navigasi Khusus Workshop Laundry */}
+            <div className="space-y-1">
+              <div className="px-2 py-1 text-[10px] font-black text-slate-400 uppercase tracking-wider">
+                Operasional Workshop
+              </div>
+              <button
+                onClick={() => handleSelectTab('laundry_production')}
+                className={`w-full text-left px-3 py-2.5 rounded-xl font-bold flex items-center gap-2.5 transition-all cursor-pointer ${
+                  activeTab === 'laundry_production'
+                    ? 'bg-blue-900 text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-blue-50/60'
+                }`}
+              >
+                <Shirt className="w-4 h-4 shrink-0" />
+                <span>Stasiun Cuci &amp; Setrika</span>
+              </button>
+              <button
+                onClick={() => handleSelectTab('laundry_queue')}
+                className={`w-full text-left px-3 py-2.5 rounded-xl font-bold flex items-center gap-2.5 transition-all cursor-pointer ${
+                  activeTab === 'laundry_queue'
+                    ? 'bg-blue-900 text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-blue-50/60'
+                }`}
+              >
+                <Layers className="w-4 h-4 shrink-0" />
+                <span>Antrean Cucian Masuk</span>
+              </button>
+              <button
+                onClick={() => handleSelectTab('laundry_racks')}
+                className={`w-full text-left px-3 py-2.5 rounded-xl font-bold flex items-center gap-2.5 transition-all cursor-pointer ${
+                  activeTab === 'laundry_racks'
+                    ? 'bg-blue-900 text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-blue-50/60'
+                }`}
+              >
+                <Archive className="w-4 h-4 shrink-0" />
+                <span>Rak Simpan &amp; Serah Ambil</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStaffAttendanceModalOpen(true);
+                  onItemClick?.();
+                }}
+                className="w-full text-left px-3 py-2.5 rounded-xl font-bold flex items-center gap-2.5 transition-all cursor-pointer text-slate-700 hover:bg-blue-50/60"
+              >
+                <Clock className="w-4 h-4 shrink-0 text-emerald-600" />
+                <span>Absensi Staf (Clock In/Out)</span>
+              </button>
+            </div>
+
+            {/* Akses Cepat PWA di Workshop */}
+            <div className="pt-3 mt-3 border-t border-slate-200">
+              <PwaInstallButton className={isRail ? 'hidden lg:flex w-full justify-center' : 'w-full justify-center'} />
+            </div>
+          </div>
+        );
+      }
+
       return (
         <div className="space-y-3">
           {/* Banner Status Mode Dapur */}
@@ -306,7 +493,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
 
           {/* Akses Cepat PWA di Dapur */}
           <div className="pt-3 mt-3 border-t border-amber-200/80">
-            <PwaInstallButton className="w-full justify-center" />
+            <PwaInstallButton className={isRail ? 'hidden lg:flex w-full justify-center' : 'w-full justify-center'} />
           </div>
         </div>
       );
@@ -349,10 +536,10 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
             )}
           </div>
 
-          {/* 1. Logistik & Persediaan */}
+          {/* 1. Persediaan (Inventory) */}
           <div className="space-y-1">
             <div className="px-2 py-1 text-[10px] font-black text-slate-400 uppercase tracking-wider">
-              Persediaan &amp; Stok
+              Persediaan (Inventory)
             </div>
             <button
               onClick={() => handleSelectTab('inventory')}
@@ -363,7 +550,23 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
               }`}
             >
               <Boxes className="w-4 h-4 shrink-0" />
-              <span>Stok Bahan &amp; Barang</span>
+              <span>Stok &amp; Opname</span>
+            </button>
+            <button
+              onClick={() => handleSelectTab('transfers')}
+              className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center gap-2.5 transition-all ${
+                activeTab === 'transfers'
+                  ? 'bg-indigo-900 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-indigo-50/60'
+              }`}
+            >
+              <ArrowLeftRight className="w-4 h-4 shrink-0" />
+              <span className="flex-1">Transfer Antar Toko</span>
+              {inventoryBadges.inTransitTransferCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white leading-none">
+                  {inventoryBadges.inTransitTransferCount}
+                </span>
+              )}
             </button>
             <button
               onClick={() => handleSelectTab('stock_movements')}
@@ -373,8 +576,8 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                   : 'text-slate-700 hover:bg-indigo-50/60'
               }`}
             >
-              <Receipt className="w-4 h-4 shrink-0" />
-              <span>Mutasi &amp; Transfer Toko</span>
+              <ClipboardList className="w-4 h-4 shrink-0" />
+              <span>Riwayat Mutasi Stok</span>
             </button>
           </div>
 
@@ -392,7 +595,12 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
               }`}
             >
               <Package className="w-4 h-4 shrink-0" />
-              <span>Pengadaan (PO)</span>
+              <span className="flex-1">Pengadaan (PO)</span>
+              {(inventoryBadges.pendingPrCount + inventoryBadges.dueApCount) > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-rose-500 text-white leading-none">
+                  {inventoryBadges.pendingPrCount + inventoryBadges.dueApCount}
+                </span>
+              )}
             </button>
             <button
               onClick={() => handleSelectTab('suppliers')}
@@ -407,34 +615,55 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
             </button>
           </div>
 
-          {/* 3. Resep Formula & Master Bahan */}
-          <div className="space-y-1 pt-1">
-            <div className="px-2 py-1 text-[10px] font-black text-slate-400 uppercase tracking-wider">
-              Formula &amp; Standar
+          {/* 3. Logistik Laundry / Integrasi Katalog (Opsional) */}
+          {isLaundryMode ? (
+            <div className="space-y-1 pt-1">
+              <div className="px-2 py-1 text-[10px] font-black text-slate-400 uppercase tracking-wider">
+                Logistik Laundry
+              </div>
+              <button
+                onClick={() => handleSelectTab('laundry_transfers')}
+                className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center gap-2.5 transition-all ${
+                  activeTab === 'laundry_transfers'
+                    ? 'bg-indigo-900 text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-indigo-50/60'
+                }`}
+              >
+                <Truck className="w-4 h-4 shrink-0" />
+                <span>Delivery &amp; Antar-Jemput</span>
+              </button>
             </div>
-            <button
-              onClick={() => handleSelectTab('recipes')}
-              className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center gap-2.5 transition-all ${
-                activeTab === 'recipes'
-                  ? 'bg-indigo-900 text-white shadow-xs'
-                  : 'text-slate-700 hover:bg-indigo-50/60'
-              }`}
-            >
-              <UtensilsCrossed className="w-4 h-4 shrink-0" />
-              <span>Formula Resep &amp; BOM</span>
-            </button>
-            <button
-              onClick={() => handleSelectTab('products')}
-              className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center gap-2.5 transition-all ${
-                activeTab === 'products'
-                  ? 'bg-indigo-900 text-white shadow-xs'
-                  : 'text-slate-700 hover:bg-indigo-50/60'
-              }`}
-            >
-              <Package className="w-4 h-4 shrink-0" />
-              <span>Katalog Bahan &amp; Produk</span>
-            </button>
-          </div>
+          ) : (
+            <div className="space-y-1 pt-2 mt-1 border-t border-slate-200/80">
+              <div className="px-2 py-1 text-[10px] font-black text-slate-400 uppercase tracking-wider">
+                Integrasi Katalog (Opsional)
+              </div>
+              {!isRetailMode && (
+                <button
+                  onClick={() => handleSelectTab('recipes')}
+                  className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center gap-2.5 transition-all ${
+                    activeTab === 'recipes'
+                      ? 'bg-indigo-900 text-white shadow-xs'
+                      : 'text-slate-700 hover:bg-indigo-50/60'
+                  }`}
+                >
+                  <UtensilsCrossed className="w-4 h-4 shrink-0" />
+                  <span>Formula Resep &amp; BOM</span>
+                </button>
+              )}
+              <button
+                onClick={() => handleSelectTab('products')}
+                className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center gap-2.5 transition-all ${
+                  activeTab === 'products'
+                    ? 'bg-indigo-900 text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-indigo-50/60'
+                }`}
+              >
+                <Package className="w-4 h-4 shrink-0" />
+                <span>Daftar Produk &amp; Barcode</span>
+              </button>
+            </div>
+          )}
 
           {/* 4. Tim Staf & Kelola Toko */}
           <div className="space-y-1 pt-1">
@@ -449,7 +678,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                   : 'text-slate-700 hover:bg-indigo-50/60'
               }`}
             >
-              <Users className="w-4 h-4 shrink-0" />
+              <UserCog className="w-4 h-4 shrink-0" />
               <span>Tim Staf Gudang</span>
             </button>
             <button
@@ -467,7 +696,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
 
           {/* Akses Cepat Pasang PWA di Sidebar Gudang */}
           <div className="pt-3 mt-3 border-t border-indigo-200/80">
-            <PwaInstallButton className="w-full justify-center" />
+            <PwaInstallButton className={isRail ? 'hidden lg:flex w-full justify-center' : 'w-full justify-center'} />
           </div>
         </div>
       );
@@ -517,7 +746,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                   : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
-              <Receipt className="w-4 h-4 shrink-0" />
+              <ClipboardList className="w-4 h-4 shrink-0" />
               <span>Riwayat Transaksi Nota</span>
             </button>
             <button
@@ -542,21 +771,48 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
               <Users className="w-4 h-4 shrink-0" />
               <span>Pelanggan &amp; Kasbon</span>
             </button>
-            <button
-              onClick={() => handleSelectTab('qr_orders')}
-              className={`w-full text-left px-3 py-2.5 rounded-xl font-bold flex items-center gap-2.5 transition-all cursor-pointer ${
-                activeTab === 'qr_orders'
-                  ? 'bg-blue-900 text-white shadow-xs'
-                  : 'text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <QrCode className="w-4 h-4 shrink-0" />
-              <span>Pesanan Mandiri QR</span>
-            </button>
+            {isLaundryMode ? (
+              <>
+                <button
+                  onClick={() => handleSelectTab('laundry_queue')}
+                  className={`w-full text-left px-3 py-2.5 rounded-xl font-bold flex items-center gap-2.5 transition-all cursor-pointer ${
+                    activeTab === 'laundry_queue'
+                      ? 'bg-blue-900 text-white shadow-xs'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <Layers className="w-4 h-4 shrink-0" />
+                  <span>Antrean Cucian Masuk</span>
+                </button>
+                <button
+                  onClick={() => handleSelectTab('laundry_racks')}
+                  className={`w-full text-left px-3 py-2.5 rounded-xl font-bold flex items-center gap-2.5 transition-all cursor-pointer ${
+                    activeTab === 'laundry_racks'
+                      ? 'bg-blue-900 text-white shadow-xs'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <Archive className="w-4 h-4 shrink-0" />
+                  <span>Rak Simpan &amp; Ambil</span>
+                </button>
+              </>
+            ) : isFnbMode ? (
+              <button
+                onClick={() => handleSelectTab('qr_orders')}
+                className={`w-full text-left px-3 py-2.5 rounded-xl font-bold flex items-center gap-2.5 transition-all cursor-pointer ${
+                  activeTab === 'qr_orders'
+                    ? 'bg-blue-900 text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <QrCode className="w-4 h-4 shrink-0" />
+                <span>Pesanan Mandiri QR</span>
+              </button>
+            ) : null}
           </div>
 
           <div className="pt-3 mt-3 border-t border-slate-200">
-            <PwaInstallButton className="w-full justify-center" />
+            <PwaInstallButton className={isRail ? 'hidden lg:flex w-full justify-center' : 'w-full justify-center'} />
           </div>
         </div>
       );
@@ -568,269 +824,449 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
         {/* Quick Launch Ringkasan Bisnis */}
         <button
           onClick={() => handleSelectTab('overview')}
-          className={`w-full text-left px-3 py-2.5 rounded-xl font-bold flex items-center gap-2.5 transition-all ${
+          className={`w-full px-2.5 lg:px-3 py-2.5 rounded-xl font-bold flex items-center ${
+            isRail ? 'justify-center lg:justify-start' : 'justify-start'
+          } gap-2.5 transition-all cursor-pointer ${
             activeTab === 'overview'
               ? 'bg-blue-900 text-white shadow-xs'
               : 'text-slate-700 hover:bg-slate-100'
           }`}
+          title={isLaundryMode ? 'Ringkasan Bisnis Laundry' : 'Ringkasan Bisnis'}
         >
-          <LayoutDashboard className="w-4 h-4 shrink-0" />
-          <span>Ringkasan Bisnis</span>
+          <LayoutDashboard className="w-5 h-5 lg:w-4 lg:h-4 shrink-0" />
+          <span className={isRail ? 'hidden lg:inline' : 'inline'}>
+            {isLaundryMode ? 'Ringkasan Bisnis Laundry' : 'Ringkasan Bisnis'}
+          </span>
         </button>
 
-        {/* Menu Khusus Pemilik: Paket & Kuota Token */}
-        {(user.role === 'ADMIN' || user.role === 'OWNER') && (
-          <button
-            onClick={() => handleSelectTab('billing_tokens')}
-            className={`w-full text-left px-3 py-2.5 rounded-xl font-bold flex items-center justify-between transition-all cursor-pointer ${
-              activeTab === 'billing_tokens'
-                ? 'bg-blue-900 text-white shadow-xs'
-                : 'text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            <span className="flex items-center gap-2.5">
-              <span className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
-                activeTab === 'billing_tokens' ? 'bg-amber-500 text-white' : 'bg-amber-100 text-amber-700'
-              }`}>
-                <Zap className="w-3.5 h-3.5 fill-current" />
+
+        {/* KHUSUS MODE LAUNDRY: Group Operasional Laundry */}
+        {isLaundryMode && (
+          <div className="pt-1">
+            <button
+              onClick={() => toggleGroup('laundry_ops')}
+              className={`w-full text-left px-2.5 lg:px-3 py-2 rounded-xl font-bold flex items-center ${
+                isRail ? 'justify-center lg:justify-between' : 'justify-between'
+              } transition-colors ${
+                activeParentGroup === 'laundry_ops'
+                  ? 'bg-blue-50/80 text-blue-950 font-black ring-1 ring-blue-200/60'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+              title="Operasional Laundry"
+            >
+              <span className="flex items-center gap-2">
+                <Shirt className={`w-5 h-5 lg:w-4 lg:h-4 shrink-0 transition-colors ${
+                  activeParentGroup === 'laundry_ops' ? 'text-blue-900' : 'text-slate-500'
+                }`} />
+                <span className={isRail ? 'hidden lg:inline' : 'inline'}>Operasional Laundry</span>
               </span>
-              <span>Paket &amp; Kuota</span>
-            </span>
-            <span className={`text-[10px] font-black px-2 py-0.5 rounded-full flex items-center gap-1 shrink-0 ${
-              activeTab === 'billing_tokens'
-                ? 'bg-amber-500 text-white'
-                : 'bg-amber-100 text-amber-800 border border-amber-200'
-            }`}>
-              <Coins className="w-3 h-3" />
-              <span>Token</span>
-            </span>
-          </button>
+              <span className={isRail ? 'hidden lg:inline' : 'inline'}>
+                {openGroups.laundry_ops ? (
+                  <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'laundry_ops' ? 'text-blue-900' : 'text-slate-400'}`} />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                )}
+              </span>
+            </button>
+            {openGroups.laundry_ops && (
+              <div className={`${isRail ? 'pl-0 lg:pl-8 pr-0 lg:pr-2' : 'pl-8 pr-2'} py-1 space-y-1`}>
+                <button
+                  onClick={() => handleSelectTab('laundry_queue')}
+                  className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                    isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                  } ${
+                    activeTab === 'laundry_queue'
+                      ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                  }`}
+                  title="Antrean & Status Cucian"
+                >
+                  <span className="flex items-center gap-2">
+                    <Clock className="w-4 h-4 shrink-0 lg:hidden" />
+                    <span className={isRail ? 'hidden lg:inline' : 'inline'}>Antrean &amp; Status Cucian</span>
+                  </span>
+                  <span className={`${isRail ? 'hidden lg:inline' : 'inline'} text-[10px] font-black px-1.5 py-0.2 rounded-full ${
+                    activeTab === 'laundry_queue' ? 'bg-blue-800 text-white' : 'bg-blue-100 text-blue-800'
+                  }`}>
+                    Live
+                  </span>
+                </button>
+                <button
+                  onClick={() => handleSelectTab('laundry_production')}
+                  className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                    isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                  } ${
+                    activeTab === 'laundry_production'
+                      ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                  }`}
+                  title="Stasiun Produksi (Workshop)"
+                >
+                  <span className="flex items-center gap-2">
+                    <Waves className="w-4 h-4 shrink-0 lg:hidden" />
+                    <span className={isRail ? 'hidden lg:inline' : 'inline'}>Stasiun Produksi (Workshop)</span>
+                  </span>
+                  <span className={`${isRail ? 'hidden lg:inline' : 'inline'} text-[10px] font-black px-1.5 py-0.2 rounded-full ${
+                    activeTab === 'laundry_production' ? 'bg-indigo-800 text-white' : 'bg-indigo-100 text-indigo-800'
+                  }`}>
+                    SOP
+                  </span>
+                </button>
+                <button
+                  onClick={() => handleSelectTab('laundry_services')}
+                  className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                    isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                  } ${
+                    activeTab === 'laundry_services'
+                      ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                  }`}
+                  title="Layanan & Tarif Laundry"
+                >
+                  <span className="flex items-center gap-2">
+                    <Tag className="w-4 h-4 shrink-0 lg:hidden" />
+                    <span className={isRail ? 'hidden lg:inline' : 'inline'}>Layanan &amp; Tarif Laundry</span>
+                  </span>
+                </button>
+                <button
+                  onClick={() => handleSelectTab('laundry_racks')}
+                  className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                    isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                  } ${
+                    activeTab === 'laundry_racks'
+                      ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                  }`}
+                  title="Manajemen Rak & Simpan"
+                >
+                  <span className="flex items-center gap-2">
+                    <Archive className="w-4 h-4 shrink-0 lg:hidden" />
+                    <span className={isRail ? 'hidden lg:inline' : 'inline'}>Manajemen Rak &amp; Simpan</span>
+                  </span>
+                </button>
+                <button
+                  onClick={() => handleSelectTab('laundry_transfers')}
+                  className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                    isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                  } ${
+                    activeTab === 'laundry_transfers'
+                      ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                  }`}
+                  title="Delivery"
+                >
+                  <span className="flex items-center gap-2">
+                    <Truck className="w-4 h-4 shrink-0 lg:hidden" />
+                    <span className={isRail ? 'hidden lg:inline' : 'inline'}>Delivery</span>
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
-        {/* 1. Group: Menu & Produk F&B */}
-        <div className="pt-1">
-          <button
-            onClick={() => toggleGroup('menu_produk')}
-            className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition-colors ${
-              activeParentGroup === 'menu_produk'
-                ? 'bg-blue-50/80 text-blue-950 font-black ring-1 ring-blue-200/60'
-                : 'text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <UtensilsCrossed className={`w-4 h-4 shrink-0 transition-colors ${
-                activeParentGroup === 'menu_produk' ? 'text-blue-900' : 'text-slate-500'
-              }`} />
-              <span>Menu &amp; Produk</span>
-            </span>
-            {openGroups.menu_produk ? (
-              <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'menu_produk' ? 'text-blue-900' : 'text-slate-400'}`} />
-            ) : (
-              <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+        {/* 1. Group: Menu & Produk F&B / Katalog Produk Retail (Disembunyikan jika Mode Laundry) */}
+        {!isLaundryMode && (
+          <div className="pt-1">
+            <button
+              onClick={() => toggleGroup('menu_produk')}
+              className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition-colors ${
+                activeParentGroup === 'menu_produk'
+                  ? 'bg-blue-50/80 text-blue-950 font-black ring-1 ring-blue-200/60'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                {isRetailMode ? (
+                  <Package className={`w-4 h-4 shrink-0 transition-colors ${
+                    activeParentGroup === 'menu_produk' ? 'text-blue-900' : 'text-slate-500'
+                  }`} />
+                ) : (
+                  <UtensilsCrossed className={`w-4 h-4 shrink-0 transition-colors ${
+                    activeParentGroup === 'menu_produk' ? 'text-blue-900' : 'text-slate-500'
+                  }`} />
+                )}
+                <span>{isRetailMode ? 'Katalog Produk & Barcode' : 'Menu & Produk'}</span>
+              </span>
+              {openGroups.menu_produk ? (
+                <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'menu_produk' ? 'text-blue-900' : 'text-slate-400'}`} />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+              )}
+            </button>
+            {openGroups.menu_produk && (
+              <div className="pl-8 pr-2 py-1 space-y-1">
+                <button
+                  onClick={() => handleSelectTab('products')}
+                  className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                    activeTab === 'products'
+                      ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                  }`}
+                >
+                  <span>{isRetailMode ? 'Daftar Produk & Barcode' : 'Daftar Menu'}</span>
+                </button>
+                <button
+                  onClick={() => handleSelectTab('categories')}
+                  className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                    activeTab === 'categories'
+                      ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                  }`}
+                >
+                  <span>{isRetailMode ? 'Kategori Produk' : 'Kategori Menu'}</span>
+                </button>
+                {!isRetailMode && (
+                  <>
+                    <button
+                      onClick={() => handleSelectTab('modifiers')}
+                      className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                        activeTab === 'modifiers'
+                          ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                      }`}
+                    >
+                      <span>Modifier &amp; Topping</span>
+                    </button>
+                    <button
+                      onClick={() => handleSelectTab('recipes')}
+                      className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                        activeTab === 'recipes'
+                          ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                      }`}
+                    >
+                      <span>Resep &amp; Bahan (BOM)</span>
+                    </button>
+                  </>
+                )}
+              </div>
             )}
-          </button>
-          {openGroups.menu_produk && (
-            <div className="pl-8 pr-2 py-1 space-y-1">
-              <button
-                onClick={() => handleSelectTab('products')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
-                  activeTab === 'products'
-                    ? 'bg-blue-900 text-white font-bold shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
-                }`}
-              >
-                <span>Daftar Menu</span>
-              </button>
-              <button
-                onClick={() => handleSelectTab('categories')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
-                  activeTab === 'categories'
-                    ? 'bg-blue-900 text-white font-bold shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
-                }`}
-              >
-                <span>Kategori Menu</span>
-              </button>
-              <button
-                onClick={() => handleSelectTab('modifiers')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
-                  activeTab === 'modifiers'
-                    ? 'bg-blue-900 text-white font-bold shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
-                }`}
-              >
-                <span>Modifier &amp; Topping</span>
-              </button>
-              <button
-                onClick={() => handleSelectTab('recipes')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
-                  activeTab === 'recipes'
-                    ? 'bg-blue-900 text-white font-bold shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
-                }`}
-              >
-                <span>Resep &amp; Bahan (BOM)</span>
-              </button>
-            </div>
-          )}
-        </div>
+          </div>
+        )}
 
-        {/* 2. Group: Buku Menu QR (Self-Order) */}
-        <div className="pt-1">
-          <button
-            onClick={() => toggleGroup('buku_menu')}
-            className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition-colors ${
-              activeParentGroup === 'buku_menu'
-                ? 'bg-blue-50/80 text-blue-950 font-black ring-1 ring-blue-200/60'
-                : 'text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <QrCode className={`w-4 h-4 shrink-0 transition-colors ${
-                activeParentGroup === 'buku_menu' ? 'text-blue-900' : 'text-slate-500'
-              }`} />
-              <span>Buku Menu QR</span>
-            </span>
-            {openGroups.buku_menu ? (
-              <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'buku_menu' ? 'text-blue-900' : 'text-slate-400'}`} />
-            ) : (
-              <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+        {/* 2. Group: Buku Menu QR (Eksklusif Mode F&B — Disembunyikan pada Retail & Laundry) */}
+        {isFnbMode && (
+          <div className="pt-1">
+            <button
+              onClick={() => toggleGroup('buku_menu')}
+              className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition-colors ${
+                activeParentGroup === 'buku_menu'
+                  ? 'bg-blue-50/80 text-blue-950 font-black ring-1 ring-blue-200/60'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <QrCode className={`w-4 h-4 shrink-0 transition-colors ${
+                  activeParentGroup === 'buku_menu' ? 'text-blue-900' : 'text-slate-500'
+                }`} />
+                <span>Buku Menu QR</span>
+              </span>
+              {openGroups.buku_menu ? (
+                <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'buku_menu' ? 'text-blue-900' : 'text-slate-400'}`} />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+              )}
+            </button>
+            {openGroups.buku_menu && (
+              <div className="pl-8 pr-2 py-1 space-y-1">
+                <button
+                  onClick={() => handleSelectTab('qr_tables')}
+                  className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                    activeTab === 'qr_tables'
+                      ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                  }`}
+                >
+                  <span>Daftar Meja &amp; QR</span>
+                </button>
+                <button
+                  onClick={() => handleSelectTab('qr_settings')}
+                  className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                    activeTab === 'qr_settings'
+                      ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                  }`}
+                >
+                  <span>Pengaturan Buku Menu</span>
+                </button>
+                <button
+                  onClick={() => handleSelectTab('qr_orders')}
+                  className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                    activeTab === 'qr_orders'
+                      ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                  }`}
+                >
+                  <span>Pesanan Mandiri Masuk</span>
+                </button>
+                <button
+                  onClick={() => handleSelectTab('qr_guest_menu')}
+                  className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                    activeTab === 'qr_guest_menu'
+                      ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                  }`}
+                >
+                  <span>Tampilan Menu Tamu</span>
+                  <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
+                    activeTab === 'qr_guest_menu' ? 'bg-blue-800 text-white' : 'bg-blue-100 text-blue-900'
+                  }`}>
+                    Pratinjau
+                  </span>
+                </button>
+              </div>
             )}
-          </button>
-          {openGroups.buku_menu && (
-            <div className="pl-8 pr-2 py-1 space-y-1">
-              <button
-                onClick={() => handleSelectTab('qr_tables')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
-                  activeTab === 'qr_tables'
-                    ? 'bg-blue-900 text-white font-bold shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
-                }`}
-              >
-                <span>Daftar Meja &amp; QR</span>
-              </button>
-              <button
-                onClick={() => handleSelectTab('qr_settings')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
-                  activeTab === 'qr_settings'
-                    ? 'bg-blue-900 text-white font-bold shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
-                }`}
-              >
-                <span>Pengaturan Buku Menu</span>
-              </button>
-              <button
-                onClick={() => handleSelectTab('qr_orders')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
-                  activeTab === 'qr_orders'
-                    ? 'bg-blue-900 text-white font-bold shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
-                }`}
-              >
-                <span>Pesanan Mandiri Masuk</span>
-              </button>
-              <button
-                onClick={() => handleSelectTab('qr_guest_menu')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
-                  activeTab === 'qr_guest_menu'
-                    ? 'bg-blue-900 text-white font-bold shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
-                }`}
-              >
-                <span>Tampilan Menu Tamu</span>
-                <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
-                  activeTab === 'qr_guest_menu' ? 'bg-blue-800 text-white' : 'bg-blue-100 text-blue-900'
-                }`}>
-                  Pratinjau
-                </span>
-              </button>
-            </div>
-          )}
-        </div>
+          </div>
+        )}
 
-        {/* 3. Group: Bahan Baku & Stok */}
+        {/* 3. Group: Persediaan (Inventory) — Terpisah tegas dari Menu & Produk */}
         <div className="pt-1">
           <button
             onClick={() => toggleGroup('stok')}
-            className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition-colors ${
+            className={`w-full text-left px-2.5 lg:px-3 py-2 rounded-xl font-bold flex items-center ${
+              isRail ? 'justify-center lg:justify-between' : 'justify-between'
+            } transition-colors ${
               activeParentGroup === 'stok'
                 ? 'bg-blue-50/80 text-blue-950 font-black ring-1 ring-blue-200/60'
                 : 'text-slate-700 hover:bg-slate-100'
             }`}
+            title="Persediaan (Inventory)"
           >
             <span className="flex items-center gap-2">
-              <Boxes className={`w-4 h-4 shrink-0 transition-colors ${
+              <Boxes className={`w-5 h-5 lg:w-4 lg:h-4 shrink-0 transition-colors ${
                 activeParentGroup === 'stok' ? 'text-blue-900' : 'text-slate-500'
               }`} />
-              <span>Bahan Baku &amp; Stok</span>
+              <span className={isRail ? 'hidden lg:inline' : 'inline'}>
+                Persediaan (Inventory)
+              </span>
+              {inventoryBadges.totalBadge > 0 && (
+                <span className={`${isRail ? 'hidden lg:inline-flex' : 'inline-flex'} items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none`}>
+                  {inventoryBadges.totalBadge > 99 ? '99+' : inventoryBadges.totalBadge}
+                </span>
+              )}
             </span>
-            {openGroups.stok ? (
-              <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'stok' ? 'text-blue-900' : 'text-slate-400'}`} />
-            ) : (
-              <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-            )}
+            <span className={isRail ? 'hidden lg:inline' : 'inline'}>
+              {openGroups.stok ? (
+                <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'stok' ? 'text-blue-900' : 'text-slate-400'}`} />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+              )}
+            </span>
           </button>
           {openGroups.stok && (
-            <div className="pl-8 pr-2 py-1 space-y-1">
+            <div className={`${isRail ? 'pl-0 lg:pl-8 pr-0 lg:pr-2' : 'pl-8 pr-2'} py-1 space-y-1`}>
               <button
                 onClick={() => handleSelectTab('inventory')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'inventory'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title="Stok & Opname Persediaan"
               >
-                <span>Stok Bahan Baku</span>
+                <span className="flex items-center gap-2">
+                  <Package className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>
+                    Stok &amp; Opname
+                  </span>
+                </span>
               </button>
               <button
                 onClick={() => handleSelectTab('warehouses')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'warehouses'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title={isLaundryMode ? 'Kelola Gudang & Workshop' : 'Kelola Gudang'}
               >
-                <span>Kelola Gudang</span>
+                <span className="flex items-center gap-2">
+                  <Warehouse className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Kelola Gudang & Workshop' : 'Kelola Gudang'}</span>
+                </span>
               </button>
               <button
                 onClick={() => handleSelectTab('purchase_orders')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'purchase_orders'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title={isLaundryMode ? 'Pengadaan Bahan (PO)' : 'Pengadaan (PO)'}
               >
-                <span>Pengadaan (PO)</span>
+                <span className="flex items-center gap-2">
+                  {isLaundryMode ? (
+                    <FileText className="w-4 h-4 shrink-0 lg:hidden" />
+                  ) : (
+                    <Receipt className="w-4 h-4 shrink-0 lg:hidden" />
+                  )}
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Pengadaan Bahan (PO)' : 'Pengadaan (PO)'}</span>
+                </span>
+                {(inventoryBadges.pendingPrCount + inventoryBadges.dueApCount) > 0 && (
+                  <span className={`${isRail ? 'hidden lg:inline-flex' : 'inline-flex'} items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none`}>
+                    {inventoryBadges.pendingPrCount + inventoryBadges.dueApCount}
+                  </span>
+                )}
               </button>
               <button
                 onClick={() => handleSelectTab('transfers')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'transfers'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title="Transfer Antar Toko"
               >
-                <span>Transfer Antar Toko</span>
+                <span className="flex items-center gap-2">
+                  <ArrowLeftRight className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>Transfer Antar Toko</span>
+                </span>
+                {inventoryBadges.inTransitTransferCount > 0 && (
+                  <span className={`${isRail ? 'hidden lg:inline-flex' : 'inline-flex'} items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-black leading-none`}>
+                    {inventoryBadges.inTransitTransferCount}
+                  </span>
+                )}
               </button>
               <button
                 onClick={() => handleSelectTab('stock_movements')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'stock_movements'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title={isLaundryMode ? 'Riwayat Pemakaian & Mutasi' : 'Riwayat Mutasi Stok'}
               >
-                <span>Riwayat Mutasi Stok</span>
+                <span className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Riwayat Pemakaian & Mutasi' : 'Riwayat Mutasi Stok'}</span>
+                </span>
               </button>
               <button
                 onClick={() => handleSelectTab('suppliers')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'suppliers'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title={isLaundryMode ? 'Distributor / Vendor Bahan' : 'Pemasok / Supplier'}
               >
-                <span>Pemasok / Supplier</span>
+                <span className="flex items-center gap-2">
+                  <Users className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Distributor / Vendor Bahan' : 'Pemasok / Supplier'}</span>
+                </span>
               </button>
             </div>
           )}
@@ -840,14 +1276,17 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
         <div className="pt-1">
           <button
             onClick={() => handleSelectTab('orders')}
-            className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center gap-2.5 transition-colors ${
+            className={`w-full text-left px-2.5 lg:px-3 py-2 rounded-xl font-bold flex items-center ${
+              isRail ? 'justify-center lg:justify-start' : 'justify-start'
+            } gap-2.5 transition-colors ${
               activeTab === 'orders' || activeTab === 'payment_items'
                 ? 'bg-blue-900 text-white shadow-xs'
                 : 'text-slate-700 hover:bg-slate-100'
             }`}
+            title="Riwayat Transaksi"
           >
-            <Receipt className={`w-4 h-4 shrink-0 ${activeTab === 'orders' || activeTab === 'payment_items' ? 'text-white' : 'text-slate-500'}`} />
-            <span>Riwayat Transaksi</span>
+            <ClipboardList className={`w-5 h-5 lg:w-4 lg:h-4 shrink-0 ${activeTab === 'orders' || activeTab === 'payment_items' ? 'text-white' : 'text-slate-500'}`} />
+            <span className={isRail ? 'hidden lg:inline' : 'inline'}>Riwayat Transaksi</span>
           </button>
         </div>
 
@@ -855,55 +1294,80 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
         <div className="pt-1">
           <button
             onClick={() => toggleGroup('laporan')}
-            className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition-colors ${
+            className={`w-full text-left px-2.5 lg:px-3 py-2 rounded-xl font-bold flex items-center ${
+              isRail ? 'justify-center lg:justify-between' : 'justify-between'
+            } transition-colors ${
               activeParentGroup === 'laporan'
                 ? 'bg-blue-50/80 text-blue-950 font-black ring-1 ring-blue-200/60'
                 : 'text-slate-700 hover:bg-slate-100'
             }`}
+            title="Laporan & Keuangan"
           >
             <span className="flex items-center gap-2">
-              <BarChart3 className={`w-4 h-4 shrink-0 transition-colors ${
+              <BarChart3 className={`w-5 h-5 lg:w-4 lg:h-4 shrink-0 transition-colors ${
                 activeParentGroup === 'laporan' ? 'text-blue-900' : 'text-slate-500'
               }`} />
-              <span>Laporan &amp; Keuangan</span>
+              <span className={isRail ? 'hidden lg:inline' : 'inline'}>Laporan &amp; Keuangan</span>
             </span>
-            {openGroups.laporan ? (
-              <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'laporan' ? 'text-blue-900' : 'text-slate-400'}`} />
-            ) : (
-              <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-            )}
+            <span className={isRail ? 'hidden lg:inline' : 'inline'}>
+              {openGroups.laporan ? (
+                <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'laporan' ? 'text-blue-900' : 'text-slate-400'}`} />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+              )}
+            </span>
           </button>
           {openGroups.laporan && (
-            <div className="pl-8 pr-2 py-1 space-y-1">
+            <div className={`${isRail ? 'pl-0 lg:pl-8 pr-0 lg:pr-2' : 'pl-8 pr-2'} py-1 space-y-1`}>
               <button
                 onClick={() => handleSelectTab('reports')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'reports'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title="Laporan Penjualan & Finansial"
               >
-                <span>Laporan Penjualan &amp; Finansial</span>
+                <span className="flex items-center gap-2">
+                  <BarChart3 className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>Laporan Penjualan &amp; Finansial</span>
+                </span>
               </button>
               <button
                 onClick={() => handleSelectTab('shifts')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'shifts'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title="Rekap Shift Kasir (X/Z)"
               >
-                <span>Rekap Shift Kasir (X/Z)</span>
+                <span className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>Rekap Shift Kasir (X/Z)</span>
+                </span>
               </button>
               <button
                 onClick={() => handleSelectTab('product_analytics')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'product_analytics'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title={isLaundryMode ? 'Analisis Layanan & Tonase' : isRetailMode ? 'Analisis SKU & Margin' : 'Analisis Menu & HPP'}
               >
-                <span>Analisis Menu &amp; HPP</span>
+                <span className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>
+                    {isLaundryMode ? 'Analisis Layanan & Tonase' : isRetailMode ? 'Analisis SKU & Margin' : 'Analisis Menu & HPP'}
+                  </span>
+                </span>
               </button>
             </div>
           )}
@@ -913,35 +1377,46 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
         <div className="pt-1">
           <button
             onClick={() => toggleGroup('promosi')}
-            className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition-colors ${
+            className={`w-full text-left px-2.5 lg:px-3 py-2 rounded-xl font-bold flex items-center ${
+              isRail ? 'justify-center lg:justify-between' : 'justify-between'
+            } transition-colors ${
               activeParentGroup === 'promosi'
                 ? 'bg-blue-50/80 text-blue-950 font-black ring-1 ring-blue-200/60'
                 : 'text-slate-700 hover:bg-slate-100'
             }`}
+            title={isLaundryMode ? 'Promosi & Kupon' : 'Promosi & Diskon'}
           >
             <span className="flex items-center gap-2">
-              <Tag className={`w-4 h-4 shrink-0 transition-colors ${
+              <TicketPercent className={`w-5 h-5 lg:w-4 lg:h-4 shrink-0 transition-colors ${
                 activeParentGroup === 'promosi' ? 'text-blue-900' : 'text-slate-500'
               }`} />
-              <span>Promosi &amp; Diskon</span>
+              <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Promosi & Kupon' : 'Promosi & Diskon'}</span>
             </span>
-            {openGroups.promosi ? (
-              <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'promosi' ? 'text-blue-900' : 'text-slate-400'}`} />
-            ) : (
-              <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-            )}
+            <span className={isRail ? 'hidden lg:inline' : 'inline'}>
+              {openGroups.promosi ? (
+                <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'promosi' ? 'text-blue-900' : 'text-slate-400'}`} />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+              )}
+            </span>
           </button>
           {openGroups.promosi && (
-            <div className="pl-8 pr-2 py-1 space-y-1">
+            <div className={`${isRail ? 'pl-0 lg:pl-8 pr-0 lg:pr-2' : 'pl-8 pr-2'} py-1 space-y-1`}>
               <button
                 onClick={() => handleSelectTab('promotions')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'promotions'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title={isLaundryMode ? 'Diskon & Kupon Promosi' : 'Diskon & Voucher'}
               >
-                <span>Diskon &amp; Voucher</span>
+                <span className="flex items-center gap-2">
+                  <TicketPercent className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Diskon & Kupon Promosi' : 'Diskon & Voucher'}</span>
+                </span>
               </button>
             </div>
           )}
@@ -951,45 +1426,62 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
         <div className="pt-1">
           <button
             onClick={() => toggleGroup('pelanggan')}
-            className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition-colors ${
+            className={`w-full text-left px-2.5 lg:px-3 py-2 rounded-xl font-bold flex items-center ${
+              isRail ? 'justify-center lg:justify-between' : 'justify-between'
+            } transition-colors ${
               activeParentGroup === 'pelanggan'
                 ? 'bg-blue-50/80 text-blue-950 font-black ring-1 ring-blue-200/60'
                 : 'text-slate-700 hover:bg-slate-100'
             }`}
+            title={isLaundryMode ? 'Pelanggan & Piutang' : 'Pelanggan & Kasbon'}
           >
             <span className="flex items-center gap-2">
-              <Users className={`w-4 h-4 shrink-0 transition-colors ${
+              <Users className={`w-5 h-5 lg:w-4 lg:h-4 shrink-0 transition-colors ${
                 activeParentGroup === 'pelanggan' ? 'text-blue-900' : 'text-slate-500'
               }`} />
-              <span>Pelanggan &amp; Kasbon</span>
+              <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Pelanggan & Piutang' : 'Pelanggan & Kasbon'}</span>
             </span>
-            {openGroups.pelanggan ? (
-              <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'pelanggan' ? 'text-blue-900' : 'text-slate-400'}`} />
-            ) : (
-              <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-            )}
+            <span className={isRail ? 'hidden lg:inline' : 'inline'}>
+              {openGroups.pelanggan ? (
+                <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'pelanggan' ? 'text-blue-900' : 'text-slate-400'}`} />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+              )}
+            </span>
           </button>
           {openGroups.pelanggan && (
-            <div className="pl-8 pr-2 py-1 space-y-1">
+            <div className={`${isRail ? 'pl-0 lg:pl-8 pr-0 lg:pr-2' : 'pl-8 pr-2'} py-1 space-y-1`}>
               <button
                 onClick={() => handleSelectTab('customers', 'directory')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'customers' && currentSubTab !== 'debts'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title={isLaundryMode ? 'Direktori Pelanggan & Alamat' : 'Direktori Pelanggan'}
               >
-                <span>Direktori Pelanggan</span>
+                <span className="flex items-center gap-2">
+                  <Users className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Direktori Pelanggan & Alamat' : 'Direktori Pelanggan'}</span>
+                </span>
               </button>
               <button
                 onClick={() => handleSelectTab('customers', 'debts')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'customers' && currentSubTab === 'debts'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title={isLaundryMode ? 'Buku Piutang & Bayar Nanti' : 'Buku Kasbon & Piutang'}
               >
-                <span>Buku Kasbon &amp; Piutang</span>
+                <span className="flex items-center gap-2">
+                  <CreditCard className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Buku Piutang & Bayar Nanti' : 'Buku Kasbon & Piutang'}</span>
+                </span>
               </button>
             </div>
           )}
@@ -999,133 +1491,212 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
         <div className="pt-1">
           <button
             onClick={() => toggleGroup('staf')}
-            className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition-colors ${
+            className={`w-full text-left px-2.5 lg:px-3 py-2 rounded-xl font-bold flex items-center ${
+              isRail ? 'justify-center lg:justify-between' : 'justify-between'
+            } transition-colors ${
               activeParentGroup === 'staf'
                 ? 'bg-blue-50/80 text-blue-950 font-black ring-1 ring-blue-200/60'
                 : 'text-slate-700 hover:bg-slate-100'
             }`}
+            title={isLaundryMode ? 'Manajemen Staf & Operator' : 'Manajemen Staf'}
           >
             <span className="flex items-center gap-2">
-              <Users className={`w-4 h-4 shrink-0 transition-colors ${
+              <UserCog className={`w-5 h-5 lg:w-4 lg:h-4 shrink-0 transition-colors ${
                 activeParentGroup === 'staf' ? 'text-blue-900' : 'text-slate-500'
               }`} />
-              <span>Manajemen Staf</span>
+              <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Manajemen Staf & Operator' : 'Manajemen Staf'}</span>
             </span>
-            {openGroups.staf ? (
-              <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'staf' ? 'text-blue-900' : 'text-slate-400'}`} />
-            ) : (
-              <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-            )}
+            <span className={isRail ? 'hidden lg:inline' : 'inline'}>
+              {openGroups.staf ? (
+                <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'staf' ? 'text-blue-900' : 'text-slate-400'}`} />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+              )}
+            </span>
           </button>
           {openGroups.staf && (
-            <div className="pl-8 pr-2 py-1 space-y-1">
+            <div className={`${isRail ? 'pl-0 lg:pl-8 pr-0 lg:pr-2' : 'pl-8 pr-2'} py-1 space-y-1`}>
               <button
                 onClick={() => handleSelectTab('staff_users')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'staff_users' || activeTab === 'users'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title={isLaundryMode ? 'Kelola Staf & Operator' : 'Kelola Staf'}
               >
-                <span>Kelola Staf</span>
+                <span className="flex items-center gap-2">
+                  <UserCog className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Kelola Staf & Operator' : 'Kelola Staf'}</span>
+                </span>
               </button>
               <button
                 onClick={() => handleSelectTab('staff_roles')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'staff_roles'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title={isLaundryMode ? 'Akses & Peran Operator' : 'Akses & Peran'}
               >
-                <span>Akses &amp; Peran</span>
+                <span className="flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Akses & Peran Operator' : 'Akses & Peran'}</span>
+                </span>
               </button>
+
+              {isLaundryMode && (
+                <button
+                  onClick={() => handleSelectTab('laundry_commissions')}
+                  className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                    isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                  } ${
+                    activeTab === 'laundry_commissions'
+                      ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                  }`}
+                  title="Komisi Staf &amp; Kurir"
+                >
+                  <span className="flex items-center gap-2">
+                    <Award className="w-4 h-4 shrink-0 lg:hidden text-amber-500" />
+                    <span className={isRail ? 'hidden lg:inline' : 'inline'}>Komisi Staf &amp; Kurir</span>
+                  </span>
+                </button>
+              )}
             </div>
           )}
         </div>
 
-        {/* 9. Group: Pengaturan Resto & Outlet */}
+        {/* 9. Group: Pengaturan Toko */}
         <div className="pt-1">
           <button
             onClick={() => toggleGroup('pengaturan')}
-            className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition-colors ${
+            className={`w-full text-left px-2.5 lg:px-3 py-2 rounded-xl font-bold flex items-center ${
+              isRail ? 'justify-center lg:justify-between' : 'justify-between'
+            } transition-colors ${
               activeParentGroup === 'pengaturan'
                 ? 'bg-blue-50/80 text-blue-950 font-black ring-1 ring-blue-200/60'
                 : 'text-slate-700 hover:bg-slate-100'
             }`}
+            title="Pengaturan Toko"
           >
             <span className="flex items-center gap-2">
-              <Settings className={`w-4 h-4 shrink-0 transition-colors ${
+              <Settings className={`w-5 h-5 lg:w-4 lg:h-4 shrink-0 transition-colors ${
                 activeParentGroup === 'pengaturan' ? 'text-blue-900' : 'text-slate-500'
               }`} />
-              <span>Pengaturan Resto</span>
+              <span className={isRail ? 'hidden lg:inline' : 'inline'}>Pengaturan Toko</span>
             </span>
-            {openGroups.pengaturan ? (
-              <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'pengaturan' ? 'text-blue-900' : 'text-slate-400'}`} />
-            ) : (
-              <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-            )}
+            <span className={isRail ? 'hidden lg:inline' : 'inline'}>
+              {openGroups.pengaturan ? (
+                <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${activeParentGroup === 'pengaturan' ? 'text-blue-900' : 'text-slate-400'}`} />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+              )}
+            </span>
           </button>
           {openGroups.pengaturan && (
-            <div className="pl-8 pr-2 py-1 space-y-1">
+            <div className={`${isRail ? 'pl-0 lg:pl-8 pr-0 lg:pr-2' : 'pl-8 pr-2'} py-1 space-y-1`}>
               <button
                 onClick={() => handleSelectTab('settings_receipt')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'settings_receipt'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title="Format Struk & Tag Pakaian"
               >
-                <span>Format Struk Kasir</span>
-              </button>
-              <button
-                onClick={() => handleSelectTab('settings_taxes')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
-                  activeTab === 'settings_taxes'
-                    ? 'bg-blue-900 text-white font-bold shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
-                }`}
-              >
-                <span>Pajak (PB1) &amp; Biaya Layanan</span>
+                <span className="flex items-center gap-2">
+                  {isLaundryMode ? (
+                    <Printer className="w-4 h-4 shrink-0 lg:hidden" />
+                  ) : (
+                    <Receipt className="w-4 h-4 shrink-0 lg:hidden" />
+                  )}
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Format Struk & Tag Pakaian' : 'Format Struk Kasir'}</span>
+                </span>
               </button>
               <button
                 onClick={() => handleSelectTab('settings_payment')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'settings_payment'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title="Metode Pembayaran & QRIS"
               >
-                <span>Metode Pembayaran &amp; QRIS</span>
+                <span className="flex items-center gap-2">
+                  <CreditCard className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>Metode Pembayaran &amp; QRIS</span>
+                </span>
               </button>
               <button
-                onClick={() => handleSelectTab('settings_channels')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
-                  activeTab === 'settings_channels'
+                onClick={() => handleSelectTab('settings_taxes')}
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
+                  activeTab === 'settings_taxes'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title={isLaundryMode ? 'Pajak (PPN) & Biaya Layanan' : isRetailMode ? 'Pajak (PPN) & Biaya' : 'Pajak (PB1) & Biaya Layanan'}
               >
-                <span>Kanal Penjualan &amp; Mitra</span>
+                <span className="flex items-center gap-2">
+                  <Percent className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>
+                    {isLaundryMode ? 'Pajak (PPN) & Biaya Layanan' : isRetailMode ? 'Pajak (PPN) & Biaya' : 'Pajak (PB1) & Biaya Layanan'}
+                  </span>
+                </span>
               </button>
+              {isFnbMode && (
+                <button
+                  onClick={() => handleSelectTab('settings_channels')}
+                  className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                    activeTab === 'settings_channels'
+                      ? 'bg-blue-900 text-white font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
+                  }`}
+                >
+                  <span>Kanal Penjualan &amp; Mitra</span>
+                </button>
+              )}
               <button
                 onClick={() => handleSelectTab('settings_loyalty')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'settings_loyalty'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title="Program Member & Poin"
               >
-                <span>Program Loyalitas &amp; Poin</span>
+                <span className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Program Member & Poin' : 'Program Loyalitas & Poin'}</span>
+                </span>
               </button>
               <button
                 onClick={() => handleSelectTab('outlets')}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
+                className={`w-full text-left py-1.5 px-2 lg:px-2.5 rounded-lg text-xs transition-colors flex items-center ${
+                  isRail ? 'justify-center lg:justify-between' : 'justify-between'
+                } ${
                   activeTab === 'outlets'
                     ? 'bg-blue-900 text-white font-bold shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
                 }`}
+                title="Daftar Toko & Workshop"
               >
-                <span>Profil &amp; Outlet Toko</span>
+                <span className="flex items-center gap-2">
+                  <Store className="w-4 h-4 shrink-0 lg:hidden" />
+                  <span className={isRail ? 'hidden lg:inline' : 'inline'}>{isLaundryMode ? 'Daftar Toko & Workshop' : 'Profil & Outlet Toko'}</span>
+                </span>
               </button>
             </div>
           )}
@@ -1133,7 +1704,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
 
         {/* Akses Cepat Pasang PWA di Sidebar */}
         <div className="pt-3 mt-3 border-t border-slate-200">
-          <PwaInstallButton className="w-full justify-center" />
+          <PwaInstallButton className={isRail ? 'hidden lg:flex w-full justify-center' : 'w-full justify-center'} />
         </div>
       </div>
     );
@@ -1167,6 +1738,24 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
 
           <div className="h-5 w-px bg-slate-200 hidden sm:block" />
 
+          {/* Tombol Akses Owner Portal & Multi-Bisnis (Khusus OWNER / ADMIN) */}
+          {(user.role === 'OWNER' || user.role === 'ADMIN') && onOpenOwnerPortal && (
+            <button
+              type="button"
+              onClick={() => onOpenOwnerPortal('businesses')}
+              className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl border border-blue-200 bg-blue-50/80 hover:bg-blue-100 text-blue-900 text-xs font-bold transition-all shadow-xs shrink-0 cursor-pointer"
+              title="Buka Owner Portal & Kelola Bisnis"
+            >
+              <Building2 className="w-3.5 h-3.5 text-blue-800 shrink-0" />
+              <span className="hidden sm:inline">Owner Portal</span>
+              {activeBusiness && (
+                <span className="hidden xl:inline text-[10px] bg-blue-200 text-blue-950 px-1.5 py-0.5 rounded font-black max-w-[100px] truncate">
+                  {activeBusiness.name}
+                </span>
+              )}
+            </button>
+          )}
+
           {/* Store & Warehouse Dropdown Selector */}
           {(() => {
             const storeOutlets = outlets.filter((o) => !o.isWarehouse);
@@ -1194,6 +1783,11 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                   {isWarehouseActive ? (
                     <span className="text-[10px] bg-indigo-200/80 text-indigo-900 px-1.5 py-0.5 rounded font-black shrink-0">
                       Gudang
+                    </span>
+                  ) : isLaundryMode ? (
+                    <span className="text-[10px] bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded font-bold shrink-0 flex items-center gap-1">
+                      <span>🧺</span>
+                      <span className="hidden xs:inline">Laundry</span>
                     </span>
                   ) : null}
                   <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
@@ -1294,7 +1888,22 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                       )}
 
                       {/* Kelola Toko & Pengaturan */}
-                      <div className="pt-1.5 border-t border-slate-100">
+                      <div className="pt-1.5 border-t border-slate-100 space-y-1">
+                        {(user.role === 'OWNER' || user.role === 'ADMIN') && onOpenOwnerPortal && (
+                          <button
+                            onClick={() => {
+                              setStoreDropdownOpen(false);
+                              onOpenOwnerPortal('businesses');
+                            }}
+                            className="w-full text-left px-3 py-2 rounded-xl text-indigo-950 bg-indigo-50/70 hover:bg-indigo-100 font-bold flex items-center justify-between transition-colors cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2">
+                              <Building2 className="w-3.5 h-3.5 text-indigo-700" />
+                              <span>Ganti Bisnis (Owner Portal)</span>
+                            </span>
+                            <span className="text-[10px] text-indigo-700 font-black">↗</span>
+                          </button>
+                        )}
                         <button
                           onClick={() => {
                             setStoreDropdownOpen(false);
@@ -1336,10 +1945,10 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
             <button
               onClick={() => onTabChange('pos')}
               className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-black shadow-md shadow-emerald-600/20 transition-all active:scale-95"
-              title="Buka Mesin Kasir"
+              title={isLaundryMode ? 'Buka Kasir Laundry (POS)' : 'Buka Mesin Kasir'}
             >
               <CreditCard className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Buka Kasir POS</span>
+              <span className="hidden sm:inline">{isLaundryMode ? 'Kasir Laundry' : 'Buka Kasir POS'}</span>
             </button>
           ) : null}
 
@@ -1352,7 +1961,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                 else onTabChange('guide');
               }}
               title="Panduan & SOP Toko"
-              className="p-2 rounded-xl text-slate-500 hover:text-blue-900 hover:bg-slate-100 transition-all flex items-center justify-center cursor-pointer shrink-0"
+              className="hidden sm:flex p-2 rounded-xl text-slate-500 hover:text-blue-900 hover:bg-slate-100 transition-all items-center justify-center cursor-pointer shrink-0"
             >
               <BookOpen className="w-4 h-4 text-blue-900" />
             </button>
@@ -1550,22 +2159,6 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
             )}
           </div>
 
-          {/* Plan & Token Quota Badge */}
-          {(user.role === 'ADMIN' || user.role === 'OWNER') && (
-            <button
-              onClick={() => onTabChange('billing_tokens')}
-              title="Kelola Paket & Kuota Token Transaksi"
-              className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black border transition-all cursor-pointer ${
-                activeTab === 'billing_tokens'
-                  ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
-                  : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
-              }`}
-            >
-              <Zap className={`w-3.5 h-3.5 ${activeTab === 'billing_tokens' ? 'fill-white text-white' : 'fill-amber-500 text-amber-600'}`} />
-              <span>Paket &amp; Kuota</span>
-            </button>
-          )}
-
           {/* Profile & Avatar */}
           <div className="flex items-center gap-2 pl-1.5 sm:pl-2 border-l border-slate-200">
             <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-blue-900 text-white flex items-center justify-center text-xs font-black shrink-0">
@@ -1577,20 +2170,11 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
             </div>
           </div>
 
-          {/* Lock Screen */}
-          <button
-            onClick={onLogout}
-            title="Kunci Terminal"
-            className="p-1.5 sm:p-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-all cursor-pointer shrink-0"
-          >
-            <Lock className="w-4 h-4" />
-          </button>
-
           {/* Logout */}
           <button
             onClick={onLogout}
             title="Keluar Akun"
-            className="p-1.5 sm:p-2 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 border border-slate-200 transition-all text-slate-600 cursor-pointer shrink-0"
+            className="hidden sm:flex p-1.5 sm:p-2 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 border border-slate-200 transition-all text-slate-600 cursor-pointer shrink-0"
           >
             <LogOut className="w-4 h-4" />
           </button>
@@ -1601,15 +2185,33 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
           BODY LAYOUT: ACCORDION SIDEBAR + MAIN CONTENT + MOBILE DRAWER & BOTTOM BAR
       ========================================================================= */}
       <div className="flex-1 flex overflow-hidden relative">
-        {/* Desktop Collapsible Accordion Sidebar */}
-        <aside className={`w-64 border-r shrink-0 hidden md:flex flex-col justify-between overflow-y-auto p-3 text-xs sticky top-16 h-[calc(100vh-4rem)] scrollbar-thin scrollbar-thumb-slate-200 ${
+        {/* Desktop Collapsible Accordion Sidebar (Icon-Rail on Tablet for Laundry Mode) */}
+        <aside className={`border-r shrink-0 hidden md:flex flex-col justify-between overflow-y-auto text-xs sticky top-16 h-[calc(100vh-4rem)] scrollbar-thin scrollbar-thumb-slate-200 transition-all ${
+          isLaundryMode ? 'w-20 lg:w-64 p-2 lg:p-3' : 'w-64 p-3'
+        } ${
           activeOutlet?.isWarehouse ? 'bg-slate-50/70 border-indigo-100' : 'bg-white border-slate-200'
         }`}>
-          {renderNavContent()}
+          <div>
+            {/* Tablet Drawer Toggle Button (md: to lg:) */}
+            {isLaundryMode && (
+              <button
+                type="button"
+                onClick={() => setTabletDrawerOpen(true)}
+                className="hidden md:flex lg:hidden w-full py-2 mb-2 rounded-xl bg-slate-100 hover:bg-blue-50 hover:text-blue-900 text-slate-600 flex-col items-center justify-center gap-0.5 text-[9px] font-bold transition-all cursor-pointer border border-slate-200/80 active:scale-95"
+                title="Buka Menu Lengkap"
+              >
+                <PanelLeftOpen className="w-4 h-4 text-blue-900" />
+                <span>Menu</span>
+              </button>
+            )}
+            {renderNavContent()}
+          </div>
 
           {/* Bottom Card / Support Hotline — Khusus Owner & Supervisor */}
           {canViewGuide && (
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl text-[11px] text-slate-500 space-y-1 mt-4">
+            <div className={`p-3 bg-slate-50 border border-slate-200 rounded-2xl text-[11px] text-slate-500 space-y-1 mt-4 ${
+              isLaundryMode ? 'hidden lg:block' : 'block'
+            }`}>
               <p className="font-bold text-slate-800">
                 {activeOutlet?.isWarehouse ? 'Mode Gudang Logistik' : 'Butuh Bantuan?'}
               </p>
@@ -1628,6 +2230,47 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
             </div>
           )}
         </aside>
+
+        {/* Tablet Overlay Drawer (md: to lg:) */}
+        {tabletDrawerOpen && (
+          <div
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 hidden md:block lg:hidden transition-opacity"
+            onClick={() => setTabletDrawerOpen(false)}
+          />
+        )}
+        <div
+          className={`fixed inset-y-0 left-0 w-64 bg-white z-50 hidden md:flex lg:hidden flex-col shadow-2xl border-r border-slate-200 transition-transform duration-300 ease-in-out ${
+            tabletDrawerOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
+        >
+          {/* Header Drawer Tablet */}
+          <div className="p-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50/90 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-7 h-7 rounded-lg bg-blue-900 text-white flex items-center justify-center font-bold text-xs">
+                <Store className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-black text-blue-950 truncate">
+                  {activeOutlet?.name || 'WELL POS'}
+                </div>
+                <div className="text-[10px] text-slate-500 font-bold">
+                  {isLaundryMode ? 'Outlet Laundry' : 'Toko Penjualan'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTabletDrawerOpen(false)}
+              className="p-1.5 rounded-xl bg-white border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
+              title="Tutup Menu"
+            >
+              <PanelLeftClose className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto p-3 text-xs">
+            {renderNavContent(() => setTabletDrawerOpen(false))}
+          </div>
+        </div>
 
         {/* Mobile Off-Canvas Drawer Backdrop */}
         {mobileDrawerOpen && (
@@ -1658,7 +2301,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                 </div>
                 <div className="text-[10px] text-slate-500 font-bold flex items-center gap-1">
                   <span className={`w-1.5 h-1.5 rounded-full ${activeOutlet?.isWarehouse ? 'bg-indigo-500' : 'bg-emerald-500'}`} />
-                  <span>{activeOutlet?.isWarehouse ? 'Pusat Logistik Gudang' : 'Toko Penjualan'}</span>
+                  <span>{activeOutlet?.isWarehouse ? 'Pusat Logistik Gudang' : isLaundryMode ? 'Outlet Laundry' : 'Toko Penjualan'}</span>
                 </div>
               </div>
             </div>
@@ -1672,7 +2315,27 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
             </button>
           </div>
 
-          {/* Quick Primary Action: ⚡ Buka Terminal Kasir */}
+          {/* Shortcut Ganti Bisnis di Mobile Drawer (Khusus OWNER / ADMIN) */}
+          {(user.role === 'OWNER' || user.role === 'ADMIN') && onOpenOwnerPortal && (
+            <div className="p-3 bg-indigo-50/60 border-b border-indigo-100 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  onOpenOwnerPortal('businesses');
+                }}
+                className="w-full py-2 px-3 rounded-xl bg-white border border-indigo-200 text-indigo-950 font-bold text-xs flex items-center justify-between shadow-xs hover:bg-indigo-50 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Building2 className="w-3.5 h-3.5 text-indigo-700" />
+                  <span>Ganti Bisnis (Owner Portal)</span>
+                </span>
+                <span className="text-[10px] text-indigo-700 font-black">↗</span>
+              </button>
+            </div>
+          )}
+
+          {/* Quick Primary Action: ⚡ Buka Terminal Kasir / Terima Cucian */}
           {activeOutlet && !activeOutlet.isWarehouse && (
             <div className="p-3 bg-blue-50/60 border-b border-blue-100 shrink-0">
               <button
@@ -1687,8 +2350,17 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                     : 'bg-gradient-to-r from-blue-900 via-indigo-900 to-blue-950 text-white'
                 }`}
               >
-                <Zap className="w-4 h-4 text-amber-300 fill-amber-300" />
-                <span>Buka Terminal Kasir (POS)</span>
+                {isLaundryMode ? (
+                  <>
+                    <CreditCard className="w-4 h-4" />
+                    <span>Kasir Laundry (POS)</span>
+                  </>
+                ) : (
+                  <>
+                    <Zap className="w-4 h-4 text-amber-300 fill-amber-300" />
+                    <span>Buka Terminal Kasir (POS)</span>
+                  </>
+                )}
               </button>
             </div>
           )}
@@ -1716,13 +2388,6 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   onClick={onLogout}
-                  title="Kunci Layar (PIN Lock)"
-                  className="p-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-colors cursor-pointer"
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={onLogout}
                   title="Keluar Akun"
                   className="p-1.5 rounded-lg bg-white hover:bg-rose-50 hover:text-rose-600 text-slate-600 border border-slate-200 transition-colors cursor-pointer"
                 >
@@ -1735,7 +2400,11 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
 
         {/* Main Content Pane */}
         <div className={`flex-1 overflow-y-auto ${activeTab === 'pos' ? 'p-0 sm:p-4' : 'p-3 sm:p-8 pb-28 sm:pb-8'}`}>
-          <div className={activeTab === 'pos' ? 'max-w-[1600px] mx-auto' : 'max-w-6xl mx-auto'}>
+          <div className={['pos', 'laundry_queue', 'laundry_production'].includes(activeTab) ? 'max-w-[1600px] mx-auto' : 'max-w-6xl mx-auto'}>
+            <QuotaAlertBanner
+              user={user}
+              onOpenOwnerPortal={onOpenOwnerPortal}
+            />
             {children}
           </div>
         </div>
@@ -1767,7 +2436,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                     activeTab === 'stock_movements' ? 'text-indigo-900 font-black' : 'text-slate-500 hover:text-slate-800 font-medium'
                   }`}
                 >
-                  <Receipt className="w-5 h-5" />
+                  <ClipboardList className="w-5 h-5" />
                   <span className="text-[10px]">Mutasi</span>
                 </button>
 
@@ -1817,6 +2486,72 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                   <span className="text-[10px]">Menu</span>
                 </button>
               </>
+            ) : isLaundryMode ? (
+              /* Bottom Nav: Mode Laundry Mobile-First (Bento + SuperApp Navbar) */
+              <div className="flex items-center justify-between w-full max-w-sm mx-auto relative px-2">
+                {/* Tab 1: Beranda Bento Hub */}
+                <button
+                  type="button"
+                  onClick={() => onTabChange('overview')}
+                  className={`flex flex-col items-center justify-center gap-0.5 min-w-[50px] py-1 transition-colors active:scale-95 cursor-pointer ${
+                    activeTab === 'overview' ? 'text-blue-900 font-black' : 'text-slate-500 hover:text-slate-800 font-medium'
+                  }`}
+                >
+                  <LayoutDashboard className="w-5 h-5" />
+                  <span className="text-[10px]">Beranda</span>
+                </button>
+
+                {/* Tab 2: Workshop Stasiun Mesin */}
+                <button
+                  type="button"
+                  onClick={() => onTabChange('laundry_production')}
+                  className={`flex flex-col items-center justify-center gap-0.5 min-w-[50px] py-1 transition-colors active:scale-95 cursor-pointer ${
+                    activeTab === 'laundry_production' ? 'text-blue-900 font-black' : 'text-slate-500 hover:text-slate-800 font-medium'
+                  }`}
+                >
+                  <Shirt className="w-5 h-5" />
+                  <span className="text-[10px]">Workshop</span>
+                </button>
+
+                {/* Central Elevated Action: Buka Menu Kasir Resmi */}
+                <div className="relative -top-4 flex flex-col items-center px-1">
+                  <button
+                    type="button"
+                    onClick={() => onTabChange('pos')}
+                    className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-lg active:scale-95 transition-transform cursor-pointer border-2 border-white ${
+                      activeTab === 'pos'
+                        ? 'bg-blue-950 text-amber-300 shadow-blue-950/40'
+                        : 'bg-blue-900 hover:bg-blue-800 text-white shadow-blue-900/40'
+                    }`}
+                    title="Buka Menu Kasir Laundry"
+                  >
+                    <Zap className="w-6 h-6 fill-amber-300 text-amber-300" />
+                  </button>
+                  <span className="text-[9px] font-black text-blue-900 mt-0.5">Kasir</span>
+                </div>
+
+                {/* Tab 3: Rak Simpan */}
+                <button
+                  type="button"
+                  onClick={() => onTabChange('laundry_racks')}
+                  className={`flex flex-col items-center justify-center gap-0.5 min-w-[50px] py-1 transition-colors active:scale-95 cursor-pointer ${
+                    activeTab === 'laundry_racks' ? 'text-blue-900 font-black' : 'text-slate-500 hover:text-slate-800 font-medium'
+                  }`}
+                >
+                  <Archive className="w-5 h-5" />
+                  <span className="text-[10px]">Rak</span>
+                </button>
+
+                {/* Tab 4: Menu Lainnya (Drawer) */}
+                <button
+                  type="button"
+                  onClick={() => setMobileDrawerOpen(true)}
+                  className="flex flex-col items-center justify-center gap-0.5 min-w-[50px] py-1 text-slate-500 hover:text-slate-800 transition-colors active:scale-95 cursor-pointer"
+                >
+                  <Menu className="w-5 h-5" />
+                  <span className="text-[10px]">Menu</span>
+                </button>
+              </div>
             ) : (
               /* Bottom Nav: Mode Toko Penjualan */
               <>
@@ -1849,7 +2584,7 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
                     activeTab === 'orders' ? 'text-blue-900 font-black' : 'text-slate-500 hover:text-slate-800 font-medium'
                   }`}
                 >
-                  <Receipt className="w-5 h-5" />
+                  <ClipboardList className="w-5 h-5" />
                   <span className="text-[10px]">Pesanan</span>
                 </button>
 
@@ -1876,16 +2611,73 @@ export const BackofficeLayout: React.FC<BackofficeLayoutProps> = ({
             )}
           </nav>
         )}
-        {/* Floating Contextual Guide Widget (SOP Bantuan Cepat) — Khusus Owner & Supervisor (Sembunyikan di tab POS agar tidak menutupi cart) */}
+        {/* Floating Contextual Guide Widget (SOP Bantuan Cepat) — Khusus Owner & Supervisor (Sembunyikan di tab POS agar tidak menutupi cart, dan sembunyikan di mobile agar tidak bertabrakan dengan mobile nav) */}
         {canViewGuide && activeTab !== 'pos' && (
-          <FloatingGuideWidget
-            activeTab={activeTab}
-            onOpenGuide={(sec) => {
-              if (onOpenGuide) onOpenGuide(sec);
-              else onTabChange('guide');
-            }}
-          />
+          <div className="hidden md:block">
+            <FloatingGuideWidget
+              activeTab={activeTab}
+              isLaundryMode={isLaundryMode}
+              onOpenGuide={(sec) => {
+                if (onOpenGuide) onOpenGuide(sec);
+                else onTabChange('guide');
+              }}
+            />
+          </div>
         )}
+
+        {/* Khusus Mode Laundry: Modal Drop-off Cepat & Struk Tag Thermal */}
+        {isLaundryMode && (
+          <>
+            <LaundryQuickDropoffModal
+              isOpen={quickDropoffOpen}
+              onClose={() => setQuickDropoffOpen(false)}
+              activeOutlet={activeOutlet}
+              currentUser={user}
+              onOrderCreated={(newOrder) => {
+                setQuickDropoffOpen(false);
+                setReceiptModalOrder(newOrder);
+              }}
+              onOpenFullPos={() => {
+                setQuickDropoffOpen(false);
+                onTabChange('pos');
+              }}
+            />
+
+            <LaundryReceiptModal
+              isOpen={Boolean(receiptModalOrder)}
+              onClose={() => setReceiptModalOrder(null)}
+              order={receiptModalOrder}
+              outlet={activeOutlet}
+              initialTab="RECEIPT"
+              requireDropoffLabel={Boolean(
+                receiptModalOrder &&
+                  !receiptModalOrder.isLabelPrinted &&
+                  ['DROP_OFF', 'LABEL', 'TAGGING'].includes(String(receiptModalOrder.currentStage || '').toUpperCase())
+              )}
+              onLabelConfirmed={() => {
+                setReceiptModalOrder((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        isLabelPrinted: true,
+                        currentStage: 'LABEL' as any,
+                        completedStageKeys: Array.from(
+                          new Set([...(prev.completedStageKeys || ['DROP_OFF']), 'LABEL'])
+                        ),
+                      }
+                    : prev
+                );
+              }}
+            />
+          </>
+        )}
+
+        {/* Modal Absensi Staf Khusus Workshop Laundry */}
+        <StaffAttendanceModal
+          isOpen={staffAttendanceModalOpen}
+          onClose={() => setStaffAttendanceModalOpen(false)}
+          activeOutlet={activeOutlet}
+        />
       </div>
     </div>
   );

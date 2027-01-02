@@ -1,4 +1,4 @@
-import { PrismaClient, BusinessVertical, TenantStatus, Role, StorageLocationType } from '@prisma/client';
+import { PrismaClient, BusinessVertical, BusinessVerticalMode, TenantStatus, Role, StorageLocationType } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
@@ -40,6 +40,7 @@ async function seedUraCorporation() {
       await prisma.inventoryBalance.deleteMany({ where: { tenantId: tenant.id } });
       await prisma.storageLocation.deleteMany({ where: { tenantId: tenant.id } });
       await prisma.outlet.deleteMany({ where: { tenantId: tenant.id } });
+      await prisma.business.deleteMany({ where: { tenantId: tenant.id } });
       await prisma.tenantSubscription.deleteMany({ where: { tenantId: tenant.id } });
       await prisma.productVariant.deleteMany({ where: { tenantId: tenant.id } });
       await prisma.product.deleteMany({ where: { tenantId: tenant.id } });
@@ -77,7 +78,7 @@ async function seedUraCorporation() {
     });
     console.log('✅ Langganan Paket PRO Aktif.');
 
-    // 4. Buat Akun Tenant Owner (Role ADMIN, outletId: null = akses seluruh toko)
+    // 4. Buat Akun Tenant Owner (Role OWNER, outletId: null = akses seluruh toko & Portal Owner)
     const owner = await prisma.user.create({
       data: {
         tenantId: tenant.id,
@@ -88,19 +89,34 @@ async function seedUraCorporation() {
         lastName: 'Ura',
         email: 'owner@uracorporation.com',
         phone: '081299990001',
-        role: Role.ADMIN,
+        role: Role.OWNER,
+        canCashOut: true,
         passwordHash: ownerPassHash,
         pinHash: defaultPinHash,
         isActive: true,
       },
     });
-    console.log(`✅ Tenant Owner Dibuat: ${owner.name} (${owner.email})`);
+    console.log(`✅ Tenant Owner Dibuat: ${owner.name} (${owner.email}) [Role: ${owner.role}]`);
+
+    // 4b. Buat Entitas Business Default (Multi-Business Portal Owner)
+    const defaultBusiness = await prisma.business.create({
+      data: {
+        tenantId: tenant.id,
+        name: 'Ura F&B Group',
+        slug: 'ura-fnb-group',
+        vertical: BusinessVerticalMode.FNB,
+        subCategory: 'Holding Multi-Concept F&B',
+        isActive: true,
+      },
+    });
+    console.log(`✅ Business Default Dibuat: ${defaultBusiness.name} (${defaultBusiness.slug} / ${defaultBusiness.vertical})`);
 
     // 5. Buat Gudang Logistik Pusat Ura (Master Warehouse)
     console.log('\n🏭 Menyiapkan Gudang Logistik Pusat:');
     const warehousePusat = await prisma.outlet.create({
       data: {
         tenantId: tenant.id,
+        businessId: defaultBusiness.id,
         code: 'WH-01',
         name: 'Gudang Logistik Pusat Ura',
         merchantName: 'Ura Corporation Logistik',
@@ -130,6 +146,7 @@ async function seedUraCorporation() {
     const outletCoffee = await prisma.outlet.create({
       data: {
         tenantId: tenant.id,
+        businessId: defaultBusiness.id,
         code: 'OUT-01',
         name: 'Ura Coffee - Kemang',
         merchantName: 'Ura Corporation',
@@ -156,6 +173,7 @@ async function seedUraCorporation() {
     const outletBakery = await prisma.outlet.create({
       data: {
         tenantId: tenant.id,
+        businessId: defaultBusiness.id,
         code: 'OUT-02',
         name: 'Ura Bakery - Tebet',
         merchantName: 'Ura Corporation',
@@ -182,6 +200,7 @@ async function seedUraCorporation() {
     const outletChicken = await prisma.outlet.create({
       data: {
         tenantId: tenant.id,
+        businessId: defaultBusiness.id,
         code: 'OUT-03',
         name: 'Ura Fried Chicken - Pancoran',
         merchantName: 'Ura Corporation',

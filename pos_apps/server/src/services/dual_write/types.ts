@@ -120,6 +120,7 @@ export interface CheckoutItemDTO {
   productId: string;
   variantId?: string | null;
   modifierItemIds?: string[];
+  selectedBundleItemIds?: string[];
   modifiersSnapshot?: any;
   quantity: number;
   costPrice: number;
@@ -171,7 +172,9 @@ export interface CreateUserDTO {
   passwordHash: string;
   userCode?: string | null;
   pin?: string | null;
+  voidPin?: string | null;
   role: string;
+  customRoleId?: string | null;
   outletId?: string | null;
   phone?: string | null;
   avatarUrl?: string | null;
@@ -185,7 +188,9 @@ export interface UpdateUserDTO {
   passwordHash?: string;
   userCode?: string | null;
   pin?: string | null;
+  voidPin?: string | null;
   role?: string;
+  customRoleId?: string | null;
   outletId?: string | null;
   phone?: string | null;
   avatarUrl?: string | null;
